@@ -29,17 +29,17 @@ class _AdvancedSettingsSectionState
   String? _lyricsConformanceSummary;
 
   Future<void> _runLyricsConformanceCheck() async {
+    final l10n = context.l10n;
     final track = ref.read(playbackProvider).currentTrack;
     final messenger = ScaffoldMessenger.of(context);
     if (track == null) {
       setState(() {
         _lyricsConformanceOk = null;
-        _lyricsConformanceSummary =
-            'No active track. Start playback to check lyrics conformance.';
+        _lyricsConformanceSummary = l10n.setBLyricsConformanceNoTrackSummary;
       });
       messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Start playing a track to check lyrics conformance.'),
+        SnackBar(
+          content: Text(l10n.setBLyricsConformanceNoTrackSnack),
         ),
       );
       return;
@@ -52,16 +52,19 @@ class _AdvancedSettingsSectionState
     try {
       final entries = await ref.read(trackLyricsProvider(track.id).future);
       if (!mounted) return;
+      final activeL10n = context.l10n;
       if (entries.isEmpty) {
+        final notFoundMsg = activeL10n.setBLyricsConformanceNotFound(
+          track.title,
+        );
         setState(() {
           _checkingLyricsConformance = false;
           _lyricsConformanceOk = null;
-          _lyricsConformanceSummary =
-              'No structured lyrics found for "${track.title}".';
+          _lyricsConformanceSummary = notFoundMsg;
         });
         messenger.showSnackBar(
           SnackBar(
-            content: Text('No structured lyrics found for "${track.title}".'),
+            content: Text(notFoundMsg),
           ),
         );
         return;
@@ -86,8 +89,15 @@ class _AdvancedSettingsSectionState
       final allOk = results.every((r) => r.report.ok);
       final issueCount = results.where((r) => !r.report.ok).length;
       final summary = allOk
-          ? 'PASS · "${track.title}" (${results.length} ${results.length == 1 ? 'entry' : 'entries'})'
-          : 'ISSUES ($issueCount/${results.length}) · "${track.title}"';
+          ? activeL10n.setBLyricsConformancePassSummary(
+              results.length,
+              track.title,
+            )
+          : activeL10n.setBLyricsConformanceIssuesSummary(
+              issueCount,
+              results.length,
+              track.title,
+            );
 
       setState(() {
         _checkingLyricsConformance = false;
@@ -99,6 +109,7 @@ class _AdvancedSettingsSectionState
         context: context,
         builder: (dialogCtx) {
           final c = dialogCtx.colors;
+          final dL10n = dialogCtx.l10n;
           return AlertDialog(
             backgroundColor: c.elevated,
             title: Row(
@@ -109,7 +120,7 @@ class _AdvancedSettingsSectionState
                   color: allOk ? c.ok : c.err,
                 ),
                 const SizedBox(width: 8),
-                const Expanded(child: Text('Lyrics Conformance')),
+                Expanded(child: Text(dL10n.setBLyricsConformanceDialogTitle)),
               ],
             ),
             content: SizedBox(
@@ -141,7 +152,8 @@ class _AdvancedSettingsSectionState
                               if (r.entry.kind.isNotEmpty) r.entry.kind,
                               if (r.entry.source.isNotEmpty) r.entry.source,
                               r.prep.mode.name,
-                              if (isPreferred) 'preferred',
+                              if (isPreferred)
+                                dL10n.setBLyricsConformancePreferred,
                             ].join(' · ');
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -158,7 +170,13 @@ class _AdvancedSettingsSectionState
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: Text(
-                                        '${r.report.ok ? 'PASS' : 'FAIL'} · $meta',
+                                        r.report.ok
+                                            ? dL10n.setBLyricsConformanceRowPass(
+                                                meta,
+                                              )
+                                            : dL10n.setBLyricsConformanceRowFail(
+                                                meta,
+                                              ),
                                         style: TextStyle(
                                           color: r.report.ok ? c.ok : c.err,
                                           fontWeight: FontWeight.w600,
@@ -171,7 +189,7 @@ class _AdvancedSettingsSectionState
                                 const SizedBox(height: 4),
                                 if (r.report.notes.isEmpty)
                                   Text(
-                                    'No agent or word-cue checks applicable.',
+                                    dL10n.setBLyricsConformanceNoChecks,
                                     style: TextStyle(
                                       color: c.dim,
                                       fontSize: 12,
@@ -205,7 +223,7 @@ class _AdvancedSettingsSectionState
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(dialogCtx).pop(),
-                child: Text(dialogCtx.l10n.commonClose),
+                child: Text(dL10n.commonClose),
               ),
             ],
           );
@@ -213,18 +231,25 @@ class _AdvancedSettingsSectionState
       );
     } catch (e) {
       if (!mounted) return;
+      final activeL10n = context.l10n;
       setState(() {
         _checkingLyricsConformance = false;
         _lyricsConformanceOk = false;
-        _lyricsConformanceSummary = 'Check failed: $e';
+        _lyricsConformanceSummary =
+            activeL10n.setBLyricsConformanceCheckFailed('$e');
       });
       messenger.showSnackBar(
-        SnackBar(content: Text('Lyrics conformance check failed: $e')),
+        SnackBar(
+          content: Text(
+            activeL10n.setBLyricsConformanceCheckFailedSnack('$e'),
+          ),
+        ),
       );
     }
   }
 
   String _extensionSubtitle(
+    AppLocalizations l10n,
     ServerConfig? srv,
     String extName,
     String desc, {
@@ -239,15 +264,24 @@ class _AdvancedSettingsSectionState
       }
     }
     if (matched == null) {
-      return '$desc · Not supported by ${srv.name}';
+      return l10n.setBExtNotSupported(desc, srv.name);
     }
     if (minVersion != null && !matched.versions.any((v) => v >= minVersion)) {
-      return '$desc · Requires v$minVersion+ (${srv.name} has v${matched.versions.join(', v')})';
+      return l10n.setBExtRequiresVersion(
+        desc,
+        minVersion,
+        srv.name,
+        matched.versions.join(', v'),
+      );
     }
-    final verLabel = matched.versions.isEmpty
-        ? ''
-        : ' (v${matched.versions.join(', v')})';
-    return '$desc · Supported by ${srv.name}$verLabel';
+    if (matched.versions.isEmpty) {
+      return l10n.setBExtSupported(desc, srv.name);
+    }
+    return l10n.setBExtSupportedVersion(
+      desc,
+      srv.name,
+      matched.versions.join(', v'),
+    );
   }
 
   Widget _buildExtensionRow(
@@ -289,9 +323,10 @@ class _AdvancedSettingsSectionState
               icon: LucideIcons.send,
               title: l10n.settingsExtFormPost,
               subtitle: _extensionSubtitle(
+                l10n,
                 srv,
                 'formPost',
-                'Send API calls as form POST when supported',
+                l10n.setBExtFormPostDesc,
               ),
               value: settings.extFormPost,
               supported: srv == null || srv.supportsExtension('formPost'),
@@ -303,9 +338,10 @@ class _AdvancedSettingsSectionState
               icon: LucideIcons.alignLeft,
               title: l10n.settingsExtSongLyrics,
               subtitle: _extensionSubtitle(
+                l10n,
                 srv,
                 'songLyrics',
-                'Fetch synced lyrics by song ID',
+                l10n.setBExtSongLyricsDesc,
               ),
               value: settings.extSongLyrics,
               supported: srv == null || srv.supportsExtension('songLyrics'),
@@ -317,9 +353,10 @@ class _AdvancedSettingsSectionState
               icon: LucideIcons.micVocal,
               title: l10n.settingsExtSongLyricsV2,
               subtitle: _extensionSubtitle(
+                l10n,
                 srv,
                 'songLyrics',
-                'Use enhanced word-level timing & agent roles',
+                l10n.setBExtSongLyricsV2Desc,
                 minVersion: 2,
               ),
               value: settings.extSongLyrics && settings.extSongLyricsV2,
@@ -336,9 +373,10 @@ class _AdvancedSettingsSectionState
               icon: LucideIcons.audioLines,
               title: l10n.settingsExtSonicSimilarity,
               subtitle: _extensionSubtitle(
+                l10n,
                 srv,
                 'sonicSimilarity',
-                'Use audio-based similarity for mixes when supported',
+                l10n.setBExtSonicSimilarityDesc,
               ),
               value: settings.extSonicSimilarity,
               supported:
@@ -351,9 +389,10 @@ class _AdvancedSettingsSectionState
               icon: LucideIcons.listOrdered,
               title: l10n.settingsExtIndexBasedQueue,
               subtitle: _extensionSubtitle(
+                l10n,
                 srv,
                 'indexBasedQueue',
-                'Sync duplicate-safe active index with play queue',
+                l10n.setBExtIndexBasedQueueDesc,
               ),
               value: settings.extIndexBasedQueue,
               supported:
@@ -366,9 +405,10 @@ class _AdvancedSettingsSectionState
               icon: LucideIcons.activity,
               title: l10n.settingsExtPlaybackReport,
               subtitle: _extensionSubtitle(
+                l10n,
                 srv,
                 'playbackReport',
-                'Report real-time playback state to server',
+                l10n.setBExtPlaybackReportDesc,
               ),
               value: settings.extPlaybackReport,
               supported: srv == null || srv.supportsExtension('playbackReport'),
@@ -380,9 +420,10 @@ class _AdvancedSettingsSectionState
               icon: LucideIcons.clock,
               title: l10n.settingsExtTranscodeOffset,
               subtitle: _extensionSubtitle(
+                l10n,
                 srv,
                 'transcodeOffset',
-                'Allow mid-song handoff & server-side transcode seeks',
+                l10n.setBExtTranscodeOffsetDesc,
               ),
               value: settings.extTranscodeOffset,
               supported:
@@ -420,7 +461,7 @@ class _AdvancedSettingsSectionState
               title: l10n.settingsCheckLyricsConformance,
               subtitle:
                   _lyricsConformanceSummary ??
-                  'Validate current track structured lyrics & cue offsets',
+                  l10n.setBCheckLyricsConformanceSubtitle,
               subtitleColor: _lyricsConformanceOk == false ? c.err : c.dim,
               trailing: _checkingLyricsConformance
                   ? const SizedBox(

@@ -38,14 +38,13 @@ Future<void> _enterLocalMusicWithPickedFolder(
   try {
     final picked = await DownloadFolderService.pickFolder();
     if (!context.mounted) return;
+    final l10n = context.l10n;
     if (picked == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text(
-            'No folder selected. You can add folders anytime in Settings.',
-          ),
+          content: Text(l10n.miscNoFolderSelected),
           action: SnackBarAction(
-            label: 'Open Local Mode',
+            label: l10n.miscOpenLocalMode,
             onPressed: () => unawaited(_enterLocalMusicDirectly(context, ref)),
           ),
         ),
@@ -62,7 +61,9 @@ Future<void> _enterLocalMusicWithPickedFolder(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open folder picker: $e')),
+        SnackBar(
+          content: Text(context.l10n.miscCouldNotOpenFolderPicker(e.toString())),
+        ),
       );
     }
   }
@@ -72,10 +73,11 @@ Future<void> _enterLocalMusicWithIosDocuments(
   BuildContext context,
   WidgetRef ref,
 ) async {
+  final l10n = context.l10n;
   try {
     final dir = await getApplicationDocumentsDirectory();
     final scanner = ref.read(localLibraryScannerProvider);
-    await scanner.addFolder(dir.path, name: 'Kikite Documents');
+    await scanner.addFolder(dir.path, name: l10n.miscKikiteDocuments);
     await ref.read(serversProvider.notifier).enableLocalLibraryMode();
     unawaited(scanner.scanAll());
     if (context.mounted) {
@@ -84,7 +86,11 @@ Future<void> _enterLocalMusicWithIosDocuments(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not access Documents folder: $e')),
+        SnackBar(
+          content: Text(
+            context.l10n.miscCouldNotAccessDocumentsFolder(e.toString()),
+          ),
+        ),
       );
     }
   }
@@ -120,7 +126,7 @@ Future<bool> showConfirmApiKeyServerDialog(
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Sign into $displayName?',
+                ctx.l10n.miscSignIntoServerQuestion(displayName),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -134,7 +140,7 @@ Future<bool> showConfirmApiKeyServerDialog(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'An external link wants to sign you into this server using an API key:',
+                ctx.l10n.miscExternalLinkApiKeyPrompt,
                 style: TextStyle(color: c.dim, fontSize: 13),
               ),
               const SizedBox(height: AppTokens.spaceMd),
@@ -183,7 +189,7 @@ Future<bool> showConfirmApiKeyServerDialog(
               ),
               const SizedBox(height: AppTokens.spaceSm),
               Text(
-                'Only continue if you opened this link yourself and trust this server.',
+                ctx.l10n.miscOnlyContinueIfTrusted,
                 style: TextStyle(color: c.faint, fontSize: 11.5),
               ),
             ],
@@ -221,21 +227,21 @@ Future<bool> showConfirmApiKeyServerDialog(
     onSuccess?.call();
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Signed into $displayName')),
+        SnackBar(content: Text(context.l10n.miscSignedIntoServer(displayName))),
       );
     }
     return true;
   } on SubsonicException catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Sign in failed: ${e.message}')),
+        SnackBar(content: Text(context.l10n.miscSignInFailed(e.message))),
       );
     }
     return false;
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Sign in failed: $e')),
+        SnackBar(content: Text(context.l10n.miscSignInFailed(e.toString()))),
       );
     }
     return false;
@@ -280,9 +286,7 @@ class ServerListScreen extends ConsumerWidget {
                   Icon(LucideIcons.server, size: 48, color: c.accent),
                   const SizedBox(height: AppTokens.spaceMd),
                   Text(
-                    l10n.localeName == 'en'
-                        ? 'Connect to a music server'
-                        : l10n.onboardingConnectServer,
+                    l10n.miscConnectMusicServer,
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
@@ -364,7 +368,7 @@ class ServerListScreen extends ConsumerWidget {
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text(
-                                      'Local',
+                                      l10n.miscLocalBadge,
                                       style: TextStyle(
                                         fontSize: 10,
                                         fontWeight: FontWeight.w700,
@@ -397,7 +401,7 @@ class ServerListScreen extends ConsumerWidget {
                             ),
                             subtitle: Text(
                               s.isLocal
-                                  ? 'Local folders on this device'
+                                  ? l10n.miscLocalFoldersOnDevice
                                   : '${s.baseUrl} · ${s.authMode.label}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -415,7 +419,7 @@ class ServerListScreen extends ConsumerWidget {
                                 if (!serverLocked) ...[
                                   if (s.isLocal)
                                     IconButton(
-                                      tooltip: 'Manage local folders',
+                                      tooltip: l10n.miscManageLocalFolders,
                                       visualDensity: VisualDensity.compact,
                                       padding: EdgeInsets.zero,
                                       constraints: const BoxConstraints.tightFor(
@@ -449,8 +453,8 @@ class ServerListScreen extends ConsumerWidget {
                                     ),
                                   IconButton(
                                     tooltip: s.isLocal
-                                        ? 'Remove Local Music profile'
-                                        : 'Remove server',
+                                        ? l10n.miscRemoveLocalMusicProfile
+                                        : l10n.miscRemoveServer,
                                     visualDensity: VisualDensity.compact,
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints.tightFor(
@@ -463,13 +467,13 @@ class ServerListScreen extends ConsumerWidget {
                                         builder: (ctx) => AlertDialog(
                                           title: Text(
                                             s.isLocal
-                                                ? 'Remove Local Music?'
-                                                : 'Remove server?',
+                                                ? ctx.l10n.miscRemoveLocalMusicConfirm
+                                                : ctx.l10n.miscRemoveServerConfirm,
                                           ),
                                           content: Text(
                                             s.isLocal
-                                                ? 'Remove "${s.name}" from your saved libraries? Your audio files on disk will not be deleted.'
-                                                : 'Remove "${s.name}" (${s.baseUrl}) from your saved servers?',
+                                                ? ctx.l10n.miscRemoveLocalLibraryBody(s.name)
+                                                : ctx.l10n.miscRemoveSavedServerBody(s.name, s.baseUrl),
                                           ),
                                           actions: [
                                             TextButton(
@@ -507,7 +511,7 @@ class ServerListScreen extends ConsumerWidget {
                                   ),
                                 ] else
                                   IconButton(
-                                    tooltip: 'Update credentials',
+                                    tooltip: l10n.miscUpdateCredentials,
                                     onPressed: () =>
                                         context.push('/auth/add', extra: s),
                                     icon: Icon(
@@ -642,17 +646,15 @@ class OnboardingScreen extends ConsumerWidget {
                 SizedBox(height: compact ? 6 : AppTokens.spaceMd),
                 Text(
                   serverLocked
-                      ? 'Sign in to ${webCfg.serverName}'
-                      : (l10n.localeName == 'en'
-                            ? 'Connect to a music server'
-                            : l10n.onboardingConnectServer),
+                      ? l10n.miscSignInToServer(webCfg.serverName)
+                      : l10n.miscConnectMusicServer,
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 SizedBox(height: compact ? 2 : 6),
                 Text(
                   serverLocked
-                      ? 'Enter your credentials to start listening.'
+                      ? l10n.miscEnterCredentialsSubtitle
                       : l10n.onboardingSubtitle,
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall,
@@ -695,7 +697,7 @@ class OnboardingScreen extends ConsumerWidget {
                           color: c.dim,
                         ),
                         label: Text(
-                          'Use Kikite Documents Folder',
+                          l10n.miscUseKikiteDocumentsFolder,
                           style: TextStyle(fontSize: 12.5, color: c.dim),
                         ),
                       ),
@@ -714,9 +716,7 @@ class OnboardingScreen extends ConsumerWidget {
                     },
                     icon: Icon(LucideIcons.headphones, size: 15, color: c.dim),
                     label: Text(
-                      l10n.localeName == 'en'
-                          ? 'Join a Listen-Along as Guest'
-                          : l10n.sessionJoinAsGuestTitle,
+                      l10n.miscJoinListenAlongGuest,
                       style: TextStyle(fontSize: 13, color: c.dim),
                     ),
                   ),
@@ -787,9 +787,7 @@ class AddServerScreen extends StatelessWidget {
                         color: c.dim,
                       ),
                       label: Text(
-                        l10n.localeName == 'en'
-                            ? 'Join a Listen-Along as Guest'
-                            : l10n.sessionJoinAsGuestTitle,
+                        l10n.miscJoinListenAlongGuest,
                         style: TextStyle(fontSize: 13, color: c.dim),
                       ),
                     ),
@@ -910,6 +908,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
   }
 
   Future<void> _connect() async {
+    final l10n = context.l10n;
     final name = _nameCtrl.text.trim();
     final url = _urlCtrl.text.trim();
     final localUrl = _localUrlCtrl.text.trim();
@@ -918,12 +917,12 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
     final authMode = _effectiveAuthMode;
 
     if (url.isEmpty || cred.isEmpty) {
-      setState(() => _errorText = 'Server URL and credentials are required.');
+      setState(() => _errorText = l10n.miscServerUrlAndCredsRequired);
       return;
     }
     if (authMode != AuthMode.apiKey && username.isEmpty) {
       setState(
-        () => _errorText = 'Username is required for ${authMode.label}.',
+        () => _errorText = l10n.miscUsernameRequiredForAuthMode(authMode.label),
       );
       return;
     }
@@ -937,7 +936,9 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
     final host = Uri.tryParse(url)?.host ?? '';
     final draft = ServerConfig(
       id: id,
-      name: name.isEmpty ? (host.isNotEmpty ? host : 'Music Server') : name,
+      name: name.isEmpty
+          ? (host.isNotEmpty ? host : l10n.miscMusicServerFallback)
+          : name,
       baseUrl: url,
       authMode: authMode,
       username: username,
@@ -955,7 +956,9 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
     } on SubsonicException catch (e) {
       if (mounted) setState(() => _errorText = e.toString());
     } catch (e) {
-      if (mounted) setState(() => _errorText = 'Connection failed: $e');
+      if (mounted) {
+        setState(() => _errorText = l10n.miscConnectionFailed(e.toString()));
+      }
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -990,17 +993,15 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (!serverLocked) ...[
-          Text('NAME', style: Theme.of(context).textTheme.labelSmall),
+          Text(l10n.miscNameUpper, style: Theme.of(context).textTheme.labelSmall),
           SizedBox(height: labelGap),
           TextField(
             controller: _nameCtrl,
-            decoration: fieldDecoration('Onzoku Home'),
+            decoration: fieldDecoration(l10n.miscServerNameHint),
           ),
           SizedBox(height: fieldGap),
           Text(
-            l10n.localeName == 'en'
-                ? 'URL'
-                : l10n.onboardingServerUrl.toUpperCase(),
+            l10n.miscUrlUpper,
             style: Theme.of(context).textTheme.labelSmall,
           ),
           SizedBox(height: labelGap),
@@ -1052,7 +1053,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           SizedBox(height: fieldGap),
         ],
         Text(
-          'AUTHENTICATION',
+          l10n.miscAuthenticationUpper,
           style: Theme.of(context).textTheme.labelSmall,
         ),
         SizedBox(height: labelGap),
@@ -1064,13 +1065,13 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 )
               : null,
-          segments: const [
-            ButtonSegment(value: true, label: Text('API Token')),
+          segments: [
+            ButtonSegment(value: true, label: Text(l10n.miscApiToken)),
             ButtonSegment(
               value: false,
               label: FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text('Username & Password', maxLines: 1),
+                child: Text(l10n.miscUsernameAndPassword, maxLines: 1),
               ),
             ),
           ],
@@ -1080,9 +1081,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
         ),
         SizedBox(height: compact ? 4 : 8),
         Text(
-          _useApiToken
-              ? 'Recommended. Create an API key in your server settings; works across all endpoints.'
-              : 'Uses OpenSubsonic salted token auth (MD5) unless legacy u/p is enabled below.',
+          _useApiToken ? l10n.miscApiTokenHelp : l10n.miscTokenAuthHelp,
           style: TextStyle(color: c.faint, fontSize: 11.5),
         ),
         SizedBox(height: fieldGap),
@@ -1095,12 +1094,14 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           TextField(
             controller: _userCtrl,
             autofillHints: const [AutofillHints.username],
-            decoration: fieldDecoration('username'),
+            decoration: fieldDecoration(l10n.miscUsernameHintLower),
           ),
           SizedBox(height: fieldGap),
         ],
         Text(
-          _useApiToken ? 'API TOKEN' : l10n.onboardingPassword.toUpperCase(),
+          _useApiToken
+              ? l10n.miscApiTokenUpper
+              : l10n.onboardingPassword.toUpperCase(),
           style: Theme.of(context).textTheme.labelSmall,
         ),
         SizedBox(height: labelGap),
@@ -1109,7 +1110,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
           obscureText: true,
           autofillHints: _useApiToken ? null : const [AutofillHints.password],
           decoration: fieldDecoration(
-            _useApiToken ? 'Paste API key' : '••••••••',
+            _useApiToken ? l10n.miscPasteApiKey : '••••••••',
           ),
           onSubmitted: (_) => _submitting ? null : _connect(),
         ),
@@ -1120,11 +1121,11 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
             dense: true,
             visualDensity: compact ? VisualDensity.compact : null,
             title: Text(
-              'Legacy u/p auth',
+              l10n.miscLegacyUpAuth,
               style: TextStyle(color: c.text, fontSize: 12.5),
             ),
             subtitle: Text(
-              'Only for older Subsonic servers without token support',
+              l10n.miscLegacyUpAuthSubtitle,
               style: TextStyle(color: c.faint, fontSize: 11),
             ),
             value: _legacyPlaintext,
@@ -1186,7 +1187,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    'Advanced networking',
+                    l10n.miscAdvancedNetworking,
                     style: TextStyle(
                       color: c.accent,
                       fontSize: 12.5,
@@ -1196,7 +1197,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'LAN failover, custom headers, self-signed TLS',
+                      l10n.miscAdvancedNetworkingSubtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: c.faint, fontSize: 11),
@@ -1219,7 +1220,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'LOCAL LAN URL (OPTIONAL)',
+                    l10n.miscLocalLanUrlOptionalUpper,
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
                   SizedBox(height: labelGap),
@@ -1231,7 +1232,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Used automatically when reachable on your local network; fails back to the primary URL otherwise.',
+                    l10n.miscLocalLanUrlHelp,
                     style: TextStyle(color: c.faint, fontSize: 11),
                   ),
                   SizedBox(height: fieldGap),
@@ -1239,7 +1240,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                     children: [
                       Expanded(
                         child: Text(
-                          'CUSTOM HTTP HEADERS',
+                          l10n.miscCustomHttpHeadersUpper,
                           style: Theme.of(context).textTheme.labelSmall,
                         ),
                       ),
@@ -1256,16 +1257,16 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                           () => _headerPairs.add(_HeaderFieldPair()),
                         ),
                         icon: const Icon(LucideIcons.plus, size: 13),
-                        label: const Text(
-                          'Add header',
-                          style: TextStyle(fontSize: 12),
+                        label: Text(
+                          l10n.miscAddHeader,
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ),
                     ],
                   ),
                   if (_headerPairs.isEmpty)
                     Text(
-                      'Optional proxy auth headers such as CF-Access-Client-Id and CF-Access-Client-Secret.',
+                      l10n.miscCustomHttpHeadersHelp,
                       style: TextStyle(color: c.faint, fontSize: 11),
                     )
                   else
@@ -1278,7 +1279,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                             child: TextField(
                               key: Key('server-header-key-$i'),
                               controller: _headerPairs[i].keyCtrl,
-                              decoration: fieldDecoration('Header name'),
+                              decoration: fieldDecoration(l10n.miscHeaderName),
                             ),
                           ),
                           const SizedBox(width: 6),
@@ -1287,11 +1288,13 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                             child: TextField(
                               key: Key('server-header-val-$i'),
                               controller: _headerPairs[i].valueCtrl,
-                              decoration: fieldDecoration('Value'),
+                              decoration: fieldDecoration(
+                                l10n.smartPlaylistValue,
+                              ),
                             ),
                           ),
                           IconButton(
-                            tooltip: 'Remove header',
+                            tooltip: l10n.miscRemoveHeader,
                             visualDensity: VisualDensity.compact,
                             onPressed: () {
                               setState(() {
@@ -1316,11 +1319,11 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                       dense: true,
                       visualDensity: compact ? VisualDensity.compact : null,
                       title: Text(
-                        'Trust self-signed TLS certificate',
+                        l10n.miscTrustSelfSignedTls,
                         style: TextStyle(color: c.text, fontSize: 12.5),
                       ),
                       subtitle: Text(
-                        'Security note: Only bypasses CA verification for this server\'s configured hostname(s). Enable only for trusted self-hosted servers.',
+                        l10n.miscTrustSelfSignedTlsSubtitle,
                         style: TextStyle(color: c.warn, fontSize: 11),
                       ),
                       value: _allowSelfSignedCert,

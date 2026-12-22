@@ -89,7 +89,7 @@ class _SaveAsPlaylistDialogState extends ConsumerState<_SaveAsPlaylistDialog> {
             ),
             const SizedBox(height: 8),
             Text(
-              '${widget.tracks.length} tracks will be added.',
+              l10n.miscTracksWillBeAdded(widget.tracks.length),
               style: TextStyle(fontSize: 12, color: c.dim),
             ),
             if (_errorText != null) ...[
@@ -136,7 +136,7 @@ class _SaveAsPlaylistDialogState extends ConsumerState<_SaveAsPlaylistDialog> {
                     ref.invalidate(libraryOverviewProvider);
                     if (context.mounted) Navigator.of(context).pop();
                     widget.messenger.showSnackBar(
-                      SnackBar(content: Text('Saved playlist "$name"')),
+                      SnackBar(content: Text(l10n.miscSavedPlaylist(name))),
                     );
                   } catch (e) {
                     if (mounted) {
@@ -147,7 +147,7 @@ class _SaveAsPlaylistDialogState extends ConsumerState<_SaveAsPlaylistDialog> {
                     }
                   }
                 },
-          child: Text(_saving ? 'Saving…' : l10n.detailSavePlaylist),
+          child: Text(_saving ? l10n.miscSavingEllipsis : l10n.detailSavePlaylist),
         ),
       ],
     );
@@ -281,7 +281,7 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
               enabled: !_saving,
               decoration: InputDecoration(
                 labelText: l10n.playlistDescriptionOptional,
-                hintText: 'Album / track note',
+                hintText: l10n.miscShareDescriptionHint,
               ),
             ),
             const SizedBox(height: AppTokens.spaceMd),
@@ -307,8 +307,9 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
                 labelText: l10n.sharesPasswordOptional,
                 hintText: l10n.sharesLeaveBlankOpen,
                 suffixIcon: IconButton(
-                  tooltip:
-                      _obscurePassword ? 'Show password' : 'Hide password',
+                  tooltip: _obscurePassword
+                      ? l10n.miscShowPassword
+                      : l10n.miscHidePassword,
                   onPressed: () =>
                       setState(() => _obscurePassword = !_obscurePassword),
                   icon: Icon(
@@ -328,7 +329,9 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
         ),
         FilledButton.icon(
           icon: const Icon(LucideIcons.share2, size: 16),
-          label: Text(_saving ? 'Sharing…' : 'Share & Copy'),
+          label: Text(
+            _saving ? l10n.miscSharingEllipsis : l10n.miscShareAndCopy,
+          ),
           onPressed: _saving
               ? null
               : () async {
@@ -361,20 +364,22 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
                     if (context.mounted) Navigator.of(context).pop();
                     widget.messenger?.showSnackBar(
                       SnackBar(
-                        content: Text('Copied share URL: $shareUrl'),
+                        content: Text(l10n.miscCopiedShareUrl(shareUrl)),
                       ),
                     );
                   } on SubsonicException catch (e) {
                     if (mounted) setState(() => _saving = false);
                     widget.messenger?.showSnackBar(
                       SnackBar(
-                        content: Text('Share failed: ${e.message}'),
+                        content: Text(l10n.miscShareFailed(e.message)),
                       ),
                     );
                   } catch (e) {
                     if (mounted) setState(() => _saving = false);
                     widget.messenger?.showSnackBar(
-                      SnackBar(content: Text('Share failed: $e')),
+                      SnackBar(
+                        content: Text(l10n.miscShareFailed(e.toString())),
+                      ),
                     );
                   }
                 },
@@ -448,7 +453,7 @@ class _SharesManagerDialog extends ConsumerWidget {
                     if (shares.isEmpty) {
                       return Center(
                         child: Text(
-                          'No active shares yet. Right-click any track, album, or playlist to share.',
+                          l10n.miscNoActiveShares,
                           textAlign: TextAlign.center,
                           style: TextStyle(color: c.dim, fontSize: 12.5),
                         ),
@@ -476,7 +481,7 @@ class _SharesManagerDialog extends ConsumerWidget {
                               if (sh.hasPassword) ...[
                                 const SizedBox(width: 6),
                                 Tooltip(
-                                  message: 'Password protected',
+                                  message: l10n.miscPasswordProtected,
                                   child: Icon(
                                     LucideIcons.lock,
                                     size: 13,
@@ -487,14 +492,23 @@ class _SharesManagerDialog extends ConsumerWidget {
                             ],
                           ),
                           subtitle: Text(
-                            '${sh.entries.length} items · ${sh.visitCount} visits${sh.expires.isNotEmpty ? ' · exp ${sh.expires.split('T').first}' : ''}',
+                            sh.expires.isNotEmpty
+                                ? l10n.miscShareSummaryWithExpiry(
+                                    sh.entries.length,
+                                    sh.visitCount,
+                                    sh.expires.split('T').first,
+                                  )
+                                : l10n.miscShareSummary(
+                                    sh.entries.length,
+                                    sh.visitCount,
+                                  ),
                             style: TextStyle(color: c.dim, fontSize: 11.5),
                           ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
-                                tooltip: 'Edit share',
+                                tooltip: l10n.miscEditShareLower,
                                 onPressed: () => unawaited(
                                   _showEditShareDialog(context, ref, sh),
                                 ),
@@ -541,7 +555,9 @@ class _SharesManagerDialog extends ConsumerWidget {
                                   );
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                      content: Text('Copied share URL: $copyUrl'),
+                                      content: Text(
+                                        l10n.miscCopiedShareUrl(copyUrl),
+                                      ),
                                     ),
                                   );
                                 },
@@ -561,7 +577,9 @@ class _SharesManagerDialog extends ConsumerWidget {
                                         dialogCtx.l10n.sharesDeleteConfirm,
                                       ),
                                       content: Text(
-                                        'Revoke the share link "$label"? Anyone with the link will no longer be able to access it.',
+                                        dialogCtx.l10n.miscRevokeShareConfirm(
+                                          label,
+                                        ),
                                       ),
                                       actions: [
                                         TextButton(
@@ -601,7 +619,9 @@ class _SharesManagerDialog extends ConsumerWidget {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
                                         content: Text(
-                                          'Failed to delete share: $e',
+                                          context.l10n.miscFailedToDeleteShare(
+                                            e.toString(),
+                                          ),
                                         ),
                                       ),
                                     );
@@ -685,7 +705,9 @@ Future<void> _showShareQrDialog(
             onPressed: () {
               unawaited(Clipboard.setData(ClipboardData(text: shareUrl)));
               messenger?.showSnackBar(
-                SnackBar(content: Text('Copied share URL: $shareUrl')),
+                SnackBar(
+                  content: Text(dialogCtx.l10n.miscCopiedShareUrl(shareUrl)),
+                ),
               );
             },
             icon: const Icon(LucideIcons.copy, size: 14),
@@ -753,8 +775,8 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
     final c = context.colors;
     final l10n = context.l10n;
     final currentExpiryLabel = widget.share.expires.isNotEmpty
-        ? 'Keep current (${widget.share.expires.split('T').first})'
-        : 'Keep current (Never)';
+        ? l10n.miscKeepCurrentExpiryDate(widget.share.expires.split('T').first)
+        : l10n.miscKeepCurrentExpiryNever;
     return AlertDialog(
       backgroundColor: c.elevated,
       title: Text(l10n.sharesEditShare),
@@ -770,7 +792,7 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
               autofocus: true,
               decoration: InputDecoration(
                 labelText: l10n.playlistDescription,
-                hintText: 'Album / track note',
+                hintText: l10n.miscShareDescriptionHint,
               ),
             ),
             const SizedBox(height: AppTokens.spaceMd),
@@ -812,14 +834,15 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
               obscureText: _obscurePassword,
               decoration: InputDecoration(
                 labelText: widget.share.hasPassword
-                    ? 'New password (leave blank to keep)'
+                    ? l10n.miscNewPasswordKeepBlank
                     : l10n.sharesPasswordOptional,
                 hintText: widget.share.hasPassword
-                    ? 'Enter new password to replace'
-                    : 'Protect share with a password',
+                    ? l10n.miscEnterNewPasswordToReplace
+                    : l10n.miscProtectShareWithPassword,
                 suffixIcon: IconButton(
-                  tooltip:
-                      _obscurePassword ? 'Show password' : 'Hide password',
+                  tooltip: _obscurePassword
+                      ? l10n.miscShowPassword
+                      : l10n.miscHidePassword,
                   onPressed: () =>
                       setState(() => _obscurePassword = !_obscurePassword),
                   icon: Icon(
@@ -901,19 +924,21 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
                     if (mounted) setState(() => _saving = false);
                     widget.messenger.showSnackBar(
                       SnackBar(
-                        content: Text('Failed to update share: ${e.message}'),
+                        content: Text(l10n.miscFailedToUpdateShare(e.message)),
                       ),
                     );
                   } catch (e) {
                     if (mounted) setState(() => _saving = false);
                     widget.messenger.showSnackBar(
                       SnackBar(
-                        content: Text('Failed to update share: $e'),
+                        content: Text(
+                          l10n.miscFailedToUpdateShare(e.toString()),
+                        ),
                       ),
                     );
                   }
                 },
-          child: Text(_saving ? 'Saving…' : l10n.commonSave),
+          child: Text(_saving ? l10n.miscSavingEllipsis : l10n.commonSave),
         ),
       ],
     );
@@ -944,8 +969,10 @@ Future<void> showSleepTimerDialog(BuildContext context, WidgetRef ref) async {
                   padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
                   child: Text(
                     pb.sleepTimerMode == SleepTimerMode.endOfTrack
-                        ? 'Active: Pause at end of current track'
-                        : 'Remaining: ${_formatCountdown(pb.sleepRemaining ?? Duration.zero)}',
+                        ? l10n.miscSleepTimerActiveEndOfTrack
+                        : l10n.miscSleepTimerRemaining(
+                            _formatCountdown(pb.sleepRemaining ?? Duration.zero),
+                          ),
                     style: TextStyle(
                       color: c.accent,
                       fontWeight: FontWeight.w600,
@@ -957,7 +984,7 @@ Future<void> showSleepTimerDialog(BuildContext context, WidgetRef ref) async {
                 ListTile(
                   dense: true,
                   leading: const Icon(LucideIcons.timer, size: 17),
-                  title: Text('$mins minutes'),
+                  title: Text(l10n.miscSleepTimerMinutes(mins)),
                   onTap: () {
                     ctrl.setSleepTimer(Duration(minutes: mins));
                     Navigator.of(dialogCtx).pop();

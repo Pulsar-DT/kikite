@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
@@ -24,15 +25,14 @@ void clearQueueUpNextWithUndo(
   final messenger = ScaffoldMessenger.maybeOf(context);
   AppHaptics.selection();
   unawaited(ctrl.clearUpNext());
+  final l10n = context.l10n;
   messenger
     ?..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: Text(
-          'Cleared ${removed.length} ${removed.length == 1 ? 'track' : 'tracks'} from up next',
-        ),
+        content: Text(l10n.plrClearedUpNext(removed.length)),
         action: SnackBarAction(
-          label: 'Undo',
+          label: l10n.detailUndo,
           onPressed: () {
             unawaited(ctrl.addToQueue(removed));
           },
@@ -125,7 +125,7 @@ class SharedQueueList extends ConsumerWidget {
     final artRadius = dense ? 4.0 : 7.0;
 
     final removeButton = IconButton(
-      tooltip: 'Remove from queue',
+      tooltip: context.l10n.plrRemoveFromQueue,
       visualDensity: VisualDensity.compact,
       style: IconButton.styleFrom(
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -359,7 +359,7 @@ class SharedQueueList extends ConsumerWidget {
                                   minWidth: 28,
                                   minHeight: 28,
                                 ),
-                                tooltip: 'Queue actions',
+                                tooltip: context.l10n.plrQueueActions,
                                 onPressed: () {
                                   final box =
                                       btnCtx.findRenderObject() as RenderBox?;
@@ -450,7 +450,7 @@ class SharedQueueList extends ConsumerWidget {
           emptyState ??
               Center(
                 child: Text(
-                  'No matching tracks in queue',
+                  context.l10n.plrNoMatchingTracksInQueue,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 13, color: c.dim),
@@ -484,7 +484,7 @@ class SharedQueueList extends ConsumerWidget {
         emptyState ??
             Center(
               child: Text(
-                'Queue is empty',
+                context.l10n.plrQueueIsEmpty,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: dense ? 12 : 13, color: c.dim),

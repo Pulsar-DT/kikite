@@ -49,8 +49,8 @@ String _formatCacheLimit(int bytes) {
   return formatDownloadBytes(bytes);
 }
 
-String _formatOfflineStorageLimit(int bytes) {
-  if (bytes <= 0) return 'Unlimited';
+String _formatOfflineStorageLimit(AppLocalizations l10n, int bytes) {
+  if (bytes <= 0) return l10n.setBUnlimited;
   const gb = 1024 * 1024 * 1024;
   if (bytes % gb == 0) return '${bytes ~/ gb} GB';
   return formatDownloadBytes(bytes);
@@ -60,6 +60,7 @@ class DownloadsSettingsSection extends ConsumerWidget {
   const DownloadsSettingsSection({super.key});
 
   Widget _buildDownloadFormatDropdown({
+    required AppLocalizations l10n,
     required DownloadFormatPreset preset,
     required TranscodeProfileSelection? serverProfile,
     required List<OnzokuTranscodeProfileItem> onzokuProfiles,
@@ -73,7 +74,9 @@ class DownloadsSettingsSection extends ConsumerWidget {
     void addPreset(DownloadFormatPreset p) {
       final val = 'preset:${p.id}';
       if (!seenValues.add(val)) return;
-      items.add(DropdownMenuItem(value: val, child: Text(p.label)));
+      items.add(
+        DropdownMenuItem(value: val, child: Text(p.localizedLabel(l10n))),
+      );
     }
 
     addPreset(DownloadFormatPreset.sameAsStreaming);
@@ -84,8 +87,8 @@ class DownloadsSettingsSection extends ConsumerWidget {
       if (!seenValues.add(val)) continue;
       profileById[p.id] = p;
       final label = p.bitRate > 0
-          ? '${p.format.toUpperCase()} · ${p.bitRate} kbps (Server)'
-          : '${p.format.toUpperCase()} · Lossless (Server)';
+          ? l10n.setBFormatBitrateServer(p.format.toUpperCase(), p.bitRate)
+          : l10n.setBFormatLosslessServer(p.format.toUpperCase());
       items.add(DropdownMenuItem(value: val, child: Text(label)));
     }
 
@@ -100,7 +103,9 @@ class DownloadsSettingsSection extends ConsumerWidget {
       items.add(
         DropdownMenuItem(
           value: currentValue,
-          child: Text(serverProfile?.label ?? preset.label),
+          child: Text(
+            serverProfile?.localizedLabel(l10n) ?? preset.localizedLabel(l10n),
+          ),
         ),
       );
     }
@@ -159,10 +164,14 @@ class DownloadsSettingsSection extends ConsumerWidget {
           children: [
             SettingsControlRow(
               title: l10n.settingsDownloadFormat,
-              subtitle:
-                  '${settings.downloadServerTranscodeProfile?.subtitle ?? settings.downloadFormat.subtitle}. Applies to new downloads.',
+              subtitle: l10n.setBDownloadFormatAppliesNew(
+                settings.downloadServerTranscodeProfile
+                        ?.localizedSubtitle(l10n) ??
+                    settings.downloadFormat.localizedSubtitle(l10n),
+              ),
               desktopControlWidth: 280,
               control: _buildDownloadFormatDropdown(
+                l10n: l10n,
                 preset: settings.downloadFormat,
                 serverProfile: settings.downloadServerTranscodeProfile,
                 onzokuProfiles: onzokuProfiles,
@@ -180,7 +189,9 @@ class DownloadsSettingsSection extends ConsumerWidget {
               title: l10n.settingsOfflineStorageLimit,
               subtitle: l10n.settingsOfflineStorageLimitSubtitle,
               trailingMeta: Text(
-                '${formatDownloadBytes(dl.totalCompletedBytes)} used',
+                l10n.setBStorageUsed(
+                  formatDownloadBytes(dl.totalCompletedBytes),
+                ),
                 style: TextStyle(
                   color: c.dim,
                   fontSize: 12,
@@ -203,7 +214,7 @@ class DownloadsSettingsSection extends ConsumerWidget {
                   for (final bytes in options)
                     DropdownMenuItem<int>(
                       value: bytes,
-                      child: Text(_formatOfflineStorageLimit(bytes)),
+                      child: Text(_formatOfflineStorageLimit(l10n, bytes)),
                     ),
                 ],
                 onChanged: (bytes) {
@@ -222,8 +233,8 @@ class DownloadsSettingsSection extends ConsumerWidget {
               icon: LucideIcons.cloudOff,
               title: l10n.downloadsOfflineMode,
               subtitle: settings.offlineMode
-                  ? 'Active — network refreshes paused; scrobbles queue offline'
-                  : 'Use local downloads & cache without background server requests',
+                  ? l10n.setBOfflineModeActiveSubtitle
+                  : l10n.setBOfflineModeInactiveSubtitle,
               subtitleColor: settings.offlineMode ? c.warn : c.dim,
               value: settings.offlineMode,
               onChanged: (v) => unawaited(
@@ -234,8 +245,8 @@ class DownloadsSettingsSection extends ConsumerWidget {
               icon: LucideIcons.wifi,
               title: l10n.downloadsWifiOnly,
               subtitle: dl.waitingForWifi
-                  ? 'Waiting for Wi-Fi connection before resuming downloads'
-                  : 'Defer offline downloads when on metered mobile data',
+                  ? l10n.setBWifiOnlyWaitingSubtitle
+                  : l10n.setBWifiOnlyDefaultSubtitle,
               subtitleColor: dl.waitingForWifi ? c.warn : c.dim,
               value: settings.wifiOnlyDownloads,
               onChanged: (v) => unawaited(
@@ -278,8 +289,10 @@ class DownloadsSettingsSection extends ConsumerWidget {
             SettingsActionRow(
               icon: LucideIcons.hardDriveDownload,
               title: l10n.settingsOfflineStorageAndDownloads,
-              subtitle:
-                  '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
+              subtitle: l10n.setBStorageUsedTracks(
+                formatDownloadBytes(dl.totalCompletedBytes),
+                dl.completedTracks.length,
+              ),
               onTap: () => context.go('/downloads'),
             ),
             if (DownloadFolderService.isSupported &&
@@ -318,7 +331,7 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not choose folder: $e')),
+        SnackBar(content: Text(context.l10n.setBCouldNotChooseFolder('$e'))),
       );
     } finally {
       if (mounted) {
@@ -342,7 +355,7 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
         ? (widget.settings.downloadsCustomRootLabel?.isNotEmpty == true
               ? widget.settings.downloadsCustomRootLabel!
               : customUri)
-        : 'Default app folder';
+        : l10n.setBDefaultAppFolder;
 
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
@@ -387,7 +400,9 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
                 key: const Key('settings-choose-downloads-folder-btn'),
                 onPressed: _picking ? null : _pickFolder,
                 icon: const Icon(LucideIcons.folderOpen, size: 15),
-                label: Text(_picking ? 'Opening…' : 'Choose folder…'),
+                label: Text(
+                  _picking ? l10n.setBOpening : l10n.setBChooseFolder,
+                ),
               ),
               if (hasCustom)
                 TextButton(
@@ -400,8 +415,8 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
           const SizedBox(height: 6),
           Text(
             hasCustom
-                ? 'New downloads are saved here; existing downloads keep their current location.'
-                : 'Choose a custom folder to store newly downloaded offline tracks.',
+                ? l10n.setBDownloadsFolderCustomHint
+                : l10n.setBDownloadsFolderDefaultHint,
             style: TextStyle(color: c.faint, fontSize: 11.5),
           ),
         ],
@@ -468,7 +483,7 @@ class _CacheStorageSubsectionState
       await _refreshStats();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Cover art cache cleared.')),
+        SnackBar(content: Text(context.l10n.setBCoverArtCacheCleared)),
       );
     } finally {
       if (mounted) setState(() => _clearingCover = false);
@@ -483,7 +498,7 @@ class _CacheStorageSubsectionState
       await _refreshStats();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Audio stream cache cleared.')),
+        SnackBar(content: Text(context.l10n.setBAudioStreamCacheCleared)),
       );
     } finally {
       if (mounted) setState(() => _clearingAudio = false);
@@ -499,7 +514,7 @@ class _CacheStorageSubsectionState
       await _refreshStats();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Metadata & lyrics cache cleared.')),
+        SnackBar(content: Text(context.l10n.setBMetadataLyricsCacheCleared)),
       );
     } finally {
       if (mounted) setState(() => _clearingMeta = false);
@@ -524,15 +539,21 @@ class _CacheStorageSubsectionState
     }
 
     final coverSizeLabel = _coverCacheBytes == null
-        ? 'Calculating…'
-        : '${formatDownloadBytes(_coverCacheBytes!)} used';
+        ? l10n.setBCalculating
+        : l10n.setBStorageUsed(formatDownloadBytes(_coverCacheBytes!));
     final audioStatsLabel =
         (_audioCacheBytes == null || _audioCacheEntries == null)
-        ? 'Calculating…'
-        : '${formatDownloadBytes(_audioCacheBytes!)} used · ${_audioCacheEntries!} ${_audioCacheEntries == 1 ? 'track' : 'tracks'}';
+        ? l10n.setBCalculating
+        : l10n.setBAudioCacheStats(
+            formatDownloadBytes(_audioCacheBytes!),
+            l10n.trackCountLabel(_audioCacheEntries!),
+          );
     final metaStatsLabel = (_uiCacheEntries == null || _uiCacheBytes == null)
-        ? 'Calculating…'
-        : '${_uiCacheEntries!} ${_uiCacheEntries == 1 ? 'entry' : 'entries'} · ${formatDownloadBytes(_uiCacheBytes!)}';
+        ? l10n.setBCalculating
+        : l10n.setBMetadataCacheStats(
+            _uiCacheEntries!,
+            formatDownloadBytes(_uiCacheBytes!),
+          );
 
     return SettingsEditorialList(
       subheading: l10n.settingsCacheAndStorage,
@@ -587,7 +608,9 @@ class _CacheStorageSubsectionState
               OutlinedButton(
                 key: const Key('settings-clear-audio-cache-btn'),
                 onPressed: _clearingAudio ? null : _clearAudioCache,
-                child: Text(_clearingAudio ? 'Clearing…' : l10n.commonClear),
+                child: Text(
+                  _clearingAudio ? l10n.setBClearing : l10n.commonClear,
+                ),
               ),
             ],
           ),
@@ -642,7 +665,9 @@ class _CacheStorageSubsectionState
               OutlinedButton(
                 key: const Key('settings-clear-cover-cache-btn'),
                 onPressed: _clearingCover ? null : _clearCoverCache,
-                child: Text(_clearingCover ? 'Clearing…' : l10n.commonClear),
+                child: Text(
+                  _clearingCover ? l10n.setBClearing : l10n.commonClear,
+                ),
               ),
             ],
           ),
@@ -682,7 +707,9 @@ class _CacheStorageSubsectionState
               OutlinedButton(
                 key: const Key('settings-clear-metadata-cache-btn'),
                 onPressed: _clearingMeta ? null : _clearMetadataCache,
-                child: Text(_clearingMeta ? 'Clearing…' : l10n.commonClear),
+                child: Text(
+                  _clearingMeta ? l10n.setBClearing : l10n.commonClear,
+                ),
               ),
             ],
           ),

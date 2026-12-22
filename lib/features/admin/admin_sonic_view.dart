@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -165,27 +166,28 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
   Future<void> _uninstall() async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Uninstall Sonic Analyzer?'),
-        content: const Text(
-          'This removes the server-managed Sonic Analyzer virtual environment. Your music library files will not be touched.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Uninstall'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final dialogL10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(dialogL10n.admUninstallSonicTitle),
+          content: Text(dialogL10n.admUninstallSonicBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(dialogL10n.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(dialogL10n.admUninstall),
+            ),
+          ],
+        );
+      },
     );
     if (confirm != true || !mounted) return;
     await _runOp(
       () => widget.client.uninstallSonicAnalyzer(),
-      okMsg: 'Sonic Analyzer uninstalled.',
+      okMsg: context.l10n.admSonicUninstalled,
     );
   }
 
@@ -198,13 +200,14 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
         autoAnalyze: sonic.autoAnalyze,
         workers: clamped,
       ),
-      okMsg: 'Parallel workers updated to $clamped.',
+      okMsg: context.l10n.admParallelWorkersUpdated(clamped),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final sonic = _sonic;
 
     if ((_loading || widget.loading) && sonic == null) {
@@ -214,19 +217,19 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
     String statusLabel;
     Color statusColor;
     if (sonic == null) {
-      statusLabel = 'Unavailable';
+      statusLabel = l10n.admUnavailable;
       statusColor = c.dim;
     } else if (sonic.installing) {
-      statusLabel = 'Installing…';
+      statusLabel = l10n.admInstallingEllipsis;
       statusColor = c.warn;
     } else if (sonic.running) {
-      statusLabel = 'Analyzing…';
+      statusLabel = l10n.admAnalyzingEllipsis;
       statusColor = c.accent;
     } else if (sonic.installed) {
-      statusLabel = 'Installed';
+      statusLabel = l10n.admInstalled;
       statusColor = c.ok;
     } else {
-      statusLabel = 'Not installed';
+      statusLabel = l10n.admNotInstalled;
       statusColor = c.dim;
     }
 
@@ -266,7 +269,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Sonic Analyzer',
+                      l10n.admSonicAnalyzer,
                       style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                         fontSize: 20,
                         fontWeight: FontWeight.w700,
@@ -275,14 +278,14 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      'Extracts tempo, energy, brightness, moods, and acoustic fingerprints across your library.',
+                      l10n.admSonicAnalyzerSubtitle,
                       style: TextStyle(fontSize: 13, color: c.dim),
                     ),
                   ],
                 ),
               ),
               IconButton(
-                tooltip: 'Refresh status',
+                tooltip: l10n.admRefreshStatus,
                 onPressed: _busy ? null : () => unawaited(_loadStatus()),
                 icon: const Icon(LucideIcons.refreshCw, size: 16),
               ),
@@ -319,24 +322,28 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
             const SizedBox(height: AppTokens.spaceMd),
           ],
           AdminSectionCard(
-            title: 'Status & actions',
+            title: l10n.admStatusAndActions,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 AdminKvRow(
-                  label: 'Status',
+                  label: l10n.admStatus,
                   value: statusLabel,
                   valueColor: statusColor,
                 ),
                 if (sonic != null) ...[
                   AdminKvRow(
                     label: 'Python 3',
-                    value: sonic.pythonAvailable ? 'Available' : 'Missing',
+                    value: sonic.pythonAvailable
+                        ? l10n.admAvailable
+                        : l10n.admMissing,
                     valueColor: sonic.pythonAvailable ? c.ok : c.err,
                   ),
                   AdminKvRow(
                     label: 'FFmpeg',
-                    value: sonic.ffmpegAvailable ? 'Available' : 'Missing',
+                    value: sonic.ffmpegAvailable
+                        ? l10n.admAvailable
+                        : l10n.admMissing,
                     valueColor: sonic.ffmpegAvailable ? c.ok : c.err,
                   ),
                 ],
@@ -353,7 +360,10 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                   Row(
                     children: [
                       Text(
-                        '${_formatInt(sonic.analyzed)} / ${_formatInt(sonic.total)} tracks analyzed',
+                        l10n.admTracksAnalyzedProgress(
+                          _formatInt(sonic.analyzed),
+                          _formatInt(sonic.total),
+                        ),
                         style: TextStyle(
                           fontSize: 12.5,
                           color: c.text,
@@ -397,7 +407,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Installing Sonic Analyzer in server virtual environment…',
+                            l10n.admInstallingSonicVenv,
                             style: TextStyle(color: c.dim, fontSize: 13),
                           ),
                         ),
@@ -406,7 +416,10 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                   else if (!sonic.installed) ...[
                     if (missingDeps.isNotEmpty) ...[
                       Text(
-                        'Missing server ${missingDeps.length == 1 ? 'dependency' : 'dependencies'}: ${missingDeps.join(', ')}. Install on the server to enable Sonic Analyzer.',
+                        l10n.admMissingServerDepsSonic(
+                          missingDeps.length,
+                          missingDeps.join(', '),
+                        ),
                         style: TextStyle(fontSize: 12.5, color: c.err),
                       ),
                       const SizedBox(height: 10),
@@ -418,10 +431,10 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                             ? null
                             : () => _runOp(
                                 () => widget.client.installSonicAnalyzer(),
-                                okMsg: 'Sonic Analyzer installation started.',
+                                okMsg: l10n.admSonicInstallStarted,
                               ),
                         icon: const Icon(LucideIcons.download, size: 15),
-                        label: const Text('Install Sonic Analyzer'),
+                        label: Text(l10n.admInstallSonicAnalyzer),
                       ),
                     ),
                   ] else
@@ -435,10 +448,10 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                                 ? null
                                 : () => _runOp(
                                     () => widget.client.stopSonicAnalysis(),
-                                    okMsg: 'Sonic analysis stopped.',
+                                    okMsg: l10n.admSonicAnalysisStopped,
                                   ),
                             icon: const Icon(LucideIcons.square, size: 14),
-                            label: const Text('Stop'),
+                            label: Text(l10n.admStop),
                           )
                         else
                           FilledButton.icon(
@@ -446,10 +459,10 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                                 ? null
                                 : () => _runOp(
                                     () => widget.client.startSonicAnalysis(),
-                                    okMsg: 'Sonic analysis started.',
+                                    okMsg: l10n.admSonicAnalysisStarted,
                                   ),
                             icon: const Icon(LucideIcons.play, size: 15),
-                            label: const Text('Analyze New'),
+                            label: Text(l10n.admAnalyzeNew),
                           ),
                         OutlinedButton.icon(
                           onPressed: _busy || sonic.running
@@ -458,10 +471,10 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                                   () => widget.client.startSonicAnalysis(
                                     force: true,
                                   ),
-                                  okMsg: 'Full sonic re-analysis started.',
+                                  okMsg: l10n.admFullSonicReanalysisStarted,
                                 ),
                           icon: const Icon(LucideIcons.refreshCw, size: 15),
-                          label: const Text('Re-analyze All'),
+                          label: Text(l10n.admReanalyzeAll),
                         ),
                         OutlinedButton.icon(
                           onPressed: _busy || sonic.running ? null : _uninstall,
@@ -471,7 +484,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                             color: c.err,
                           ),
                           label: Text(
-                            'Uninstall',
+                            l10n.admUninstall,
                             style: TextStyle(color: c.err),
                           ),
                         ),
@@ -493,15 +506,15 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
           if (sonic != null && sonic.installed) ...[
             const SizedBox(height: AppTokens.spaceMd),
             AdminSectionCard(
-              title: 'Configuration',
+              title: l10n.admConfiguration,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Auto-analyze after scan'),
+                    title: Text(l10n.admAutoAnalyzeAfterScan),
                     subtitle: Text(
-                      'Automatically extract sonic features for new tracks when a library scan finishes.',
+                      l10n.admAutoAnalyzeAfterScanSubtitle,
                       style: TextStyle(fontSize: 12.5, color: c.dim),
                     ),
                     value: sonic.autoAnalyze,
@@ -514,8 +527,8 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                               workers: activeWorkers,
                             ),
                             okMsg: v
-                                ? 'Auto-analyze after scan enabled.'
-                                : 'Auto-analyze after scan disabled.',
+                                ? l10n.admAutoAnalyzeEnabled
+                                : l10n.admAutoAnalyzeDisabled,
                           ),
                   ),
                   Divider(color: c.line.withValues(alpha: 0.7), height: 24),
@@ -526,7 +539,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Parallel workers',
+                              l10n.admParallelWorkers,
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w500,
@@ -535,7 +548,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Concurrent analyzer processes used during library runs.',
+                              l10n.admParallelWorkersSubtitle,
                               style: TextStyle(fontSize: 12.5, color: c.dim),
                             ),
                           ],
@@ -543,7 +556,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                       ),
                       const SizedBox(width: 12),
                       Text(
-                        '$activeWorkers of $maxWorkers ${maxWorkers == 1 ? 'core' : 'cores'}',
+                        l10n.admWorkersOfCores(maxWorkers, activeWorkers),
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -558,7 +571,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                     Row(
                       children: [
                         IconButton(
-                          tooltip: 'Decrease workers',
+                          tooltip: l10n.admDecreaseWorkers,
                           visualDensity: VisualDensity.compact,
                           onPressed: _busy || activeWorkers <= 1
                               ? null
@@ -585,7 +598,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Increase workers',
+                          tooltip: l10n.admIncreaseWorkers,
                           visualDensity: VisualDensity.compact,
                           onPressed: _busy || activeWorkers >= maxWorkers
                               ? null
@@ -603,7 +616,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
           ],
           const SizedBox(height: AppTokens.spaceMd),
           AdminSectionCard(
-            title: 'Per-library Sonic stats & analysis',
+            title: l10n.admPerLibrarySonicStatsTitle,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -612,8 +625,14 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                 Expanded(
                   child: Text(
                     hasStats && stats.totalCount > 0
-                        ? '${_formatInt(stats.analyzedCount)} / ${_formatInt(stats.totalCount)} tracks analyzed (${((stats.analyzedCount / stats.totalCount) * 100).round().clamp(0, 100)}%). Detailed BPM, energy, mood distribution, and per-library analysis live in Onzoku Manager → Sonic.'
-                        : 'Detailed BPM, energy, mood distribution, and per-library analysis live in Onzoku Manager → Sonic.',
+                        ? l10n.admSonicStatsSummaryWithProgress(
+                            _formatInt(stats.analyzedCount),
+                            _formatInt(stats.totalCount),
+                            ((stats.analyzedCount / stats.totalCount) * 100)
+                                .round()
+                                .clamp(0, 100),
+                          )
+                        : l10n.admSonicStatsSummaryDefault,
                     style: TextStyle(color: c.dim, fontSize: 13, height: 1.35),
                   ),
                 ),
@@ -626,7 +645,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
                     }
                   },
                   icon: const Icon(LucideIcons.arrowUpRight, size: 14),
-                  label: const Text('Open Sonic'),
+                  label: Text(l10n.admOpenSonic),
                 ),
               ],
             ),
@@ -670,7 +689,7 @@ class _InstallLogExpander extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  'Install log',
+                  context.l10n.admInstallLog,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,

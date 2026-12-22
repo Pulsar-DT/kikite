@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
 import '../api/subsonic_models.dart';
 
 @immutable
@@ -25,6 +26,25 @@ class QuickPick {
 
   /// Local offline fallback mix pool tied to this recipe.
   final List<Track> heuristicPool;
+
+  String localizedTitle(AppLocalizations l10n) => switch (id) {
+    'for_you' => l10n.finMixForYou,
+    'fresh' => l10n.finMixFresh,
+    'rewind' => l10n.finMixRewind,
+    'deep_cuts' => l10n.finMixDeepCuts,
+    'chill_focus' => l10n.finMixChillFocus,
+    _ => title,
+  };
+
+  String localizedSubtitle(AppLocalizations l10n) => switch ((id, subtitle)) {
+    ('for_you', 'Plays & favorites') => l10n.finMixPlaysFavorites,
+    ('for_you', 'Cold-start mix') => l10n.finMixColdStart,
+    ('fresh', 'Newly added picks') => l10n.finMixNewlyAddedPicks,
+    ('rewind', 'Most-played rotation') => l10n.brwMixOnRepeatSub,
+    ('deep_cuts', 'Less-played gems') => l10n.brwMixForgottenSub,
+    ('chill_focus', 'Mood & genre blend') => l10n.finMixMoodGenreBlend,
+    _ => subtitle,
+  };
 
   Map<String, dynamic> toJson() => {
     'id': id,

@@ -398,6 +398,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
   bool _summaryIsBeets = false;
   int _tab = 0; // 0 = Upload, 1 = Manage
   String? _actionStatus;
+  bool _actionStatusIsError = false;
   int? _browsingLibId;
   String? _browsingLibName;
   bool _loadingAlbums = false;
@@ -448,7 +449,8 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
       if (!mounted || seq != _browseSeq) return;
       setState(() {
         _loadingAlbums = false;
-        _actionStatus = 'Failed to list albums: $e';
+        _actionStatus = context.l10n.brwFailedListAlbums('$e');
+        _actionStatusIsError = true;
       });
     }
   }
@@ -460,19 +462,31 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
     if (client == null || srv == null) return;
-    setState(() => _actionStatus = null);
+    setState(() {
+      _actionStatus = null;
+      _actionStatusIsError = false;
+    });
     try {
       await op(client);
       if (!mounted) return;
       _invalidateLibraryCaches(ref, srv.id);
-      setState(() => _actionStatus = message);
+      setState(() {
+        _actionStatus = message;
+        _actionStatusIsError = false;
+      });
     } on SubsonicException catch (e) {
       if (mounted) {
-        setState(() => _actionStatus = 'Error: ${e.message}');
+        setState(() {
+          _actionStatus = context.l10n.brwErrorPrefix(e.message);
+          _actionStatusIsError = true;
+        });
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _actionStatus = 'Error: $e');
+        setState(() {
+          _actionStatus = context.l10n.brwErrorPrefix('$e');
+          _actionStatusIsError = true;
+        });
       }
     }
   }
@@ -485,17 +499,15 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to read dropped files: $e')),
+        SnackBar(content: Text(context.l10n.brwFailedReadDroppedFiles('$e'))),
       );
       return;
     }
     if (!mounted) return;
     if (items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'No supported audio files, archives, cover art, or .lrc files found.',
-          ),
+        SnackBar(
+          content: Text(context.l10n.brwNoSupportedDroppedFiles),
         ),
       );
       return;
@@ -523,12 +535,12 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
   }
 
   Future<void> _pickFiles() async {
-    const audioGroup = XTypeGroup(
-      label: 'Audio, Archives & Companion Files',
+    final audioGroup = XTypeGroup(
+      label: context.l10n.brwAudioArchivesCompanionType,
       extensions: _kPickerExts,
     );
     try {
-      final files = await openFiles(acceptedTypeGroups: const [audioGroup]);
+      final files = await openFiles(acceptedTypeGroups: [audioGroup]);
       if (files.isNotEmpty && mounted) {
         final items = <UploadQueueItem>[];
         for (final f in files) {
@@ -604,8 +616,8 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('File picker is unavailable on this system.'),
+        SnackBar(
+          content: Text(context.l10n.brwFilePickerUnavailable),
         ),
       );
     }
@@ -650,7 +662,9 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Failed to read folder "${p.basename(dirPath)}": $e'),
+          content: Text(
+            context.l10n.brwFailedReadFolder(p.basename(dirPath), '$e'),
+          ),
         ),
       );
       return;
@@ -660,7 +674,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'No supported audio, cover art, or .lrc files found in "${p.basename(dirPath)}".',
+            context.l10n.brwNoSupportedFilesInFolder(p.basename(dirPath)),
           ),
         ),
       );
@@ -682,14 +696,20 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     return 'batch-$ts-$rand';
   }
 
-  String _resolveDestinationLabel(List<MusicFolder> folders, bool isOnzoku) {
+  String _resolveDestinationLabel(
+    AppLocalizations l10n,
+    List<MusicFolder> folders,
+    bool isOnzoku,
+  ) {
     for (final f in folders) {
       if (f.id == _selectedFolderId) return f.name;
     }
     if (isOnzoku && folders.isNotEmpty) {
       return folders.first.name;
     }
-    return isOnzoku ? 'music library' : 'server library';
+    return isOnzoku
+        ? l10n.brwMusicLibraryDefault
+        : l10n.brwServerLibraryDefault;
   }
 
   Future<void> _startUpload() async {
@@ -771,7 +791,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
             if (!mounted) break;
             setState(() {
               item.status = UploadQueueStatus.error;
-              item.statusDetail = 'File does not exist';
+              item.statusDetail = context.l10n.brwFileDoesNotExist;
             });
             failedCount++;
             continue;
@@ -781,7 +801,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
         } else {
           setState(() {
             item.status = UploadQueueStatus.error;
-            item.statusDetail = 'Cannot read file stream';
+            item.statusDetail = context.l10n.brwCannotReadFileStream;
           });
           failedCount++;
           continue;
@@ -849,7 +869,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
           if (mounted) {
             setState(() {
               item.status = UploadQueueStatus.cancelled;
-              item.statusDetail = 'Cancelled';
+              item.statusDetail = context.l10n.brwCancelled;
             });
           }
           break;
@@ -866,7 +886,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
           if (mounted) {
             setState(() {
               item.status = UploadQueueStatus.cancelled;
-              item.statusDetail = 'Cancelled';
+              item.statusDetail = context.l10n.brwCancelled;
             });
           }
           break;
@@ -908,33 +928,38 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
       _invalidateLibraryCaches(ref, srv.id);
     }
 
-    final destLabel = _resolveDestinationLabel(folders, srv.isOnzoku);
-    final trackWord = uploadedTrackCount == 1 ? 'track' : 'tracks';
+    final l10n = context.l10n;
+    final destLabel = _resolveDestinationLabel(l10n, folders, srv.isOnzoku);
     String summary;
     var isErr = false;
     var isBeets = false;
 
     if (_cancelled) {
-      summary = 'Upload cancelled ($succeededCount of ${targets.length} completed)';
+      summary = l10n.brwUploadCancelledSummary(succeededCount, targets.length);
       isErr = succeededCount == 0;
     } else if (failedCount > 0 && succeededCount == 0 && skippedCount == 0) {
-      summary =
-          'Upload failed ($failedCount ${failedCount == 1 ? 'file' : 'files'} failed)';
+      summary = l10n.brwUploadFailedSummary(failedCount);
       isErr = true;
     } else if (anyBeetsQueued) {
       isBeets = true;
-      summary =
-          'Uploaded $uploadedTrackCount $trackWord — queued for Beets auto-tagging'
-          '${failedCount > 0 ? ' ($failedCount failed)' : ''}';
+      summary = failedCount > 0
+          ? l10n.brwUploadBeetsSummaryWithFailed(
+              uploadedTrackCount,
+              failedCount,
+            )
+          : l10n.brwUploadBeetsSummary(uploadedTrackCount);
     } else if (succeededCount > 0) {
-      summary =
-          'Uploaded $uploadedTrackCount $trackWord to $destLabel — library updated'
-          '${failedCount > 0 ? ' ($failedCount failed)' : ''}';
+      summary = failedCount > 0
+          ? l10n.brwUploadSuccessSummaryWithFailed(
+              uploadedTrackCount,
+              destLabel,
+              failedCount,
+            )
+          : l10n.brwUploadSuccessSummary(uploadedTrackCount, destLabel);
     } else if (skippedCount > 0) {
-      summary =
-          'Skipped $skippedCount ${skippedCount == 1 ? 'file' : 'files'}';
+      summary = l10n.brwUploadSkippedSummary(skippedCount);
     } else {
-      summary = 'Upload finished';
+      summary = l10n.brwUploadFinished;
     }
 
     setState(() {
@@ -978,7 +1003,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                   Expanded(
                     child: Text(
                       isOnzoku
-                          ? 'Upload & manage music'
+                          ? context.l10n.brwUploadAndManageMusic
                           : context.l10n.settingsUploadMusic,
                       style: Theme.of(context).textTheme.titleMedium,
                       maxLines: 1,
@@ -1005,7 +1030,9 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                     ButtonSegment(
                       value: 1,
                       label: Text(
-                        isAdmin ? 'Manage uploads' : 'My upload library',
+                        isAdmin
+                            ? context.l10n.brwManageUploads
+                            : context.l10n.brwMyUploadLibrary,
                       ),
                       icon: const Icon(LucideIcons.folderCog, size: 15),
                     ),
@@ -1145,7 +1172,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'Add audio tracks, archives (.zip, .tar.gz, .tar.bz2), cover art, or .lrc lyrics.',
+                                context.l10n.brwUploadEmptyHint,
                                 textAlign: TextAlign.center,
                                 style: TextStyle(fontSize: 12, color: c.dim),
                               ),
@@ -1237,7 +1264,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                   children: [
                     if (_queue.isNotEmpty)
                       Text(
-                        '${_queue.length} ${_queue.length == 1 ? 'file' : 'files'}',
+                        context.l10n.brwFileCount(_queue.length),
                         style: TextStyle(fontSize: 12, color: c.dim),
                       ),
                     const Spacer(),
@@ -1246,7 +1273,9 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                         onPressed: _cancelled ? null : _cancelUpload,
                         icon: const Icon(LucideIcons.x, size: 15),
                         label: Text(
-                          _cancelled ? 'Cancelling…' : context.l10n.commonCancel,
+                          _cancelled
+                              ? context.l10n.brwCancelling
+                              : context.l10n.commonCancel,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -1259,8 +1288,11 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                       icon: const Icon(LucideIcons.uploadCloud, size: 16),
                       label: Text(
                         _uploading
-                            ? 'Uploading $_doneCount/$_totalCount…'
-                            : 'Upload',
+                            ? context.l10n.brwUploadingProgress(
+                                _doneCount,
+                                _totalCount,
+                              )
+                            : context.l10n.brwUploadAction,
                       ),
                     ),
                   ],
@@ -1270,6 +1302,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                   child: _ManageUploadsPane(
                     isAdmin: isAdmin,
                     actionStatus: _actionStatus,
+                    actionStatusIsError: _actionStatusIsError,
                     browsingLibId: _browsingLibId,
                     browsingLibName: _browsingLibName,
                     loadingAlbums: _loadingAlbums,
@@ -1378,39 +1411,40 @@ class _UploadQueueTile extends StatelessWidget {
     final progress = item.progress;
     final pct = progress != null ? (progress * 100).round() : null;
 
+    final l10n = context.l10n;
     final (pillLabel, pillBg, pillFg) = switch (item.status) {
       UploadQueueStatus.pending => (
-        'Pending',
+        l10n.brwStatusPending,
         c.text.withValues(alpha: 0.08),
         c.dim,
       ),
       UploadQueueStatus.uploading => (
-        item.isIngesting ? 'Ingesting…' : 'Uploading',
+        item.isIngesting ? l10n.brwStatusIngesting : l10n.brwStatusUploading,
         c.accentDim,
         c.accent,
       ),
       UploadQueueStatus.queuedForBeets => (
-        'Queued for Beets',
+        l10n.brwStatusQueuedForBeets,
         c.accent.withValues(alpha: 0.16),
         c.accent,
       ),
       UploadQueueStatus.done => (
-        context.l10n.commonDone,
+        l10n.commonDone,
         c.ok.withValues(alpha: 0.16),
         c.ok,
       ),
       UploadQueueStatus.skipped => (
-        'Skipped',
+        l10n.brwStatusSkipped,
         c.warn.withValues(alpha: 0.16),
         c.warn,
       ),
       UploadQueueStatus.error => (
-        context.l10n.commonError,
+        l10n.commonError,
         c.err.withValues(alpha: 0.16),
         c.err,
       ),
       UploadQueueStatus.cancelled => (
-        'Cancelled',
+        l10n.brwCancelled,
         c.warn.withValues(alpha: 0.16),
         c.warn,
       ),
@@ -1469,7 +1503,7 @@ class _UploadQueueTile extends StatelessWidget {
               if (canRemove) ...[
                 const SizedBox(width: 4),
                 IconButton(
-                  tooltip: 'Remove ${item.filename}',
+                  tooltip: l10n.brwRemoveItemTooltip(item.filename),
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(
                     minWidth: 28,
@@ -1498,7 +1532,7 @@ class _UploadQueueTile extends StatelessWidget {
                 const SizedBox(width: 8),
                 Text(
                   item.isIngesting
-                      ? 'Ingesting…'
+                      ? l10n.brwStatusIngesting
                       : (pct != null ? '$pct%' : '…'),
                   style: TextStyle(
                     fontSize: 11,
@@ -1534,6 +1568,7 @@ class _ManageUploadsPane extends ConsumerWidget {
   const _ManageUploadsPane({
     required this.isAdmin,
     required this.actionStatus,
+    required this.actionStatusIsError,
     required this.browsingLibId,
     required this.browsingLibName,
     required this.loadingAlbums,
@@ -1544,6 +1579,7 @@ class _ManageUploadsPane extends ConsumerWidget {
 
   final bool isAdmin;
   final String? actionStatus;
+  final bool actionStatusIsError;
   final int? browsingLibId;
   final String? browsingLibName;
   final bool loadingAlbums;
@@ -1557,6 +1593,7 @@ class _ManageUploadsPane extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final ownAsync = ref.watch(onzokuUploadLibraryProvider);
     final adminLibsAsync = isAdmin ? ref.watch(onzokuAdminLibrariesProvider) : null;
 
@@ -1568,7 +1605,7 @@ class _ManageUploadsPane extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             margin: const EdgeInsets.only(bottom: AppTokens.spaceSm),
             decoration: BoxDecoration(
-              color: actionStatus!.startsWith('Error:')
+              color: actionStatusIsError
                   ? c.err.withValues(alpha: 0.14)
                   : c.accentDim,
               borderRadius: BorderRadius.circular(AppTokens.radiusMd),
@@ -1577,13 +1614,13 @@ class _ManageUploadsPane extends ConsumerWidget {
               actionStatus!,
               style: TextStyle(
                 fontSize: 12,
-                color: actionStatus!.startsWith('Error:') ? c.err : c.accent,
+                color: actionStatusIsError ? c.err : c.accent,
               ),
             ),
           ),
         ],
         Text(
-          context.l10n.uploadYourLibrary,
+          l10n.uploadYourLibrary,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w700,
@@ -1597,7 +1634,7 @@ class _ManageUploadsPane extends ConsumerWidget {
             child: Center(child: CircularProgressIndicator()),
           ),
           error: (e, _) => Text(
-            'Could not load upload library: $e',
+            l10n.brwCouldNotLoadUploadLib('$e'),
             style: TextStyle(color: c.err, fontSize: 12),
           ),
           data: (own) {
@@ -1610,7 +1647,7 @@ class _ManageUploadsPane extends ConsumerWidget {
                   border: Border.all(color: c.line),
                 ),
                 child: Text(
-                  'No personal upload library created yet — upload a track to create one.',
+                  l10n.brwNoPersonalUploadLib,
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
               );
@@ -1646,8 +1683,8 @@ class _ManageUploadsPane extends ConsumerWidget {
                         ),
                         child: Text(
                           own.shared
-                              ? 'Public to all'
-                              : context.l10n.uploadPrivate,
+                              ? l10n.brwPublicToAll
+                              : l10n.uploadPrivate,
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
@@ -1659,7 +1696,11 @@ class _ManageUploadsPane extends ConsumerWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${own.songs} songs · ${own.accessCount}/${own.userCount} users',
+                    l10n.brwUploadLibStats(
+                      own.songs,
+                      own.accessCount,
+                      own.userCount,
+                    ),
                     style: TextStyle(fontSize: 11.5, color: c.dim),
                   ),
                   const SizedBox(height: 8),
@@ -1669,17 +1710,17 @@ class _ManageUploadsPane extends ConsumerWidget {
                     children: [
                       OutlinedButton.icon(
                         onPressed: () => onRunAction(
-                          'Force scan started for ${own.name}',
+                          l10n.brwForceScanStarted(own.name),
                           (cl) => cl.forceScanOnzokuLibrary(own.id),
                         ),
                         icon: const Icon(LucideIcons.refreshCw, size: 13),
-                        label: Text(context.l10n.uploadScan),
+                        label: Text(l10n.uploadScan),
                       ),
                       OutlinedButton.icon(
                         onPressed: () => onRunAction(
                           own.shared
-                              ? '${own.name} is now private'
-                              : '${own.name} is now visible to all users',
+                              ? l10n.brwLibNowPrivate(own.name)
+                              : l10n.brwLibNowPublic(own.name),
                           (cl) => cl.setOnzokuUploadLibraryShared(!own.shared),
                         ),
                         icon: Icon(
@@ -1687,13 +1728,15 @@ class _ManageUploadsPane extends ConsumerWidget {
                           size: 13,
                         ),
                         label: Text(
-                          own.shared ? 'Make private' : 'Make public to all',
+                          own.shared
+                              ? l10n.brwMakePrivate
+                              : l10n.brwMakePublicToAll,
                         ),
                       ),
                       OutlinedButton.icon(
                         onPressed: () => onBrowse(own.id, own.name),
                         icon: const Icon(LucideIcons.disc3, size: 13),
-                        label: Text(context.l10n.uploadBrowse),
+                        label: Text(l10n.uploadBrowse),
                       ),
                     ],
                   ),
@@ -1705,7 +1748,7 @@ class _ManageUploadsPane extends ConsumerWidget {
         if (isAdmin && adminLibsAsync != null) ...[
           const SizedBox(height: AppTokens.spaceMd),
           Text(
-            "All users' upload libraries (Admin)",
+            l10n.brwAdminUploadLibrariesHeading,
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
@@ -1719,13 +1762,13 @@ class _ManageUploadsPane extends ConsumerWidget {
               child: Center(child: CircularProgressIndicator()),
             ),
             error: (e, _) => Text(
-              'Could not load admin upload libraries: $e',
+              l10n.brwCouldNotLoadAdminUploadLibs('$e'),
               style: TextStyle(color: c.err, fontSize: 12),
             ),
             data: (libs) {
               if (libs.isEmpty) {
                 return Text(
-                  'No per-user upload libraries found.',
+                  l10n.brwNoPerUserUploadLibs,
                   style: TextStyle(color: c.dim, fontSize: 12),
                 );
               }
@@ -1752,7 +1795,11 @@ class _ManageUploadsPane extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${lib.songs} songs · ${lib.albums} albums · ${lib.path}',
+                            l10n.brwAdminLibStats(
+                              lib.songs,
+                              lib.albums,
+                              lib.path,
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 11.5, color: c.dim),
@@ -1764,37 +1811,37 @@ class _ManageUploadsPane extends ConsumerWidget {
                             children: [
                               OutlinedButton(
                                 onPressed: () => onRunAction(
-                                  'Scan started for ${lib.name}',
+                                  l10n.brwScanStartedFor(lib.name),
                                   (cl) => cl.forceScanOnzokuLibrary(lib.id),
                                 ),
-                                child: Text(context.l10n.uploadScan),
+                                child: Text(l10n.uploadScan),
                               ),
                               OutlinedButton(
                                 onPressed: () => onRunAction(
-                                  '${lib.name} shared with all users',
+                                  l10n.brwLibSharedWithAll(lib.name),
                                   (cl) => cl.setOnzokuLibraryShared(lib.id, true),
                                 ),
-                                child: Text(context.l10n.uploadVisibleToAll),
+                                child: Text(l10n.uploadVisibleToAll),
                               ),
                               OutlinedButton(
                                 onPressed: () => onRunAction(
-                                  '${lib.name} set to private',
+                                  l10n.brwLibSetToPrivate(lib.name),
                                   (cl) =>
                                       cl.setOnzokuLibraryShared(lib.id, false),
                                 ),
-                                child: Text(context.l10n.uploadPrivate),
+                                child: Text(l10n.uploadPrivate),
                               ),
                               OutlinedButton(
                                 onPressed: () => onBrowse(lib.id, lib.name),
-                                child: Text(context.l10n.uploadBrowse),
+                                child: Text(l10n.uploadBrowse),
                               ),
                               OutlinedButton(
                                 onPressed: () => onRunAction(
-                                  'Removed library entry ${lib.name}',
+                                  l10n.brwRemovedLibraryEntry(lib.name),
                                   (cl) => cl.removeOnzokuLibrary(lib.id),
                                 ),
                                 child: Text(
-                                  context.l10n.commonRemove,
+                                  l10n.commonRemove,
                                   style: TextStyle(color: c.err),
                                 ),
                               ),
@@ -1811,7 +1858,9 @@ class _ManageUploadsPane extends ConsumerWidget {
         if (browsingLibId != null) ...[
           const SizedBox(height: AppTokens.spaceMd),
           Text(
-            'Albums in ${browsingLibName ?? 'library'}',
+            l10n.brwAlbumsInLibrary(
+              browsingLibName ?? l10n.brwDefaultLibraryName,
+            ),
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
@@ -1826,7 +1875,7 @@ class _ManageUploadsPane extends ConsumerWidget {
             )
           else if (browsedAlbums.isEmpty)
             Text(
-              'No albums indexed in this library yet.',
+              l10n.brwNoAlbumsIndexedYet,
               style: TextStyle(color: c.dim, fontSize: 12),
             )
           else
@@ -1856,10 +1905,19 @@ class _ManageUploadsPane extends ConsumerWidget {
   }
 }
 
+enum _UploadLogKind { ok, skip, fail }
+
+class _UploadLogLine {
+  const _UploadLogLine(this.kind, this.text);
+
+  final _UploadLogKind kind;
+  final String text;
+}
+
 class _UploadLogView extends StatelessWidget {
   const _UploadLogView({required this.lines});
 
-  final List<String> lines;
+  final List<_UploadLogLine> lines;
 
   @override
   Widget build(BuildContext context) {
@@ -1877,12 +1935,12 @@ class _UploadLogView extends StatelessWidget {
         children: [
           for (final line in lines)
             Text(
-              line,
+              line.text,
               style: TextStyle(
                 fontSize: 11.5,
-                color: line.startsWith('FAIL')
+                color: line.kind == _UploadLogKind.fail
                     ? c.err
-                    : (line.startsWith('SKIP') ? c.warn : c.text),
+                    : (line.kind == _UploadLogKind.skip ? c.warn : c.text),
               ),
             ),
         ],
@@ -1920,7 +1978,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
   http.Client? _activeDownloadClient;
   bool _ownsDownloadClient = false;
   http.Client? _activeUploadCancelClient;
-  final List<String> _logLines = [];
+  final List<_UploadLogLine> _logLines = [];
 
   @override
   void dispose() {
@@ -1948,6 +2006,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
     if (client == null || srv == null || widget.share.entries.isEmpty) return;
+    final l10n = context.l10n;
 
     setState(() {
       _uploading = true;
@@ -1979,7 +2038,12 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
           password: widget.sharePassword,
         );
         if (streamUri == null) {
-          _logLines.add('FAIL ${track.title}: invalid stream URL');
+          _logLines.add(
+            _UploadLogLine(
+              _UploadLogKind.fail,
+              l10n.brwShareLogInvalidUrl(track.title),
+            ),
+          );
           if (mounted) setState(() => _doneCount++);
           continue;
         }
@@ -1992,7 +2056,10 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
           if (_cancelled || !mounted) break;
           if (dlResp.statusCode < 200 || dlResp.statusCode >= 300) {
             _logLines.add(
-              'FAIL ${track.title}: download HTTP ${dlResp.statusCode}',
+              _UploadLogLine(
+                _UploadLogKind.fail,
+                l10n.brwShareLogDownloadHttp(track.title, dlResp.statusCode),
+              ),
             );
             continue;
           }
@@ -2008,22 +2075,45 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
             if (up.id.isNotEmpty) uploadedIds.add(up.id);
             importedTrackCount++;
             _logLines.add(
-              'OK ${up.title.isNotEmpty ? up.title : filename}',
+              _UploadLogLine(
+                _UploadLogKind.ok,
+                l10n.brwShareLogOk(up.title.isNotEmpty ? up.title : filename),
+              ),
             );
           }
           for (final sk in res.skipped) {
-            _logLines.add('SKIP ${sk.name}: ${sk.reason}');
+            _logLines.add(
+              _UploadLogLine(
+                _UploadLogKind.skip,
+                l10n.brwShareLogSkipReason(sk.name, sk.reason),
+              ),
+            );
           }
           if (res.uploads.isEmpty && res.skipped.isEmpty) {
             importedTrackCount++;
-            _logLines.add('OK $filename uploaded');
+            _logLines.add(
+              _UploadLogLine(
+                _UploadLogKind.ok,
+                l10n.brwShareLogUploaded(filename),
+              ),
+            );
           }
         } on SubsonicException catch (e) {
           if (_cancelled) break;
-          _logLines.add('FAIL ${track.title}: ${e.message}');
+          _logLines.add(
+            _UploadLogLine(
+              _UploadLogKind.fail,
+              l10n.brwShareLogFailReason(track.title, e.message),
+            ),
+          );
         } catch (e) {
           if (_cancelled) break;
-          _logLines.add('FAIL ${track.title}: $e');
+          _logLines.add(
+            _UploadLogLine(
+              _UploadLogKind.fail,
+              l10n.brwShareLogFailReason(track.title, e.toString()),
+            ),
+          );
         } finally {
           uploadCancelClient?.close();
           if (uploadCancelClient != null &&
@@ -2037,18 +2127,28 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
       }
 
       if (_cancelled) {
-        _logLines.add('SKIP Import cancelled');
+        _logLines.add(
+          _UploadLogLine(_UploadLogKind.skip, l10n.brwShareLogCancelled),
+        );
       } else if (_createPlaylist && uploadedIds.isNotEmpty) {
         final plName = widget.share.description.trim().isNotEmpty
             ? widget.share.description.trim()
-            : 'Shared Playlist';
+            : l10n.brwSharedPlaylistDefault;
         try {
           await client.createPlaylist(name: plName, songIds: uploadedIds);
           _logLines.add(
-            'OK Saved playlist "$plName" (${uploadedIds.length} tracks)',
+            _UploadLogLine(
+              _UploadLogKind.ok,
+              l10n.brwShareLogSavedPlaylist(plName, uploadedIds.length),
+            ),
           );
         } catch (e) {
-          _logLines.add('FAIL Playlist "$plName": $e');
+          _logLines.add(
+            _UploadLogLine(
+              _UploadLogKind.fail,
+              l10n.brwShareLogPlaylistFailed(plName, '$e'),
+            ),
+          );
         }
       }
       if (!mounted) return;
@@ -2058,7 +2158,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
             SnackBar(
               content: Text(
-                'Imported $importedTrackCount ${importedTrackCount == 1 ? 'track' : 'tracks'} to ${srv.name}',
+                l10n.brwImportedTracksToServer(importedTrackCount, srv.name),
               ),
             ),
           );
@@ -2082,15 +2182,17 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final srv = ref.watch(activeServerProvider);
     final foldersAsync = ref.watch(musicFoldersProvider);
     final total = widget.share.entries.length;
-    final targetName = srv?.name ?? 'server';
+    final targetName = srv?.name ?? l10n.brwDefaultServerName;
     final shareLabel = widget.share.description.trim().isNotEmpty
         ? widget.share.description.trim()
         : (widget.kind == ShareKind.track
-              ? (widget.share.entries.firstOrNull?.title ?? 'Shared items')
-              : 'Shared items');
+              ? (widget.share.entries.firstOrNull?.title ??
+                    l10n.brwSharedItemsDefault)
+              : l10n.brwSharedItemsDefault);
 
     return PopScope(
       canPop: !_uploading,
@@ -2113,7 +2215,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Upload to $targetName',
+                      l10n.brwUploadToServer(targetName),
                       style: Theme.of(context).textTheme.titleMedium,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -2128,7 +2230,7 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Transfer $total ${total == 1 ? 'track' : 'tracks'} from "$shareLabel" to your $targetName library.',
+                l10n.brwTransferTracksToLibrary(total, shareLabel, targetName),
                 style: TextStyle(color: c.dim, fontSize: 12.5),
               ),
               const SizedBox(height: AppTokens.spaceMd),
@@ -2169,7 +2271,11 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                   contentPadding: EdgeInsets.zero,
                   dense: true,
                   title: Text(
-                    'Create playlist "${widget.share.description.trim().isNotEmpty ? widget.share.description.trim() : 'Shared Playlist'}" after upload',
+                    l10n.brwCreatePlaylistAfterUpload(
+                      widget.share.description.trim().isNotEmpty
+                          ? widget.share.description.trim()
+                          : l10n.brwSharedPlaylistDefault,
+                    ),
                     style: const TextStyle(fontSize: 13),
                   ),
                   onChanged: (v) => setState(() => _createPlaylist = v ?? true),
@@ -2177,7 +2283,10 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
               const SizedBox(height: AppTokens.spaceSm),
               if (_uploading && total > 0) ...[
                 Text(
-                  'Importing ${_doneCount < total ? _doneCount + 1 : total} / $total…',
+                  l10n.brwImportingProgress(
+                    _doneCount < total ? _doneCount + 1 : total,
+                    total,
+                  ),
                   style: TextStyle(
                     color: c.accent,
                     fontSize: 12,
@@ -2201,10 +2310,8 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                         : () => Navigator.of(context).pop(),
                     child: Text(
                       _uploading
-                          ? context.l10n.commonCancel
-                          : (_finished
-                                ? context.l10n.commonDone
-                                : context.l10n.commonCancel),
+                          ? l10n.commonCancel
+                          : (_finished ? l10n.commonDone : l10n.commonCancel),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -2213,8 +2320,13 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                     icon: const Icon(LucideIcons.uploadCloud, size: 16),
                     label: Text(
                       _uploading
-                          ? 'Importing ${_doneCount < total ? _doneCount + 1 : total} / $total…'
-                          : (_finished ? 'Upload again' : 'Start upload'),
+                          ? l10n.brwImportingProgress(
+                              _doneCount < total ? _doneCount + 1 : total,
+                              total,
+                            )
+                          : (_finished
+                                ? l10n.brwUploadAgain
+                                : l10n.brwStartUpload),
                     ),
                   ),
                 ],

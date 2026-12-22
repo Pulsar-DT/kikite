@@ -440,8 +440,8 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
       final ctx = rootNavigatorKey.currentContext;
       if (ctx != null && ctx.mounted) {
         ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-          const SnackBar(
-            content: Text('Sign in to a server first to play this track.'),
+          SnackBar(
+            content: Text(ctx.l10n.miscSignInToPlayTrack),
           ),
         );
       }
@@ -460,8 +460,8 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
       final ctx = rootNavigatorKey.currentContext;
       if (ctx != null && ctx.mounted) {
         ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-          const SnackBar(
-            content: Text('Could not load track from handoff link.'),
+          SnackBar(
+            content: Text(ctx.l10n.miscCouldNotLoadHandoffTrack),
           ),
         );
       }

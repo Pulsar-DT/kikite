@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,6 +33,7 @@ class WorkspaceUpNextPreviewModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final upNext = ref.watch(playbackProvider.select((s) => s.queue.upNext));
     final nextTrack = upNext.isNotEmpty ? upNext.first.track : null;
 
@@ -62,7 +64,7 @@ class WorkspaceUpNextPreviewModule extends ConsumerWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'End of queue',
+                      l10n.wsEndOfQueue,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: tileColors.dim),
@@ -109,7 +111,7 @@ class WorkspaceUpNextPreviewModule extends ConsumerWidget {
                       children: [
                         if (showEyebrow)
                           Text(
-                            'UP NEXT',
+                            l10n.wsUpNextUpper,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -136,7 +138,7 @@ class WorkspaceUpNextPreviewModule extends ConsumerWidget {
                   ),
                   if (w >= 130)
                     IconButton(
-                      tooltip: 'Skip to next track',
+                      tooltip: l10n.wsSkipToNextTrack,
                       visualDensity: VisualDensity.compact,
                       constraints: const BoxConstraints(
                         minWidth: 30,
@@ -179,6 +181,7 @@ class WorkspaceSignalPathModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final c = context.colors;
     final pb = ref.watch(
       playbackProvider.select(
@@ -225,11 +228,15 @@ class WorkspaceSignalPathModule extends ConsumerWidget {
         : (isLossless ? tileColors.accent : c.warn);
 
     final nodes = <({IconData icon, String title, String detail})>[
-      (icon: LucideIcons.disc3, title: 'Source', detail: '$codec · $srcBitrate'),
+      (
+        icon: LucideIcons.disc3,
+        title: l10n.wsSignalSource,
+        detail: '$codec · $srcBitrate',
+      ),
       if (settings.replayGainMode != ReplayGainMode.off)
         (
           icon: LucideIcons.gauge,
-          title: 'ReplayGain',
+          title: l10n.settingsReplayGain,
           detail: track?.replayGain.trackGain != null
               ? '${settings.replayGainMode.label} (${track!.replayGain.trackGain! >= 0 ? '+' : ''}${track.replayGain.trackGain!.toStringAsFixed(1)} dB)'
               : settings.replayGainMode.label,
@@ -237,16 +244,16 @@ class WorkspaceSignalPathModule extends ConsumerWidget {
       if (settings.eq.enabled)
         (
           icon: LucideIcons.slidersVertical,
-          title: '10-Band EQ',
+          title: l10n.wsSignalEq10Band,
           detail: settings.eq.presetName,
         ),
       if ((pb.playbackSpeed - 1.0).abs() > 0.01)
         (
           icon: LucideIcons.fastForward,
-          title: 'Speed',
+          title: l10n.wsSpeed,
           detail: '${pb.playbackSpeed.toStringAsFixed(2)}×',
         ),
-      (icon: LucideIcons.speaker, title: 'Output', detail: outBitrate),
+      (icon: LucideIcons.speaker, title: l10n.wsSignalOutput, detail: outBitrate),
     ];
 
     return LayoutBuilder(
@@ -345,8 +352,8 @@ class WorkspaceSignalPathModule extends ConsumerWidget {
                     Expanded(
                       child: Text(
                         isLossless && !settings.eq.enabled
-                            ? 'SIGNAL PATH · LOSSLESS'
-                            : 'SIGNAL PATH',
+                            ? l10n.wsSignalPathLossless
+                            : l10n.wsSignalPath,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -479,7 +486,9 @@ class WorkspaceRatingModule extends ConsumerWidget {
           .setRating(track.id, currentRating);
       if (context.mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('Could not update rating: $e')),
+          SnackBar(
+            content: Text(context.l10n.wsCouldNotUpdateRating(e.toString())),
+          ),
         );
       }
     }
@@ -487,6 +496,7 @@ class WorkspaceRatingModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
     final ratings = ref.watch(workspaceTrackRatingsProvider);
     final currentRating = track == null ? 0 : (ratings[track.id] ?? 0);
@@ -507,8 +517,8 @@ class WorkspaceRatingModule extends ConsumerWidget {
                   for (var star = 1; star <= 5; star++)
                     IconButton(
                       tooltip: star == currentRating
-                          ? 'Clear rating'
-                          : 'Rate $star of 5',
+                          ? l10n.wsClearRating
+                          : l10n.wsRateOfFive(star),
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.all(2),
                       constraints: BoxConstraints(
@@ -562,6 +572,7 @@ class WorkspaceAlbumTracklistModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final pb = ref.watch(
       playbackProvider.select(
         (s) => (track: s.currentTrack, items: s.queue.items),
@@ -572,7 +583,7 @@ class WorkspaceAlbumTracklistModule extends ConsumerWidget {
     if (currentTrack == null) {
       return Center(
         child: Text(
-          'No album playing',
+          l10n.wsNoAlbumPlaying,
           style: TextStyle(fontSize: 12, color: tileColors.dim),
         ),
       );
@@ -631,7 +642,7 @@ class WorkspaceAlbumTracklistModule extends ConsumerWidget {
                       child: Text(
                         currentTrack.album.isNotEmpty
                             ? currentTrack.album.toUpperCase()
-                            : 'ALBUM TRACKS',
+                            : l10n.wsAlbumTracksUpper,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -762,30 +773,6 @@ class WorkspaceClockModule extends StatefulWidget {
 }
 
 class _WorkspaceClockModuleState extends State<WorkspaceClockModule> {
-  static const List<String> _weekdays = <String>[
-    'Mon',
-    'Tue',
-    'Wed',
-    'Thu',
-    'Fri',
-    'Sat',
-    'Sun',
-  ];
-  static const List<String> _months = <String>[
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-
   late DateTime _now;
   Timer? _timer;
 
@@ -808,25 +795,49 @@ class _WorkspaceClockModuleState extends State<WorkspaceClockModule> {
     super.dispose();
   }
 
-  String _formatTime(DateTime dt) {
+  String _formatTime(AppLocalizations l10n, DateTime dt) {
     final min = dt.minute.toString().padLeft(2, '0');
     if (widget.tile.clock24h) {
       final hr = dt.hour.toString().padLeft(2, '0');
       return '$hr:$min';
     }
     final h12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-    final suffix = dt.hour >= 12 ? 'PM' : 'AM';
+    final suffix = dt.hour >= 12 ? l10n.wsClockPm : l10n.wsClockAm;
     return '$h12:$min $suffix';
   }
 
-  String _formatDate(DateTime dt) {
-    final wd = _weekdays[(dt.weekday - 1).clamp(0, 6)];
-    final mo = _months[(dt.month - 1).clamp(0, 11)];
-    return '$wd, $mo ${dt.day}';
+  String _formatDate(AppLocalizations l10n, DateTime dt) {
+    final weekdays = <String>[
+      l10n.wsWeekdayMon,
+      l10n.wsWeekdayTue,
+      l10n.wsWeekdayWed,
+      l10n.wsWeekdayThu,
+      l10n.wsWeekdayFri,
+      l10n.wsWeekdaySat,
+      l10n.wsWeekdaySun,
+    ];
+    final months = <String>[
+      l10n.wsMonthJan,
+      l10n.wsMonthFeb,
+      l10n.wsMonthMar,
+      l10n.wsMonthApr,
+      l10n.wsMonthMay,
+      l10n.wsMonthJun,
+      l10n.wsMonthJul,
+      l10n.wsMonthAug,
+      l10n.wsMonthSep,
+      l10n.wsMonthOct,
+      l10n.wsMonthNov,
+      l10n.wsMonthDec,
+    ];
+    final wd = weekdays[(dt.weekday - 1).clamp(0, 6)];
+    final mo = months[(dt.month - 1).clamp(0, 11)];
+    return l10n.wsClockDateFormat(wd, mo, dt.day);
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return LayoutBuilder(
       builder: (context, constraints) {
         final showDate =
@@ -840,7 +851,7 @@ class _WorkspaceClockModuleState extends State<WorkspaceClockModule> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    _formatTime(_now),
+                    _formatTime(l10n, _now),
                     maxLines: 1,
                     style: TextStyle(
                       fontSize: 28,
@@ -853,7 +864,7 @@ class _WorkspaceClockModuleState extends State<WorkspaceClockModule> {
                   if (showDate) ...[
                     const SizedBox(height: 2),
                     Text(
-                      _formatDate(_now),
+                      _formatDate(l10n, _now),
                       maxLines: 1,
                       style: TextStyle(
                         fontSize: 12,

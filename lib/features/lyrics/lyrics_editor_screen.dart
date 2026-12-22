@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -27,13 +28,18 @@ import 'lyrics_export.dart';
 import 'lyrics_file_importer.dart';
 
 enum LyricsEditorMode {
-  raw('Plain / Raw', LucideIcons.fileText),
-  lineSync('Line Sync', LucideIcons.alignLeft),
-  wordSync('Word Sync', LucideIcons.sparkles);
+  raw(LucideIcons.fileText),
+  lineSync(LucideIcons.alignLeft),
+  wordSync(LucideIcons.sparkles);
 
-  const LyricsEditorMode(this.label, this.icon);
-  final String label;
+  const LyricsEditorMode(this.icon);
   final IconData icon;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    LyricsEditorMode.raw => l10n.plrLyricsEditorModeRaw,
+    LyricsEditorMode.lineSync => l10n.plrLyricsEditorModeLineSync,
+    LyricsEditorMode.wordSync => l10n.plrLyricsEditorModeWordSync,
+  };
 }
 
 /// Full LRCLIB-style Synced Lyrics Editor supporting Plain/Raw, Line Sync,
@@ -84,7 +90,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   bool _isDraggingFile = false;
   bool _dirty = false;
   double? _draggingSliderMs;
-  String? _error;
+  String Function(AppLocalizations)? _errorBuilder;
 
   static const int _maxImportFileBytes = 5 * 1024 * 1024;
 
@@ -197,13 +203,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     if (!isLocal && client == null) {
       setState(() {
         _loading = false;
-        _error = 'No active server connected.';
+        _errorBuilder = (l10n) => l10n.plrNoActiveServerConnected;
       });
       return;
     }
     setState(() {
       _loading = true;
-      _error = null;
+      _errorBuilder = null;
       _isLocalMode = isLocal;
       _localAudioPath = null;
       _localSidecarPath = null;
@@ -213,7 +219,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       if (kIsWeb) {
         setState(() {
           _loading = false;
-          _error = 'Local folder lyrics editing is not supported on web.';
+          _errorBuilder = (l10n) => l10n.plrLocalLyricsWebUnsupported;
         });
         return;
       }
@@ -226,7 +232,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         if (localTrack == null) {
           setState(() {
             _loading = false;
-            _error = 'Local track not found in library.';
+            _errorBuilder = (l10n) => l10n.plrLocalTrackNotFound;
           });
           return;
         }
@@ -259,7 +265,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         if (!mounted) return;
         setState(() {
           _loading = false;
-          _error = 'Could not load local lyrics: $e';
+          _errorBuilder = (l10n) => l10n.plrCouldNotLoadLocalLyrics('$e');
         });
       }
       return;
@@ -274,7 +280,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Could not load raw lyrics: $e';
+        _errorBuilder = (l10n) => l10n.plrCouldNotLoadRawLyrics('$e');
       });
     }
   }
@@ -315,7 +321,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       _mode = nextMode;
       _loading = false;
       _dirty = false;
-      _error = null;
+      _errorBuilder = null;
     });
   }
 
@@ -391,7 +397,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       }
     });
     _showSnack(
-      'Shifted all timestamps by ${deltaMs >= 0 ? '+' : ''}${deltaMs}ms',
+      context.l10n.plrShiftedAllTimestamps(
+        '${deltaMs >= 0 ? '+' : ''}$deltaMs',
+      ),
     );
   }
 
@@ -400,7 +408,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     if (raw.isEmpty) return;
     final parsed = int.tryParse(raw.replaceAll('ms', '').trim());
     if (parsed == null) {
-      _showSnack('Enter a valid integer offset in ms (e.g. +250 or -300).');
+      _showSnack(context.l10n.plrEnterValidOffsetMs);
       return;
     }
     _applyGlobalShift(parsed);
@@ -421,7 +429,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       _dirty = true;
       _clampSelection();
     });
-    _showSnack('Timestamps stripped.');
+    _showSnack(context.l10n.plrTimestampsStripped);
   }
 
   void _stampActiveLineAndAdvance() {
@@ -692,24 +700,24 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final res = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Edit timestamp'),
+        title: Text(ctx.l10n.plrEditTimestamp),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'mm:ss.xx',
-            hintText: '01:23.45 (leave blank to clear)',
+            hintText: ctx.l10n.plrTimestampHintClear,
           ),
           onSubmitted: (v) => Navigator.of(ctx).pop(v),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
+            child: Text(ctx.l10n.commonCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(ctrl.text),
-            child: const Text('Apply'),
+            child: Text(ctx.l10n.commonApply),
           ),
         ],
       ),
@@ -723,7 +731,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     }
     final ms = parseLrcTimestamp(trimmed);
     if (ms == null) {
-      _showSnack('Invalid timestamp. Use mm:ss.xx (e.g. 01:23.45).');
+      _showSnack(context.l10n.plrInvalidTimestampFormat);
       return;
     }
     final lines = [..._doc.lines];
@@ -751,7 +759,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   Future<void> _seekToMs(int ms, {bool startPlaying = false}) async {
     final sessionState = ref.read(sharedSessionProvider);
     if (!sessionState.canControlPlayback) {
-      _showSnack('Playback controls are disabled in listen-only sessions.');
+      _showSnack(context.l10n.plrPlaybackControlsListenOnly);
       return;
     }
     final pb = ref.read(playbackProvider);
@@ -793,7 +801,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     );
     if (existingIdx >= 0) {
       if (!sessionState.canControlPlayback) {
-        _showSnack('Playback controls are disabled in listen-only sessions.');
+        _showSnack(context.l10n.plrPlaybackControlsListenOnly);
         return false;
       }
       await ctrl.jumpToQueueIndex(existingIdx);
@@ -801,37 +809,43 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     }
 
     if (!sessionState.canEditQueue) {
-      _showSnack(
-        'Cannot replace queue in this session. Leave the session to play solo.',
-      );
+      _showSnack(context.l10n.plrCannotReplaceSessionQueue);
       return false;
     }
 
     if (sessionState.isMultiDevice || sessionState.isRemoteControlling) {
       final choice = await showDialog<String>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Active listening session'),
-          content: Text(
-            sessionState.isRemoteControlling
-                ? 'This track is not in the active session queue. Playing it here will replace the queue on ${sessionState.primaryRemoteOutputDevice?.name ?? 'the remote device'}.'
-                : 'This track is not in the active listening session queue (${sessionState.session?.totalListenerCount ?? 2} devices). Replace the shared queue, or leave the session to sync solo?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop('cancel'),
-              child: const Text('Cancel'),
+        builder: (ctx) {
+          final l10n = ctx.l10n;
+          return AlertDialog(
+            title: Text(l10n.plrActiveListeningSession),
+            content: Text(
+              sessionState.isRemoteControlling
+                  ? l10n.plrSessionReplaceRemotePrompt(
+                      sessionState.primaryRemoteOutputDevice?.name ??
+                          l10n.plrTheRemoteDevice,
+                    )
+                  : l10n.plrSessionReplaceGroupPrompt(
+                      sessionState.session?.totalListenerCount ?? 2,
+                    ),
             ),
-            OutlinedButton(
-              onPressed: () => Navigator.of(ctx).pop('leave'),
-              child: const Text('Leave & play solo'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop('replace'),
-              child: const Text('Replace session queue'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop('cancel'),
+                child: Text(l10n.commonCancel),
+              ),
+              OutlinedButton(
+                onPressed: () => Navigator.of(ctx).pop('leave'),
+                child: Text(l10n.plrLeaveAndPlaySolo),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop('replace'),
+                child: Text(l10n.plrReplaceSessionQueue),
+              ),
+            ],
+          );
+        },
       );
       if (!mounted || choice == null || choice == 'cancel') return false;
       if (choice == 'leave') {
@@ -850,7 +864,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       await ctrl.playTrack(track);
       return true;
     } catch (e) {
-      if (mounted) _showSnack('Could not start track: $e');
+      if (mounted) _showSnack(context.l10n.plrCouldNotStartTrack('$e'));
       return false;
     } finally {
       if (mounted) setState(() => _loadingTrack = false);
@@ -865,21 +879,21 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
 
   Future<void> _pickAndImportFile() async {
     try {
-      const group = XTypeGroup(
-        label: 'Lyrics files',
+      final group = XTypeGroup(
+        label: context.l10n.plrLyricsFiles,
         extensions: supportedLyricsImportExtensions,
       );
-      final file = await openFile(acceptedTypeGroups: const [group]);
+      final file = await openFile(acceptedTypeGroups: [group]);
       if (file == null || !mounted) return;
       final bytes = await file.readAsBytes();
       if (!mounted) return;
       if (bytes.length > _maxImportFileBytes) {
-        _showSnack('File is too large to import (max 5 MB).');
+        _showSnack(context.l10n.plrImportFileTooLarge);
         return;
       }
       _applyImportedBytes(bytes, fileName: file.name);
     } catch (e) {
-      if (mounted) _showSnack('Import failed: $e');
+      if (mounted) _showSnack(context.l10n.plrImportFailed('$e'));
     }
   }
 
@@ -897,21 +911,22 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       final bytes = await selected.readAsBytes();
       if (!mounted) return;
       if (bytes.length > _maxImportFileBytes) {
-        _showSnack('Dropped file is too large (max 5 MB).');
+        _showSnack(context.l10n.plrDroppedFileTooLarge);
         return;
       }
       _applyImportedBytes(bytes, fileName: selected.name);
     } catch (e) {
-      if (mounted) _showSnack('Could not read dropped file: $e');
+      if (mounted) _showSnack(context.l10n.plrCouldNotReadDroppedFile('$e'));
     }
   }
 
   void _applyImportedBytes(Uint8List bytes, {String? fileName}) {
     _commitInlineEdit();
+    final l10n = context.l10n;
     final imported = importLyricsFromBytes(bytes, fileName: fileName);
     if (imported.document.lines.isEmpty) {
       _showSnack(
-        'No lyric lines found in ${fileName ?? 'file'}.',
+        l10n.plrNoLyricLinesInFile(fileName ?? l10n.plrGenericFile),
       );
       return;
     }
@@ -932,13 +947,29 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       _mode = nextMode;
       _dirty = true;
     });
-    final nameNote = (fileName != null && fileName.isNotEmpty)
-        ? ' from $fileName'
-        : '';
-    final wordNote = imported.hasWordTimestamps ? ', word-synced' : '';
-    _showSnack(
-      'Imported ${imported.lineCount} lines$nameNote (${imported.format.label}$wordNote). Click Save to apply.',
-    );
+    final hasFileName = fileName != null && fileName.isNotEmpty;
+    final formatLabel = imported.format.label;
+    final message = switch ((hasFileName, imported.hasWordTimestamps)) {
+      (true, true) => l10n.plrLyricsImportedFromWordSynced(
+        imported.lineCount,
+        fileName!,
+        formatLabel,
+      ),
+      (true, false) => l10n.plrLyricsImportedFrom(
+        imported.lineCount,
+        fileName!,
+        formatLabel,
+      ),
+      (false, true) => l10n.plrLyricsImportedWordSynced(
+        imported.lineCount,
+        formatLabel,
+      ),
+      (false, false) => l10n.plrLyricsImported(
+        imported.lineCount,
+        formatLabel,
+      ),
+    };
+    _showSnack(message);
   }
 
   LyricsExportPayload _buildCurrentExportPayload() {
@@ -976,7 +1007,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final content = yaml ? payload.lyricsfileYaml : payload.taggedLrc;
     if (content.trim().isEmpty) {
       _showSnack(
-        yaml ? 'No word-synced lyrics to export.' : 'No lyrics to export.',
+        yaml
+            ? context.l10n.plrNoWordSyncedLyricsToExport
+            : context.l10n.plrNoLyricsToExport,
       );
       return;
     }
@@ -1005,7 +1038,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           suggestedName: filename,
           acceptedTypeGroups: [
             XTypeGroup(
-              label: yaml ? 'Lyrics YAML' : 'LRC Lyrics',
+              label: yaml
+                  ? context.l10n.plrLyricsYamlLabel
+                  : context.l10n.plrLrcLyricsLabel,
               extensions: yaml ? const ['yaml', 'yml'] : const ['lrc'],
             ),
           ],
@@ -1013,7 +1048,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         if (loc == null) return;
         await XFile.fromData(bytes, name: filename, mimeType: mime)
             .saveTo(loc.path);
-        if (mounted) _showSnack('Exported "$filename" to ${loc.path}');
+        if (mounted) {
+          _showSnack(
+            context.l10n.plrExportedFileToPath(filename, loc.path),
+          );
+        }
         return;
       }
       if (isMobile) {
@@ -1037,9 +1076,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         return;
       }
       await Clipboard.setData(ClipboardData(text: content));
-      if (mounted) _showSnack('Copied "$filename" contents to clipboard.');
+      if (mounted) {
+        _showSnack(context.l10n.plrCopiedFileContents(filename));
+      }
     } catch (e) {
-      if (mounted) _showSnack('Export failed: $e');
+      if (mounted) _showSnack(context.l10n.plrExportFailed('$e'));
     }
   }
 
@@ -1047,15 +1088,15 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final payload = _buildCurrentExportPayload();
     final text = synced ? payload.taggedLrc : payload.plainLyrics;
     if (text.trim().isEmpty) {
-      _showSnack('No lyrics to copy.');
+      _showSnack(context.l10n.plrNoLyricsToCopy);
       return;
     }
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
       _showSnack(
         synced
-            ? 'Copied tagged .lrc lyrics to clipboard.'
-            : 'Copied plain lyrics to clipboard.',
+            ? context.l10n.plrCopiedTaggedLrc
+            : context.l10n.plrCopiedPlainLyrics,
       );
     }
   }
@@ -1069,10 +1110,16 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     try {
       final msg = await publisher.publish(payload);
       if (mounted) {
-        _showSnack(msg?.trim().isNotEmpty == true ? msg! : '${publisher.label} complete.');
+        _showSnack(
+          msg?.trim().isNotEmpty == true
+              ? msg!
+              : context.l10n.plrPublisherComplete(publisher.label),
+        );
       }
     } catch (e) {
-      if (mounted) _showSnack('${publisher.label} failed: $e');
+      if (mounted) {
+        _showSnack(context.l10n.plrPublisherFailed(publisher.label, '$e'));
+      }
     } finally {
       if (mounted) setState(() => _publishingExternal = false);
     }
@@ -1110,7 +1157,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       if (isLocal) {
         final audioPath = _localAudioPath;
         if (audioPath == null || audioPath.isEmpty) {
-          throw StateError('Missing local audio file path.');
+          throw StateError(context.l10n.plrMissingLocalAudioPath);
         }
         final savedLrcPath = await saveLocalSidecarLyrics(
           audioPath,
@@ -1134,7 +1181,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           writable: true,
         );
         _applyLoadedPayload(saved);
-        _showSnack('Saved lyrics to ${p.basename(savedLrcPath)}');
+        _showSnack(
+          context.l10n.plrSavedLyricsToFile(p.basename(savedLrcPath)),
+        );
         return;
       }
 
@@ -1153,13 +1202,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       _applyLoadedPayload(saved);
       _showSnack(
         lyricsfilePayload.isNotEmpty
-            ? 'Saved word-synced lyrics.'
-            : 'Saved lyrics.',
+            ? context.l10n.plrSavedWordSyncedLyrics
+            : context.l10n.plrSavedLyrics,
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _showSnack('Save failed: $e');
+      _showSnack(context.l10n.plrSaveFailed('$e'));
     } finally {
       if (mounted && _saving) setState(() => _saving = false);
     }
@@ -1182,10 +1231,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       if (!mounted) return;
       ref.invalidate(trackLyricsProvider(widget.trackId));
       _applyLoadedPayload(refreshed, chooseInitialMode: true);
-      _showSnack('Re-fetched lyrics from providers.');
+      _showSnack(context.l10n.plrRefetchedLyricsFromProviders);
     } catch (e) {
       if (!mounted) return;
-      _showSnack('Re-fetch failed: $e');
+      _showSnack(context.l10n.plrRefetchFailed('$e'));
     } finally {
       if (mounted) setState(() => _refetching = false);
     }
@@ -1197,7 +1246,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     _applyLoadedPayload(
       _rawLyrics!.copyWith(lrc: _initialLrc, lyricsfile: _initialLyricsfile),
     );
-    _showSnack('Reverted unsaved changes.');
+    _showSnack(context.l10n.plrRevertedUnsavedChanges);
   }
 
   void _showSnack(String msg) {
@@ -1305,19 +1354,19 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     }
   }
 
-  String _prettySource(String raw) {
+  String _prettySource(AppLocalizations l10n, String raw) {
     final s = raw.trim();
-    if (s.isEmpty || s == 'none') return 'Empty';
+    if (s.isEmpty || s == 'none') return l10n.plrSourceEmpty;
     if (s == 'sidecar' ||
         s.startsWith('sidecar-') ||
         s == 'stored:sidecar' ||
         s.startsWith('stored:sidecar:')) {
-      return 'Saved lyrics file';
+      return l10n.plrSavedLyricsFile;
     }
     if (s == 'embedded' ||
         s == 'stored:embedded' ||
         s.startsWith('stored:')) {
-      return 'Embedded tags';
+      return l10n.plrEmbeddedTags;
     }
     if (s == 'lrclib') return 'LRCLIB';
     if (s == 'lrc.red') return 'LRC.Red';
@@ -1328,6 +1377,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final pb = ref.watch(playbackProvider);
     final sessionState = ref.watch(sharedSessionProvider);
     final externalPublisher = ref.watch(externalLyricsPublisherProvider);
@@ -1358,7 +1408,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
 
     final title = (_rawLyrics?.title.isNotEmpty ?? false)
         ? _rawLyrics!.title
-        : (isThisTrack ? pb.currentTrack!.title : 'Synced Lyrics Editor');
+        : (isThisTrack ? pb.currentTrack!.title : l10n.plrLyricsEditorTitle);
     final artist = (_rawLyrics?.artist.isNotEmpty ?? false)
         ? _rawLyrics!.artist
         : (isThisTrack ? pb.currentTrack!.artist : '');
@@ -1370,7 +1420,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       onKeyEvent: _handleKeyEvent,
       child: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _error != null
+          : _errorBuilder != null
           ? _buildErrorState(c)
           : Stack(
               children: [
@@ -1394,8 +1444,8 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                             Expanded(
                               child: Text(
                                 _isLocalMode
-                                    ? 'Read-only mode: cannot write sidecar lyrics for this local file location.'
-                                    : 'Read-only mode: this track or account cannot write sidecar lyrics on the server.',
+                                    ? l10n.plrReadOnlyLocalLyrics
+                                    : l10n.plrReadOnlyServerLyrics,
                                 style: TextStyle(fontSize: 12.5, color: c.dim),
                               ),
                             ),
@@ -1433,7 +1483,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           child: Divider(height: 1, thickness: 1, color: c.line),
         ),
         leading: IconButton(
-          tooltip: 'Back',
+          tooltip: l10n.commonBack,
           icon: const Icon(LucideIcons.arrowLeft, size: 18),
           onPressed: () {
             if (context.canPop()) {
@@ -1477,21 +1527,21 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 Tooltip(
                   message: _localSidecarPath!,
                   child: _SourcePill(
-                    label: _prettySource(_rawLyrics!.source),
+                    label: _prettySource(l10n, _rawLyrics!.source),
                     color: c.dim,
                     borderColor: c.line,
                   ),
                 )
               else
                 _SourcePill(
-                  label: _prettySource(_rawLyrics!.source),
+                  label: _prettySource(l10n, _rawLyrics!.source),
                   color: c.dim,
                   borderColor: c.line,
                 ),
               if (_doc.hasWordTimestamps) ...[
                 const SizedBox(width: 6),
                 _SourcePill(
-                  label: 'Word Sync',
+                  label: l10n.plrLyricsEditorModeWordSync,
                   color: c.accent,
                   borderColor: c.accentLine,
                 ),
@@ -1499,7 +1549,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               if (!writable) ...[
                 const SizedBox(width: 6),
                 _SourcePill(
-                  label: 'Read-only',
+                  label: l10n.plrReadOnlyBadge,
                   color: c.warn,
                   borderColor: c.warn.withValues(alpha: 0.4),
                 ),
@@ -1513,8 +1563,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               IconButton(
                 tooltip: sessionState.isRemoteControlling &&
                         sessionState.primaryRemoteOutputDevice != null
-                    ? 'Controlling ${sessionState.primaryRemoteOutputDevice!.name}'
-                    : 'Listening session',
+                    ? l10n.plrControllingDevice(
+                        sessionState.primaryRemoteOutputDevice!.name,
+                      )
+                    : l10n.sessionTitle,
                 onPressed: () => unawaited(showSessionsSheet(context, ref)),
                 icon: Icon(
                   LucideIcons.radio,
@@ -1524,7 +1576,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               ),
             if (isCompact)
               IconButton(
-                tooltip: 'Import lyrics file',
+                tooltip: l10n.plrImportLyricsFile,
                 onPressed: _saving ? null : () => unawaited(_pickAndImportFile()),
                 icon: const Icon(LucideIcons.upload, size: 16),
               )
@@ -1532,11 +1584,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               OutlinedButton.icon(
                 onPressed: _saving ? null : () => unawaited(_pickAndImportFile()),
                 icon: const Icon(LucideIcons.upload, size: 14),
-                label: const Text('Import'),
+                label: Text(l10n.playlistImport),
               ),
             const SizedBox(width: 6),
             PopupMenuButton<String>(
-              tooltip: 'Export / Copy lyrics',
+              tooltip: l10n.plrExportCopyLyrics,
               enabled: !_saving && !_publishingExternal,
               onSelected: (value) {
                 switch (value) {
@@ -1555,15 +1607,15 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 }
               },
               itemBuilder: (ctx) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'export_lrc',
                   child: Row(
                     children: [
-                      Icon(LucideIcons.download, size: 15),
-                      SizedBox(width: 8),
+                      const Icon(LucideIcons.download, size: 15),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Export .lrc file',
+                          ctx.l10n.plrExportLrcFile,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -1571,15 +1623,15 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                   ),
                 ),
                 if (_doc.hasWordTimestamps)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'export_yaml',
                     child: Row(
                       children: [
-                        Icon(LucideIcons.sparkles, size: 15),
-                        SizedBox(width: 8),
+                        const Icon(LucideIcons.sparkles, size: 15),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Export .lyricsfile.yaml',
+                            ctx.l10n.plrExportLyricsYaml,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -1587,30 +1639,30 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                     ),
                   ),
                 const PopupMenuDivider(),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'copy_lrc',
                   child: Row(
                     children: [
-                      Icon(LucideIcons.copy, size: 15),
-                      SizedBox(width: 8),
+                      const Icon(LucideIcons.copy, size: 15),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Copy tagged .lrc',
+                          ctx.l10n.plrCopyTaggedLrc,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'copy_plain',
                   child: Row(
                     children: [
-                      Icon(LucideIcons.fileText, size: 15),
-                      SizedBox(width: 8),
+                      const Icon(LucideIcons.fileText, size: 15),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Copy plain lyrics',
+                          ctx.l10n.plrCopyPlainLyrics,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -1670,7 +1722,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                                 child: CircularProgressIndicator(strokeWidth: 2),
                               )
                             : const Icon(LucideIcons.share2, size: 14),
-                        label: const Text('Export'),
+                        label: Text(l10n.plrExportAction),
                       ),
                     ),
             ),
@@ -1678,7 +1730,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             if (canRefetch) ...[
               if (isCompact)
                 IconButton(
-                  tooltip: 'Re-fetch lyrics',
+                  tooltip: l10n.plrRefetchLyrics,
                   onPressed: _refetching ? null : () => unawaited(_refetch()),
                   icon: const Icon(LucideIcons.refreshCw, size: 16),
                 )
@@ -1692,13 +1744,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(LucideIcons.refreshCw, size: 14),
-                  label: const Text('Re-fetch'),
+                  label: Text(l10n.plrRefetchShort),
                 ),
               const SizedBox(width: 6),
             ],
             if (isCompact)
               IconButton(
-                tooltip: 'Revert changes',
+                tooltip: l10n.plrRevertChanges,
                 onPressed: _dirty ? _revert : null,
                 icon: const Icon(LucideIcons.rotateCcw, size: 16),
               )
@@ -1706,7 +1758,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               OutlinedButton.icon(
                 onPressed: _dirty ? _revert : null,
                 icon: const Icon(LucideIcons.rotateCcw, size: 14),
-                label: const Text('Revert'),
+                label: Text(l10n.plrRevertAction),
               ),
             const SizedBox(width: 6),
             FilledButton.icon(
@@ -1718,7 +1770,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(LucideIcons.save, size: 14),
-              label: Text(_saving ? 'Saving...' : 'Save'),
+              label: Text(_saving ? l10n.plrSavingDots : l10n.commonSave),
             ),
             const SizedBox(width: 12),
           ],
@@ -1769,7 +1821,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 Icon(LucideIcons.fileUp, size: 36, color: c.accent),
                 const SizedBox(height: 12),
                 Text(
-                  'Drop lyrics file to import',
+                  context.l10n.plrDropLyricsToImport,
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
@@ -1778,7 +1830,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Supports .lrc, .elrc, .ttml, .srt, .vtt, .ass, .ssa, .lyricsfile.yaml, and .txt',
+                  context.l10n.plrSupportedLyricsFormats,
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12.5, color: c.dim),
                 ),
@@ -1791,20 +1843,20 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   }
 
   Widget _buildSessionBanner(AppColors c, SharedSessionState sessionState) {
+    final l10n = context.l10n;
     final listeners = sessionState.session?.totalListenerCount ?? 1;
     final remoteName = sessionState.primaryRemoteOutputDevice?.name;
     final String summary;
     if (!sessionState.canControlPlayback) {
-      summary =
-          'Listen-only session: playback transport is controlled by the host. Leave session to scrub and sync locally.';
+      summary = l10n.plrSessionBannerListenOnly;
     } else if (sessionState.isRemoteControlling) {
-      summary =
-          'Remote-controlling ${remoteName ?? 'another device'}: seeking and playback affect the shared session.';
+      summary = l10n.plrSessionBannerRemoteControl(
+        remoteName ?? l10n.plrAnotherDevice,
+      );
     } else if (sessionState.isMultiDevice) {
-      summary =
-          'In listening session ($listeners devices): seeking affects all listeners and speed is locked to 1.0×.';
+      summary = l10n.plrSessionBannerMultiDevice(listeners);
     } else {
-      summary = 'Connected to a listening session.';
+      summary = l10n.plrSessionBannerConnected;
     }
 
     final canSwitchHere =
@@ -1841,7 +1893,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                     .selectOutputDevice(sessionState.deviceId),
               ),
               icon: const Icon(LucideIcons.headphones, size: 13),
-              label: const Text('Play here', style: TextStyle(fontSize: 12)),
+              label: Text(l10n.plrPlayHere, style: const TextStyle(fontSize: 12)),
             ),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
@@ -1853,9 +1905,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               ref.read(sharedSessionControllerProvider).leaveSession(),
             ),
             icon: const Icon(LucideIcons.logOut, size: 13),
-            label: const Text(
-              'Leave session (sync solo)',
-              style: TextStyle(fontSize: 12),
+            label: Text(
+              l10n.plrLeaveSessionSyncSolo,
+              style: const TextStyle(fontSize: 12),
             ),
           ),
         ],
@@ -1864,6 +1916,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   }
 
   Widget _buildErrorState(AppColors c) {
+    final l10n = context.l10n;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -1873,7 +1926,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             Icon(LucideIcons.alertCircle, size: 36, color: c.err),
             const SizedBox(height: 12),
             Text(
-              _error ?? 'Unknown error',
+              _errorBuilder?.call(l10n) ?? l10n.plrUnknownError,
               textAlign: TextAlign.center,
               style: TextStyle(color: c.text, fontSize: 14),
             ),
@@ -1881,7 +1934,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             FilledButton.icon(
               onPressed: () => unawaited(_loadRawLyrics()),
               icon: const Icon(LucideIcons.refreshCw, size: 15),
-              label: const Text('Retry'),
+              label: Text(l10n.commonRetry),
             ),
           ],
         ),
@@ -1921,7 +1974,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'This track is not currently loaded in the player.',
+                    context.l10n.plrTrackNotLoadedInPlayer,
                     style: TextStyle(fontSize: 12.5, color: c.dim),
                   ),
                 ),
@@ -1936,7 +1989,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(LucideIcons.play, size: 14),
-                  label: const Text('Play this track'),
+                  label: Text(context.l10n.plrPlayThisTrack),
                 ),
               ],
             )
@@ -1975,7 +2028,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                     pb.playing ? LucideIcons.pause : LucideIcons.play,
                     size: 14,
                   ),
-                  label: Text(pb.playing ? 'Pause' : 'Play'),
+                  label: Text(
+                    pb.playing
+                        ? context.l10n.commonPause
+                        : context.l10n.commonPlay,
+                  ),
                 ),
                 _MiniButton(
                   label: '+1s',
@@ -2014,8 +2071,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 for (final rate in const [0.5, 0.75, 1.0])
                   Tooltip(
                     message: (speedLocked && rate != 1.0)
-                        ? 'Locked to 1.0× while in a multi-device session. Leave session to slow down.'
-                        : 'Playback speed ${rate == 1.0 ? '1.0' : rate}×',
+                        ? context.l10n.plrSpeedLockedLeaveSession
+                        : context.l10n.plrPlaybackSpeedRate(
+                            rate == 1.0 ? '1.0' : '$rate',
+                          ),
                     child: ChoiceChip(
                       label: Text(
                         '${rate == 1.0 ? '1.0' : rate}×',
@@ -2090,7 +2149,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
-            'Shift all:',
+            context.l10n.plrShiftAll,
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -2128,7 +2187,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               visualDensity: VisualDensity.compact,
             ),
             onPressed: _applyCustomShift,
-            child: const Text('Apply shift', style: TextStyle(fontSize: 12)),
+            child: Text(
+              context.l10n.plrApplyShift,
+              style: const TextStyle(fontSize: 12),
+            ),
           ),
         ],
       ),
@@ -2180,7 +2242,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            m.label,
+                            m.localizedLabel(context.l10n),
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: _mode == m
@@ -2203,7 +2265,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               ),
               onPressed: _stripTimestamps,
               icon: const Icon(LucideIcons.eraser, size: 14),
-              label: const Text('Strip timestamps'),
+              label: Text(context.l10n.plrStripTimestamps),
             ),
           if (_mode == LyricsEditorMode.lineSync)
             Wrap(
@@ -2216,17 +2278,17 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                       ? null
                       : _stampActiveLineAndAdvance,
                   icon: const Icon(LucideIcons.timer, size: 15),
-                  label: const Text('Stamp current time & next (Space)'),
+                  label: Text(context.l10n.plrStampCurrentTimeAndNext),
                 ),
                 OutlinedButton.icon(
                   onPressed: () => _insertLineBelow(
                     _doc.lines.isEmpty ? -1 : _activeLineIndex,
                   ),
                   icon: const Icon(LucideIcons.plus, size: 14),
-                  label: const Text('Add line'),
+                  label: Text(context.l10n.plrAddLine),
                 ),
                 Text(
-                  'Space/Enter: Stamp · ↑/↓: Select · Shift+Space: Play',
+                  context.l10n.plrLineSyncShortcutsHint,
                   style: TextStyle(fontSize: 11.5, color: c.faint),
                 ),
               ],
@@ -2242,7 +2304,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                       ? null
                       : _stampActiveWordAndAdvance,
                   icon: const Icon(LucideIcons.sparkles, size: 15),
-                  label: const Text('Stamp word & next (Space)'),
+                  label: Text(context.l10n.plrStampWordAndNext),
                 ),
                 _MiniButton(
                   label: '-50ms',
@@ -2253,13 +2315,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                   onPressed: () => _nudgeActiveWord(50),
                 ),
                 IconButton(
-                  tooltip: 'Clear word timestamp',
+                  tooltip: context.l10n.plrClearWordTimestamp,
                   visualDensity: VisualDensity.compact,
                   icon: Icon(LucideIcons.x, size: 14, color: c.dim),
                   onPressed: _clearActiveWordTimestamp,
                 ),
                 Text(
-                  'Space/Enter: Stamp word · ←/→/↑/↓: Move',
+                  context.l10n.plrWordSyncShortcutsHint,
                   style: TextStyle(fontSize: 11.5, color: c.faint),
                 ),
               ],
@@ -2293,8 +2355,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           decoration: InputDecoration(
             border: InputBorder.none,
             contentPadding: const EdgeInsets.all(14),
-            hintText:
-                'Paste plain lyrics or .lrc timestamps here...\n[00:12.34] First line of lyrics',
+            hintText: context.l10n.plrRawLyricsPlaceholder,
             hintStyle: TextStyle(color: c.faint),
           ),
         ),
@@ -2303,6 +2364,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   }
 
   Widget _buildLineSyncList(AppColors c, bool canControlPlayback) {
+    final l10n = context.l10n;
     if (_doc.lines.isEmpty) {
       return Center(
         child: Column(
@@ -2311,7 +2373,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             Icon(LucideIcons.micOff, size: 32, color: c.dim),
             const SizedBox(height: 10),
             Text(
-              'No lyrics lines yet',
+              l10n.plrNoLyricsLinesYet,
               style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
@@ -2320,7 +2382,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             ),
             const SizedBox(height: 4),
             Text(
-              'Paste lyrics in Plain / Raw mode, drop a lyrics file (.lrc, .ttml, .srt, .vtt, .ass), or add a line below.',
+              l10n.plrNoLyricsLinesEmptyHint,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12.5, color: c.dim),
             ),
@@ -2333,12 +2395,12 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 FilledButton.tonalIcon(
                   onPressed: () => _insertLineBelow(-1),
                   icon: const Icon(LucideIcons.plus, size: 15),
-                  label: const Text('Add first line'),
+                  label: Text(l10n.plrAddFirstLine),
                 ),
                 OutlinedButton.icon(
                   onPressed: () => unawaited(_pickAndImportFile()),
                   icon: const Icon(LucideIcons.upload, size: 14),
-                  label: const Text('Import file'),
+                  label: Text(l10n.plrImportFile),
                 ),
               ],
             ),
@@ -2409,8 +2471,8 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             );
             final playBtn = IconButton(
               tooltip: canControlPlayback
-                  ? 'Play from here'
-                  : 'Disabled in listen-only session',
+                  ? l10n.plrPlayFromHere
+                  : l10n.plrDisabledInListenOnly,
               visualDensity: VisualDensity.compact,
               onPressed: (line.timeMs == null || !canControlPlayback)
                   ? null
@@ -2459,7 +2521,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                     },
                   )
                 : Text(
-                    line.text.isEmpty ? '(empty line)' : line.text,
+                    line.text.isEmpty
+                        ? l10n.plrEmptyLinePlaceholder
+                        : line.text,
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: isActive
@@ -2470,7 +2534,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                   );
             final actionButtons = <Widget>[
               IconButton(
-                tooltip: 'Edit text',
+                tooltip: l10n.plrEditText,
                 visualDensity: VisualDensity.compact,
                 onPressed: () {
                   if (isEditing) {
@@ -2486,7 +2550,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 ),
               ),
               IconButton(
-                tooltip: 'Clear timestamp',
+                tooltip: l10n.plrClearTimestamp,
                 visualDensity: VisualDensity.compact,
                 onPressed: line.timeMs == null
                     ? null
@@ -2498,13 +2562,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 ),
               ),
               IconButton(
-                tooltip: 'Insert line below',
+                tooltip: l10n.plrInsertLineBelow,
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _insertLineBelow(idx),
                 icon: Icon(LucideIcons.plus, size: 14, color: c.dim),
               ),
               IconButton(
-                tooltip: 'Delete line',
+                tooltip: l10n.plrDeleteLine,
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _deleteLine(idx),
                 icon: Icon(LucideIcons.trash2, size: 14, color: c.dim),
@@ -2586,10 +2650,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   }
 
   Widget _buildWordSyncList(AppColors c, bool canControlPlayback) {
+    final l10n = context.l10n;
     if (_doc.lines.isEmpty) {
       return Center(
         child: Text(
-          'Add lyrics in Plain / Raw or Line Sync mode first.',
+          l10n.plrWordSyncEmptyHint,
           style: TextStyle(fontSize: 13.5, color: c.dim),
         ),
       );
@@ -2655,8 +2720,8 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               ),
               IconButton(
                 tooltip: canControlPlayback
-                    ? 'Play line'
-                    : 'Disabled in listen-only session',
+                    ? l10n.plrPlayLine
+                    : l10n.plrDisabledInListenOnly,
                 visualDensity: VisualDensity.compact,
                 onPressed: (line.timeMs == null || !canControlPlayback)
                     ? null
@@ -2675,7 +2740,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               Expanded(
                 child: line.words.isEmpty
                     ? Text(
-                        line.text.isEmpty ? '(empty line)' : line.text,
+                        line.text.isEmpty
+                            ? l10n.plrEmptyLinePlaceholder
+                            : line.text,
                         style: TextStyle(fontSize: 13, color: c.faint),
                       )
                     : Wrap(

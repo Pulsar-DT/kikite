@@ -9,6 +9,7 @@ import '../app/providers.dart';
 import '../core/desktop/window_controls.dart';
 import '../core/theme/tokens.dart';
 import '../core/theme/widgets.dart';
+import '../l10n/l10n.dart';
 
 /// Wraps [child] with a desktop window drag and double-tap-to-maximize region
 /// when [enabled] is true.
@@ -217,6 +218,7 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return LayoutBuilder(
       builder: (context, constraints) {
         final height = constraints.hasBoundedHeight
@@ -239,8 +241,8 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
                   return _WindowControlButton(
                     key: const ValueKey('desktop_window_mini_player'),
                     tooltip: isMini
-                        ? 'Exit mini-player'
-                        : 'Mini-player (always on top)',
+                        ? l10n.miscExitMiniPlayer
+                        : l10n.miscMiniPlayerAlwaysOnTop,
                     icon: LucideIcons.pictureInPicture2,
                     iconSize: 13,
                     width: 36,
@@ -251,7 +253,7 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
               ),
               _WindowControlButton(
                 key: const ValueKey('desktop_window_minimize'),
-                tooltip: 'Minimize',
+                tooltip: l10n.miscMinimize,
                 icon: LucideIcons.minus,
                 width: widget.buttonWidth,
                 defaultFgColor: widget.iconColor,
@@ -259,7 +261,7 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
               ),
               _WindowControlButton(
                 key: const ValueKey('desktop_window_maximize'),
-                tooltip: _isMaximized ? 'Restore' : 'Maximize',
+                tooltip: _isMaximized ? l10n.miscRestore : l10n.miscMaximize,
                 icon: _isMaximized ? LucideIcons.copy : LucideIcons.square,
                 iconSize: 13,
                 width: widget.buttonWidth,
@@ -268,7 +270,7 @@ class _DesktopWindowButtonsState extends State<DesktopWindowButtons>
               ),
               _WindowControlButton(
                 key: const ValueKey('desktop_window_close'),
-                tooltip: 'Close',
+                tooltip: l10n.commonClose,
                 icon: LucideIcons.x,
                 isClose: true,
                 width: widget.buttonWidth,
@@ -368,7 +370,7 @@ class DesktopStandaloneTitleBar extends StatelessWidget {
     this.subtitle,
     this.leading,
     this.onBack,
-    this.backTooltip = 'Back',
+    this.backTooltip,
     this.actions = const [],
     this.height = 44,
     this.showAppLogoWhenNoLeading = true,
@@ -378,7 +380,7 @@ class DesktopStandaloneTitleBar extends StatelessWidget {
   final String? subtitle;
   final Widget? leading;
   final VoidCallback? onBack;
-  final String backTooltip;
+  final String? backTooltip;
   final List<Widget> actions;
   final double height;
   final bool showAppLogoWhenNoLeading;
@@ -404,7 +406,7 @@ class DesktopStandaloneTitleBar extends StatelessWidget {
               children: [
                 if (onBack != null) ...[
                   IconButton(
-                    tooltip: backTooltip,
+                    tooltip: backTooltip ?? context.l10n.commonBack,
                     visualDensity: VisualDensity.compact,
                     onPressed: onBack,
                     icon: const Icon(LucideIcons.chevronLeft, size: 18),
@@ -477,7 +479,7 @@ class DesktopStandaloneWindowFrame extends ConsumerWidget {
     this.subtitle,
     this.leading,
     this.onBack,
-    this.backTooltip = 'Back',
+    this.backTooltip,
     this.actions = const [],
     this.height = 38,
   });
@@ -487,7 +489,7 @@ class DesktopStandaloneWindowFrame extends ConsumerWidget {
   final String? subtitle;
   final Widget? leading;
   final VoidCallback? onBack;
-  final String backTooltip;
+  final String? backTooltip;
   final List<Widget> actions;
   final double height;
 

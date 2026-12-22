@@ -100,12 +100,9 @@ void _showBeetsQueuedSnackBar(BuildContext context, int count) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
   final router = GoRouter.maybeOf(context);
-  final itemLabel = count == 1 ? '1 item' : '$count items';
   messenger.showSnackBar(
     SnackBar(
-      content: Text(
-        'Queued $itemLabel for Beets tagging — review in Onzoku Manager → Tagging',
-      ),
+      content: Text(context.l10n.brwBeetsQueuedSnackBar(count)),
       action: router != null
           ? SnackBarAction(
               label: context.l10n.tagEditorOpenTagging,
@@ -203,7 +200,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
     if (client == null) {
       setState(() {
         _loading = false;
-        _loadError = 'No active server connection.';
+        _loadError = context.l10n.brwNoActiveServerConnection;
       });
       return;
     }
@@ -257,7 +254,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
         disc == null ||
         discTotal == null) {
       setState(() {
-        _submitError = 'Year, track, and disc values must be whole numbers.';
+        _submitError = context.l10n.brwTagEditorInvalidNumbers;
       });
       return;
     }
@@ -288,7 +285,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
         albumId: widget.albumId,
         artistId: widget.artistId,
       );
-      _showTagSnackBar(context, 'Updated song tags');
+      _showTagSnackBar(context, context.l10n.brwUpdatedSongTags);
       Navigator.of(context).pop(true);
     } on SubsonicException catch (e) {
       if (!mounted) return;
@@ -340,7 +337,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
     final busy = _saving || _enqueueing;
     final heading = (widget.initialTitle?.isNotEmpty == true)
         ? '${context.l10n.actionEditTags} — ${widget.initialTitle}'
-        : 'Edit song tags';
+        : context.l10n.brwEditSongTags;
 
     return AlertDialog(
       backgroundColor: c.elevated,
@@ -397,7 +394,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                       enabled: !busy,
                       decoration: InputDecoration(
                         labelText: context.l10n.tagEditorArtists,
-                        helperText: 'Separate multiple artists with ;',
+                        helperText: context.l10n.brwSeparateArtistsHint,
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
@@ -414,7 +411,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                       enabled: !busy,
                       decoration: InputDecoration(
                         labelText: context.l10n.tagEditorAlbumArtists,
-                        helperText: 'Separate multiple artists with ;',
+                        helperText: context.l10n.brwSeparateArtistsHint,
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
@@ -625,7 +622,7 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
     if (client == null) {
       setState(() {
         _loading = false;
-        _loadError = 'No active server connection.';
+        _loadError = context.l10n.brwNoActiveServerConnection;
       });
       return;
     }
@@ -688,7 +685,7 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
     if (yearText != _initialYear) {
       final parsed = _parseOptionalInt(yearText);
       if (parsed == null) {
-        setState(() => _submitError = 'Year must be a whole number.');
+        setState(() => _submitError = context.l10n.brwYearMustBeWholeNumber);
         return;
       }
       yearDiff = parsed;
@@ -700,7 +697,7 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
         genreDiff == null &&
         yearDiff == null &&
         labelDiff == null) {
-      setState(() => _submitError = 'No fields were modified.');
+      setState(() => _submitError = context.l10n.brwNoFieldsModified);
       return;
     }
 
@@ -721,9 +718,8 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
       if (!mounted) return;
       invalidateTagCaches(ref, albumId: widget.albumId);
       final msg = result.failed > 0
-          ? 'Updated ${result.updated} tracks (${result.failed} failed)'
-          : 'Updated tags on ${result.updated} '
-                '${result.updated == 1 ? 'track' : 'tracks'}';
+          ? context.l10n.brwUpdatedTracksFailed(result.updated, result.failed)
+          : context.l10n.brwUpdatedTagsOnTracks(result.updated);
       _showTagSnackBar(context, msg);
       Navigator.of(context).pop(true);
     } on SubsonicException catch (e) {
@@ -773,8 +769,8 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
     final c = context.colors;
     final busy = _saving || _enqueueing;
     final heading = (widget.initialName?.isNotEmpty == true)
-        ? 'Edit album tags — ${widget.initialName}'
-        : 'Edit album tags';
+        ? context.l10n.brwEditAlbumTagsNamed(widget.initialName!)
+        : context.l10n.brwEditAlbumTags;
     final trackCount = _initial?.trackCount ?? 0;
 
     return AlertDialog(
@@ -808,7 +804,7 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                   children: [
                     Text(
                       '${context.l10n.trackCountLabel(trackCount)} · '
-                      'Only modified fields are written to all tracks in this album',
+                      '${context.l10n.brwOnlyModifiedFieldsWritten}',
                       style: TextStyle(color: c.dim, fontSize: 12.5),
                     ),
                     const SizedBox(height: AppTokens.spaceMd),
@@ -829,16 +825,16 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                       enabled: !busy,
                       decoration: InputDecoration(
                         labelText: context.l10n.tagEditorAlbumArtists,
-                        helperText: 'Separate multiple artists with ;',
+                        helperText: context.l10n.brwSeparateArtistsHint,
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
                     TextField(
                       controller: _trackArtistCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Track Artist(s) (optional batch override)',
-                        helperText: 'Leave blank to keep per-track artists',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.brwTrackArtistsBatchOverride,
+                        helperText: context.l10n.brwLeaveBlankKeepTrackArtists,
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
@@ -966,7 +962,7 @@ class _ArtistTagEditorDialogState
     if (client == null) {
       setState(() {
         _loading = false;
-        _loadError = 'No active server connection.';
+        _loadError = context.l10n.brwNoActiveServerConnection;
       });
       return;
     }
@@ -996,12 +992,12 @@ class _ArtistTagEditorDialogState
     if (client == null) return;
     final newName = _nameCtrl.text.trim();
     if (newName.isEmpty) {
-      setState(() => _submitError = 'Artist name cannot be empty.');
+      setState(() => _submitError = context.l10n.brwArtistNameEmpty);
       return;
     }
     if (!_updateTrackArtists && !_updateAlbumArtists) {
       setState(
-        () => _submitError = 'Select at least one tag field to update.',
+        () => _submitError = context.l10n.brwSelectAtLeastOneTagField,
       );
       return;
     }
@@ -1020,9 +1016,8 @@ class _ArtistTagEditorDialogState
       if (!mounted) return;
       invalidateTagCaches(ref, artistId: widget.artistId);
       final msg = result.failed > 0
-          ? 'Updated ${result.updated} tracks (${result.failed} failed)'
-          : 'Renamed artist across ${result.updated} '
-                '${result.updated == 1 ? 'track' : 'tracks'}';
+          ? context.l10n.brwUpdatedTracksFailed(result.updated, result.failed)
+          : context.l10n.brwRenamedArtistAcrossTracks(result.updated);
       _showTagSnackBar(context, msg);
       Navigator.of(context).pop(true);
     } on SubsonicException catch (e) {
@@ -1074,8 +1069,8 @@ class _ArtistTagEditorDialogState
     final c = context.colors;
     final busy = _saving || _enqueueing;
     final heading = (widget.initialName?.isNotEmpty == true)
-        ? 'Edit artist tags — ${widget.initialName}'
-        : 'Edit artist tags';
+        ? context.l10n.brwEditArtistTagsNamed(widget.initialName!)
+        : context.l10n.brwEditArtistTags;
     final albumCount = _tags?.albumCount ?? 0;
     final songCount = _tags?.songCount ?? 0;
 
@@ -1131,7 +1126,7 @@ class _ArtistTagEditorDialogState
                       enabled: !busy,
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
-                      title: const Text('Update track artists'),
+                      title: Text(context.l10n.brwUpdateTrackArtists),
                       onChanged: (v) =>
                           setState(() => _updateTrackArtists = v ?? false),
                     ),
@@ -1140,13 +1135,13 @@ class _ArtistTagEditorDialogState
                       enabled: !busy,
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
-                      title: const Text('Update album artists'),
+                      title: Text(context.l10n.brwUpdateAlbumArtists),
                       onChanged: (v) =>
                           setState(() => _updateAlbumArtists = v ?? false),
                     ),
                     const SizedBox(height: AppTokens.spaceXs),
                     Text(
-                      'Co-artists in ;-separated artist tags are preserved.',
+                      context.l10n.brwCoArtistsPreserved,
                       style: TextStyle(color: c.dim, fontSize: 12),
                     ),
                   ],

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,7 +17,6 @@ import '../../core/downloads/download_storage.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/updates/update_checker.dart' hide compareSemver;
-import '../../l10n/l10n.dart';
 import '../../shared/desktop_window_chrome.dart';
 import '../downloads/downloads_screen.dart';
 import '../onzoku/onzoku_manager_screen.dart';
@@ -242,9 +242,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         savedPresets: savedPresets,
       ),
       _SettingsCategory.playback =>
-        '${settings.serverTranscodeProfile?.label ?? settings.audioQuality.label}${settings.gaplessEnabled ? ' · Gapless' : ''}',
+        '${settings.serverTranscodeProfile?.label ?? settings.audioQuality.label}${settings.gaplessEnabled ? ' · ${l10n.setAGapless}' : ''}',
       _SettingsCategory.downloads =>
-        '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${l10n.trackCountLabel(dl.completedTracks.length)}',
+        '${l10n.setAStorageUsed(formatDownloadBytes(dl.totalCompletedBytes))} · ${l10n.trackCountLabel(dl.completedTracks.length)}',
       _SettingsCategory.discord =>
         settings.discordRpcEnabled
             ? l10n.settingsConnected
@@ -422,56 +422,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           directAction: () => _openOnzokuManager(),
         ),
         _SettingSearchEntry(
-          title: 'Tagging queue',
-          subtitle: 'Review and apply pending Beets import and library matches',
+          title: l10n.setASearchTaggingQueueTitle,
+          subtitle: l10n.setASearchTaggingQueueSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.tags,
           keywords: 'tagging queue beets review import library matches apply',
           directAction: () => _openOnzokuManager(tab: 'tagging'),
         ),
         _SettingSearchEntry(
-          title: 'Edit song/album/artist tags',
-          subtitle: 'Search existing library items to edit metadata tags directly',
+          title: l10n.setASearchEditTagsTitle,
+          subtitle: l10n.setASearchEditTagsSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.tag,
           keywords: 'edit song album artist tags metadata library search',
           directAction: () => _openOnzokuManager(tab: 'tagging'),
         ),
         _SettingSearchEntry(
-          title: 'Beets auto-tagger',
-          subtitle: 'Enqueue existing songs, albums, or artists for Beets matching',
+          title: l10n.setASearchBeetsAutoTaggerTitle,
+          subtitle: l10n.setASearchBeetsAutoTaggerSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.sparkles,
           keywords: 'beets auto-tagger auto tag musicbrainz acoustid',
           directAction: () => _openOnzokuManager(tab: 'tagging'),
         ),
         _SettingSearchEntry(
-          title: 'Lyrics sources & provider ranking',
-          subtitle: 'Configure Onzoku lyrics providers, trace, and synced editor',
+          title: l10n.setASearchLyricsSourcesTitle,
+          subtitle: l10n.setASearchLyricsSourcesSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.micVocal,
           keywords: 'lyrics sources providers lrclib lrc.red netease embedded ranking trace editor',
           directAction: () => _openOnzokuManager(tab: 'lyrics'),
         ),
         _SettingSearchEntry(
-          title: 'Sonic analysis & library stats',
-          subtitle: 'Run audio analysis and inspect BPM, energy, brightness, and moods',
+          title: l10n.setASearchSonicAnalysisTitle,
+          subtitle: l10n.setASearchSonicAnalysisSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.audioWaveform,
           keywords: 'sonic analysis analyze re-analyze library audio features stats bpm energy mood',
           directAction: () => _openOnzokuManager(tab: 'sonic'),
         ),
         _SettingSearchEntry(
-          title: 'ListenBrainz & MusicBrainz',
-          subtitle: 'Scrobbling, feedback sync, and MusicBrainz metadata enrichment',
+          title: l10n.setASearchIntegrationsTitle,
+          subtitle: l10n.setASearchIntegrationsSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.plug,
           keywords: 'listenbrainz scrobble feedback sync musicbrainz enrichment integrations',
           directAction: () => _openOnzokuManager(tab: 'integrations'),
         ),
         _SettingSearchEntry(
-          title: 'Server-side Discord Presence',
-          subtitle: 'Broadcast playback to Discord directly from Onzoku',
+          title: l10n.setASearchServerDiscordTitle,
+          subtitle: l10n.setASearchServerDiscordSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.radio,
           keywords: 'discord server presence gateway qr token onzoku status cover art',
@@ -509,9 +509,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         icon: LucideIcons.sparkles,
         keywords: 'background ambience blur gradient solid artwork backdrop',
       ),
-      const _SettingSearchEntry(
-        title: 'Player layouts & presets',
-        subtitle: 'Presets, sub-layouts, aspect ratios, colors & base64 sharing',
+      _SettingSearchEntry(
+        title: l10n.setASearchPlayerLayoutsTitle,
+        subtitle: l10n.setASearchPlayerLayoutsSubtitle,
         category: _SettingsCategory.playerLayouts,
         icon: LucideIcons.layoutGrid,
         keywords:
@@ -554,9 +554,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
 
       // Playback & Audio
-      const _SettingSearchEntry(
-        title: 'Streaming quality',
-        subtitle: 'Audio bitrate, transcoding format, and lossless playback',
+      _SettingSearchEntry(
+        title: l10n.setASearchStreamingQualityTitle,
+        subtitle: l10n.setASearchStreamingQualitySubtitle,
         category: _SettingsCategory.playback,
         icon: LucideIcons.volume2,
         keywords: 'streaming quality bitrate lossless flac mp3 opus aac transcode',
@@ -575,9 +575,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         icon: LucideIcons.infinity,
         keywords: 'gapless seamless transitions playback',
       ),
-      const _SettingSearchEntry(
-        title: 'Crossfade',
-        subtitle: 'Smoothly fade between consecutive tracks',
+      _SettingSearchEntry(
+        title: l10n.settingsCrossfade,
+        subtitle: l10n.setASearchCrossfadeSubtitle,
         category: _SettingsCategory.playback,
         icon: LucideIcons.waves,
         keywords: 'crossfade fade overlap seconds transitions',
@@ -590,9 +590,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: LucideIcons.speaker,
           keywords: 'audio output device speaker dac headphones sink',
         ),
-        const _SettingSearchEntry(
-          title: '10-band equalizer',
-          subtitle: 'Adjust frequency bands and EQ presets',
+        _SettingSearchEntry(
+          title: l10n.eq10Band,
+          subtitle: l10n.setASearchEqualizerSubtitle,
           category: _SettingsCategory.playback,
           icon: LucideIcons.slidersVertical,
           keywords: 'equalizer eq 10-band bands frequency preset bass treble',
@@ -614,7 +614,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
       _SettingSearchEntry(
         title: l10n.settingsDeviceName,
-        subtitle: 'Name shown to other devices in listening sessions',
+        subtitle: l10n.setASearchDeviceNameSubtitle,
         category: _SettingsCategory.playback,
         icon: LucideIcons.monitorSpeaker,
         keywords: 'device name session listen along handoff',
@@ -622,7 +622,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (isMobilePlatform) ...[
         _SettingSearchEntry(
           title: l10n.settingsNetworkAdaptiveQuality,
-          subtitle: 'Use independent mobile data streaming quality',
+          subtitle: l10n.setASearchNetworkAdaptiveSubtitle,
           category: _SettingsCategory.playback,
           icon: LucideIcons.signal,
           keywords: 'network adaptive quality cellular mobile data wifi',
@@ -637,7 +637,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ],
       _SettingSearchEntry(
         title: l10n.playerSleepTimer,
-        subtitle: 'Automatically pause playback after a duration or track',
+        subtitle: l10n.setASearchSleepTimerSubtitle,
         category: _SettingsCategory.playback,
         icon: LucideIcons.timer,
         keywords: 'sleep timer pause countdown end of track',
@@ -654,7 +654,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
         _SettingSearchEntry(
           title: l10n.downloadsWifiOnly,
-          subtitle: 'Defer offline downloads when on metered mobile data',
+          subtitle: l10n.setASearchWifiOnlySubtitle,
           category: _SettingsCategory.downloads,
           icon: LucideIcons.wifi,
           keywords: 'wifi wi-fi only downloads metered cellular',
@@ -668,16 +668,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
         _SettingSearchEntry(
           title: l10n.settingsOfflineStorageAndDownloads,
-          subtitle: 'Manage downloaded tracks and cached storage',
+          subtitle: l10n.setASearchOfflineStorageSubtitle,
           category: _SettingsCategory.downloads,
           icon: LucideIcons.hardDriveDownload,
           keywords: 'offline downloads manage storage tracks',
         ),
         if (DownloadFolderService.isSupported &&
             !(!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS))
-          const _SettingSearchEntry(
-            title: 'Downloads folder',
-            subtitle: 'Choose a custom folder for downloaded offline tracks',
+          _SettingSearchEntry(
+            title: l10n.settingsDownloadsFolder,
+            subtitle: l10n.setASearchDownloadsFolderSubtitle,
             category: _SettingsCategory.downloads,
             icon: LucideIcons.folder,
             keywords: 'downloads folder directory location path custom',
@@ -699,7 +699,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       // Advanced
       _SettingSearchEntry(
         title: l10n.settingsOpenSubsonicExtensions,
-        subtitle: 'Protocol capabilities and per-feature client toggles',
+        subtitle: l10n.setASearchExtensionsSubtitle,
         category: _SettingsCategory.advanced,
         icon: LucideIcons.puzzle,
         keywords:
@@ -722,7 +722,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
       _SettingSearchEntry(
         title: l10n.settingsCheckLyricsConformance,
-        subtitle: 'Validate current track structured lyrics & cue offsets',
+        subtitle: l10n.setASearchLyricsConformanceSubtitle,
         category: _SettingsCategory.advanced,
         icon: LucideIcons.micVocal,
         keywords: 'lyrics conformance validate structured cue word sync',
@@ -731,7 +731,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       // About & Updates
       _SettingSearchEntry(
         title: l10n.appTitle,
-        subtitle: 'v${UpdateChecker.defaultAppVersion} · App version info',
+        subtitle: l10n.setASearchAppVersionInfo(UpdateChecker.defaultAppVersion),
         category: _SettingsCategory.about,
         icon: LucideIcons.info,
         keywords: 'about kikite version build client',
@@ -744,9 +744,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: LucideIcons.refreshCw,
           keywords: 'updates automatic background check releases',
         ),
-        const _SettingSearchEntry(
-          title: 'App updates',
-          subtitle: 'Check, download, and install updates (Shizuku on Android)',
+        _SettingSearchEntry(
+          title: l10n.settingsAppUpdates,
+          subtitle: l10n.setASearchAppUpdatesSubtitle,
           category: _SettingsCategory.about,
           icon: LucideIcons.download,
           keywords: 'app updates check download install shizuku apk release',
@@ -860,7 +860,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             : null,
         suffixIcon: _filter.isNotEmpty
             ? IconButton(
-                tooltip: 'Clear search',
+                tooltip: l10n.setAClearSearch,
                 onPressed: () {
                   _searchCtrl.clear();
                   setState(() => _filter = '');
@@ -898,7 +898,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           vertical: isDesktop ? 48 : AppTokens.spaceLg,
         ),
         child: Text(
-          'No settings match "${_filter.trim()}".',
+          l10n.setANoSettingsMatch(_filter.trim()),
           style: TextStyle(color: c.dim, fontSize: 14),
         ),
       );
@@ -1052,7 +1052,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                                 ),
                                               ),
                                               Text(
-                                                'Tagging, sonic, uploads & extensions',
+                                                l10n.setAOnzokuRailSubtitle,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
@@ -1140,9 +1140,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   SettingsCategoryHeader(
-                                    title: 'Search results',
-                                    description:
-                                        'Matching settings for "${_filter.trim()}"',
+                                    title: l10n.setASearchResultsTitle,
+                                    description: l10n.setASearchResultsDesc(
+                                      _filter.trim(),
+                                    ),
                                   ),
                                   _buildSearchResultsList(
                                     context,
@@ -1282,7 +1283,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    'Tagging, uploads, sonic, lyrics & integrations',
+                                    l10n.setAOnzokuHubSubtitle,
                                     style: TextStyle(
                                       color: c.dim,
                                       fontSize: 12.5,

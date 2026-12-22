@@ -1,12 +1,25 @@
 import 'dart:convert';
+import 'dart:ui' show Locale, PlatformDispatcher;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:kikite/l10n/l10n.dart';
 
+import '../../app/providers.dart';
 import '../../core/version.dart';
 import 'lyrics_export.dart';
+
+AppLocalizations _resolveLrclibL10n(String? appLocaleCode) {
+  final locale =
+      parseAppLocaleCode(appLocaleCode) ??
+      resolveKikiteLocale(
+        PlatformDispatcher.instance.locales,
+        AppLocalizations.supportedLocales,
+      );
+  return lookupAppLocalizations(locale);
+}
 
 /// LRCLIB publishing client: solves the API proof-of-work challenge in a
 /// background isolate and submits [LyricsExportPayload] records to
@@ -14,24 +27,28 @@ import 'lyrics_export.dart';
 ///
 /// See https://lrclib.net/docs for the challenge and publish contract.
 class LrclibPublisher {
-  LrclibPublisher({http.Client? client}) : _client = client ?? http.Client();
+  LrclibPublisher({http.Client? client, AppLocalizations? l10n})
+    : _client = client ?? http.Client(),
+      _l10n = l10n ?? lookupAppLocalizations(const Locale('en'));
 
   static const String baseUrl = 'https://lrclib.net';
   static const String _userAgent =
       'Kikite/$kAppVersion (https://github.com/Pulsar-DT/kikite)';
 
   final http.Client _client;
+  final AppLocalizations _l10n;
 
   /// Solves the challenge and publishes [payload]; returns a status message
   /// shown in the editor snackbar, or throws with a user-facing message.
   Future<String> publish(LyricsExportPayload payload) async {
     if (payload.trackTitle.isEmpty || payload.artistName.isEmpty) {
-      throw Exception('Track title and artist are required to publish.');
+      throw Exception(_l10n.plrLrclibTitleArtistRequired);
     }
     final challenge = await _requestChallenge();
     final nonce = await compute(_solvePowIsolate, (
       prefix: challenge.prefix,
       target: challenge.target,
+      invalidTargetMessage: _l10n.plrLrclibChallengeInvalidTarget,
     ));
     final token = '${challenge.prefix}:$nonce';
     final body = <String, dynamic>{
@@ -50,7 +67,7 @@ class LrclibPublisher {
     } else if (payload.plainLyrics.isNotEmpty) {
       body['plainLyrics'] = payload.plainLyrics;
     } else {
-      throw Exception('Nothing to publish: lyrics are empty.');
+      throw Exception(_l10n.plrLrclibEmptyLyrics);
     }
 
     final res = await _client
@@ -63,7 +80,7 @@ class LrclibPublisher {
     if (res.statusCode != 201) {
       throw Exception(_publishError(res));
     }
-    return 'Published to LRCLIB.';
+    return _l10n.plrLrclibPublished;
   }
 
   Map<String, String> _headers({String? token}) => {
@@ -80,29 +97,38 @@ class LrclibPublisher {
         )
         .timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
-      throw Exception(_publishError(res, endpoint: 'challenge request'));
+      throw Exception(
+        _publishError(res, endpoint: _l10n.plrLrclibEndpointChallenge),
+      );
     }
     final json = jsonDecode(res.body);
     if (json is! Map<String, dynamic>) {
-      throw Exception('LRCLIB challenge response was not JSON.');
+      throw Exception(_l10n.plrLrclibChallengeNotJson);
     }
     final prefix = json['prefix'] as String?;
     final target = json['target'] as String?;
     if (prefix == null || prefix.isEmpty || target == null || target.isEmpty) {
-      throw Exception('LRCLIB challenge response missing prefix/target.');
+      throw Exception(_l10n.plrLrclibChallengeMissingFields);
     }
     return _LrclibChallenge(prefix: prefix, target: target);
   }
 
-  String _publishError(http.Response res, {String endpoint = 'publish'}) {
+  String _publishError(http.Response res, {String? endpoint}) {
+    final resolvedEndpoint = endpoint ?? _l10n.plrLrclibEndpointPublish;
     final name = _jsonField(res.body, 'name');
     final message = _jsonField(res.body, 'message');
     final detail = [
       ?name,
       ?message,
     ].join(': ');
-    return 'LRCLIB $endpoint failed (${res.statusCode})'
-        '${detail.isEmpty ? '' : ': $detail'}';
+    if (detail.isEmpty) {
+      return _l10n.plrLrclibRequestFailed(resolvedEndpoint, res.statusCode);
+    }
+    return _l10n.plrLrclibRequestFailedDetail(
+      resolvedEndpoint,
+      res.statusCode,
+      detail,
+    );
   }
 
   String? _jsonField(String body, String key) {
@@ -115,7 +141,8 @@ class LrclibPublisher {
 }
 
 final lrclibPublisherProvider = Provider<LrclibPublisher>((ref) {
-  final client = LrclibPublisher();
+  final appLocale = ref.watch(settingsProvider.select((s) => s.appLocale));
+  final client = LrclibPublisher(l10n: _resolveLrclibL10n(appLocale));
   ref.onDispose(client._client.close);
   return client;
 });
@@ -124,10 +151,12 @@ final lrclibPublisherProvider = Provider<LrclibPublisher>((ref) {
 /// into the Lyrics Editor export menu.
 final externalLyricsPublisherOverride =
     externalLyricsPublisherProvider.overrideWith((ref) {
+      final appLocale = ref.watch(settingsProvider.select((s) => s.appLocale));
+      final l10n = _resolveLrclibL10n(appLocale);
       final publisher = ref.watch(lrclibPublisherProvider);
       return ExternalLyricsPublisherConfig(
-        label: 'Publish to LRCLIB',
-        subtitle: 'Solves a proof-of-work challenge, then submits lyrics.',
+        label: l10n.plrPublishToLrclib,
+        subtitle: l10n.plrPublishToLrclibSubtitle,
         publish: publisher.publish,
       );
     });
@@ -141,8 +170,10 @@ class _LrclibChallenge {
 
 /// Runs in a [compute] isolate: brute-forces the smallest nonce whose
 /// uppercase hex SHA-256 of `prefix+nonce` is ≤ the challenge target.
-String _solvePowIsolate(({String prefix, String target}) args) {
-  final targetBytes = _hexDecode(args.target);
+String _solvePowIsolate(
+  ({String prefix, String target, String invalidTargetMessage}) args,
+) {
+  final targetBytes = _hexDecode(args.target, args.invalidTargetMessage);
   var nonce = 0;
   while (true) {
     final digest = sha256.convert(utf8.encode('${args.prefix}$nonce')).bytes;
@@ -151,9 +182,9 @@ String _solvePowIsolate(({String prefix, String target}) args) {
   }
 }
 
-List<int> _hexDecode(String hex) {
+List<int> _hexDecode(String hex, String invalidTargetMessage) {
   if (hex.length.isOdd || hex.length > 128) {
-    throw Exception('LRCLIB challenge target has invalid length.');
+    throw Exception(invalidTargetMessage);
   }
   final out = List<int>.filled(hex.length ~/ 2, 0);
   for (var i = 0; i < out.length; i++) {

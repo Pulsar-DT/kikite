@@ -11,6 +11,7 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/cache/server_cache.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
 import 'listening_history_screen.dart';
@@ -23,6 +24,12 @@ enum StatsSection {
   const StatsSection(this.label);
   final String label;
 
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    StatsSection.overview => l10n.miscStatsSectionOverview,
+    StatsSection.history => l10n.miscStatsSectionHistory,
+    StatsSection.activity => l10n.miscStatsSectionLiveActivity,
+  };
+
   static StatsSection fromId(String? raw) => values.firstWhere(
     (s) => s.name == raw,
     orElse: () => StatsSection.overview,
@@ -30,16 +37,30 @@ enum StatsSection {
 }
 
 enum _StatsRange {
-  d7('7d', '7D', 'Last 7 days'),
-  d30('30d', '30D', 'Last 30 days'),
-  d90('90d', '90D', 'Last 90 days'),
-  y1('1y', '1Y', 'Last year'),
-  all('all', 'All', 'All time');
+  d7('7d'),
+  d30('30d'),
+  d90('90d'),
+  y1('1y'),
+  all('all');
 
-  const _StatsRange(this.wire, this.pill, this.description);
+  const _StatsRange(this.wire);
   final String wire;
-  final String pill;
-  final String description;
+
+  String localizedPill(AppLocalizations l10n) => switch (this) {
+    _StatsRange.d7 => l10n.miscStatsRange7dPill,
+    _StatsRange.d30 => l10n.miscStatsRange30dPill,
+    _StatsRange.d90 => l10n.miscStatsRange90dPill,
+    _StatsRange.y1 => l10n.miscStatsRange1yPill,
+    _StatsRange.all => l10n.commonAll,
+  };
+
+  String localizedDescription(AppLocalizations l10n) => switch (this) {
+    _StatsRange.d7 => l10n.miscStatsRange7dDesc,
+    _StatsRange.d30 => l10n.miscStatsRange30dDesc,
+    _StatsRange.d90 => l10n.miscStatsRange90dDesc,
+    _StatsRange.y1 => l10n.miscStatsRange1yDesc,
+    _StatsRange.all => l10n.miscStatsRangeAllDesc,
+  };
 }
 
 /// Listening Stats / Recap screen backed by `/rest/onzoku/stats`,
@@ -59,6 +80,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
   bool _loading = true;
   ListeningStats? _stats;
   String? _error;
+  bool _noActiveServer = false;
   bool _unsupported = false;
   int _sectionRefreshNonce = 0;
 
@@ -75,7 +97,8 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'No active server connected.';
+          _error = null;
+          _noActiveServer = true;
           _unsupported = false;
         });
       }
@@ -92,6 +115,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
             _stats = cached;
             _loading = false;
             _error = null;
+            _noActiveServer = false;
             _unsupported = false;
           });
         }
@@ -101,6 +125,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _noActiveServer = false;
       _unsupported = false;
     });
     try {
@@ -194,6 +219,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
+    final effectiveError =
+        _error ?? (_noActiveServer ? l10n.miscNoActiveServerConnected : null);
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final hPad = isWide ? AppTokens.spaceXl : AppTokens.spaceMd;
@@ -216,7 +244,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
             children: [
               if (GoRouter.maybeOf(context)?.canPop() ?? false) ...[
                 IconButton(
-                  tooltip: 'Back',
+                  tooltip: l10n.commonBack,
                   onPressed: () => context.pop(),
                   icon: const Icon(LucideIcons.chevronLeft, size: 22),
                 ),
@@ -227,7 +255,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Listening Stats',
+                      l10n.navListeningStats,
                       style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
@@ -235,9 +263,10 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                     const SizedBox(height: 2),
                     Text(
                       switch (_section) {
-                        StatsSection.overview => _range.description,
-                        StatsSection.history => 'Recent scrobbles in chronological order',
-                        StatsSection.activity => 'Currently playing across this server',
+                        StatsSection.overview =>
+                          _range.localizedDescription(l10n),
+                        StatsSection.history => l10n.miscStatsHistorySubtitle,
+                        StatsSection.activity => l10n.miscStatsActivitySubtitle,
                       },
                       style: TextStyle(color: c.dim, fontSize: 13),
                     ),
@@ -245,7 +274,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                 ),
               ),
               IconButton(
-                tooltip: 'Refresh stats',
+                tooltip: l10n.miscStatsRefreshTooltip,
                 onPressed: (_section == StatsSection.overview && _loading)
                     ? null
                     : () {
@@ -275,7 +304,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                     size: 14,
                     color: _section == sec ? c.accent : c.dim,
                   ),
-                  label: Text(sec.label),
+                  label: Text(sec.localizedLabel(l10n)),
                   selected: _section == sec,
                   onSelected: (_) {
                     if (_section != sec) {
@@ -303,7 +332,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
               children: [
                 for (final r in _StatsRange.values)
                   ChoiceChip(
-                    label: Text(r.pill),
+                    label: Text(r.localizedPill(l10n)),
                     selected: _range == r,
                     onSelected: (_) => _selectRange(r),
                   ),
@@ -317,9 +346,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
               )
             else if (_unsupported)
               _UnsupportedStatsCard(onRetry: _load)
-            else if (_error != null)
+            else if (effectiveError != null)
               NetworkErrorView(
-                message: _error!,
+                message: effectiveError,
                 onRetry: _load,
                 onBrowseDownloads: () => context.go('/downloads'),
               )
@@ -328,7 +357,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                     _stats!.topArtists.isEmpty &&
                     _stats!.topAlbums.isEmpty &&
                     _stats!.topTracks.isEmpty))
-              _EmptyStatsCard(rangeLabel: _range.description)
+              _EmptyStatsCard(rangeLabel: _range.localizedDescription(l10n))
             else
               _buildStatsBody(context, _stats!, isWide),
           ],
@@ -343,6 +372,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     bool isWide,
   ) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -359,28 +389,28 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                 _KpiCard(
                   width: itemWidth,
                   icon: LucideIcons.clock,
-                  label: 'Hours Listened',
+                  label: l10n.miscStatsHoursListened,
                   value: _formatHours(stats.totalDurationSec),
                   accent: c.accent,
                 ),
                 _KpiCard(
                   width: itemWidth,
                   icon: LucideIcons.play,
-                  label: 'Total Plays',
+                  label: l10n.miscStatsTotalPlays,
                   value: '${stats.totalPlays}',
                   accent: c.ok,
                 ),
                 _KpiCard(
                   width: itemWidth,
                   icon: LucideIcons.micVocal,
-                  label: 'Unique Artists',
+                  label: l10n.miscStatsUniqueArtists,
                   value: '${stats.uniqueArtists}',
                   accent: c.warn,
                 ),
                 _KpiCard(
                   width: itemWidth,
                   icon: LucideIcons.disc3,
-                  label: 'Unique Albums',
+                  label: l10n.miscStatsUniqueAlbums,
                   value: '${stats.uniqueAlbums}',
                   accent: c.accent,
                 ),
@@ -390,7 +420,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
         ),
         if (stats.topArtists.isNotEmpty) ...[
           const SizedBox(height: AppTokens.spaceXl),
-          const SectionHeader(title: 'Top Artists'),
+          SectionHeader(title: l10n.miscStatsTopArtists),
           const SizedBox(height: AppTokens.spaceSm),
           _StatsPanel(
             children: [
@@ -400,7 +430,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                   coverArt: stats.topArtists[i].coverArt,
                   title: stats.topArtists[i].name,
                   subtitle: _formatDurationShort(stats.topArtists[i].durationSec),
-                  trailing: '${stats.topArtists[i].playCount} plays',
+                  trailing: l10n.miscStatsPlaysCount(stats.topArtists[i].playCount),
                   circular: true,
                   onTap: stats.topArtists[i].id.isNotEmpty
                       ? () => context.push('/artist/${stats.topArtists[i].id}')
@@ -423,7 +453,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
         ],
         if (stats.topAlbums.isNotEmpty) ...[
           const SizedBox(height: AppTokens.spaceXl),
-          const SectionHeader(title: 'Top Albums'),
+          SectionHeader(title: l10n.miscStatsTopAlbums),
           const SizedBox(height: AppTokens.spaceSm),
           _StatsPanel(
             children: [
@@ -435,7 +465,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                       : stats.topAlbums[i].id,
                   title: stats.topAlbums[i].name,
                   subtitle: stats.topAlbums[i].artist,
-                  trailing: '${stats.topAlbums[i].playCount} plays',
+                  trailing: l10n.miscStatsPlaysCount(stats.topAlbums[i].playCount),
                   onTap: stats.topAlbums[i].id.isNotEmpty
                       ? () => context.push('/album/${stats.topAlbums[i].id}')
                       : null,
@@ -468,7 +498,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SectionHeader(
-                    title: 'Top Tracks',
+                    title: l10n.miscStatsTopTracks,
                     trailing: topTracks.isEmpty
                         ? null
                         : OutlinedButton.icon(
@@ -478,7 +508,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                               initialSongIds: [for (final t in topTracks) t.id],
                             ),
                             icon: const Icon(LucideIcons.listPlus, size: 15),
-                            label: const Text('Save Top Tracks as Playlist'),
+                            label: Text(l10n.miscStatsSaveTopTracksPlaylist),
                           ),
                   ),
                   const SizedBox(height: AppTokens.spaceSm),
@@ -494,7 +524,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                           subtitle: stats.topTracks[i].album.isNotEmpty
                               ? '${stats.topTracks[i].artist} · ${stats.topTracks[i].album}'
                               : stats.topTracks[i].artist,
-                          trailing: '${stats.topTracks[i].playCount} plays',
+                          trailing: l10n.miscStatsPlaysCount(
+                            stats.topTracks[i].playCount,
+                          ),
                           showPlayIcon: true,
                           onTap: stats.topTracks[i].id.isNotEmpty
                               ? () => unawaited(
@@ -529,7 +561,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
         ],
         if (stats.topGenres.isNotEmpty) ...[
           const SizedBox(height: AppTokens.spaceXl),
-          const SectionHeader(title: 'Top Genres'),
+          SectionHeader(title: l10n.miscStatsTopGenres),
           const SizedBox(height: AppTokens.spaceSm),
           _GenreBreakdownCard(genres: stats.topGenres),
         ],
@@ -735,7 +767,7 @@ class _RankedItemTile extends StatelessWidget {
               if (onContextMenu != null)
                 Builder(
                   builder: (btnCtx) => IconButton(
-                    tooltip: 'More options',
+                    tooltip: btnCtx.l10n.miscMoreOptions,
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(
@@ -772,6 +804,7 @@ class _GenreBreakdownCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final maxCount = genres.fold<int>(
       1,
       (prev, g) => g.playCount > prev ? g.playCount : prev,
@@ -791,7 +824,9 @@ class _GenreBreakdownCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    genres[i].genre.isNotEmpty ? genres[i].genre : 'Unknown',
+                    genres[i].genre.isNotEmpty
+                        ? genres[i].genre
+                        : l10n.commonUnknown,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -803,7 +838,7 @@ class _GenreBreakdownCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '${genres[i].playCount} plays',
+                  l10n.miscStatsPlaysCount(genres[i].playCount),
                   style: TextStyle(
                     color: c.dim,
                     fontSize: 12,
@@ -837,6 +872,7 @@ class _UnsupportedStatsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Container(
       padding: const EdgeInsets.all(AppTokens.spaceXl),
       decoration: BoxDecoration(
@@ -850,7 +886,7 @@ class _UnsupportedStatsCard extends StatelessWidget {
           Icon(LucideIcons.chartColumn, size: 36, color: c.dim),
           const SizedBox(height: AppTokens.spaceMd),
           Text(
-            'Listening Stats unavailable on this server',
+            l10n.miscStatsUnavailableTitle,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w700,
@@ -858,7 +894,7 @@ class _UnsupportedStatsCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Your current Subsonic server does not expose /rest/onzoku/stats. Connect to an Onzoku server to view your listening recap.',
+            l10n.miscStatsUnavailableSubtitle,
             textAlign: TextAlign.center,
             style: TextStyle(color: c.dim, fontSize: 13),
           ),
@@ -866,7 +902,7 @@ class _UnsupportedStatsCard extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: onRetry,
             icon: const Icon(LucideIcons.refreshCw, size: 15),
-            label: const Text('Retry'),
+            label: Text(l10n.commonRetry),
           ),
         ],
       ),
@@ -882,6 +918,7 @@ class _EmptyStatsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Container(
       padding: const EdgeInsets.all(AppTokens.spaceXl),
       decoration: BoxDecoration(
@@ -895,7 +932,7 @@ class _EmptyStatsCard extends StatelessWidget {
           Icon(LucideIcons.headphones, size: 36, color: c.dim),
           const SizedBox(height: AppTokens.spaceMd),
           Text(
-            'No listening history for $rangeLabel',
+            l10n.miscStatsEmptyTitle(rangeLabel),
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w700,
@@ -903,7 +940,7 @@ class _EmptyStatsCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Play some tracks and come back to see your top artists, albums, tracks, and genres.',
+            l10n.miscStatsEmptySubtitle,
             textAlign: TextAlign.center,
             style: TextStyle(color: c.dim, fontSize: 13),
           ),

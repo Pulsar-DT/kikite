@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -146,7 +147,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
         _draft = updated;
         _syncControllers(updated);
         _saving = false;
-        _savedBanner = feedbackLabel ?? 'Settings applied live.';
+        _savedBanner = feedbackLabel ?? context.l10n.admSettingsAppliedLive;
       });
       widget.onSettingsUpdated(updated);
       if (federationChanged) {
@@ -165,12 +166,13 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
 
   Future<void> _saveFormFields() async {
     final next = _collectFromFields(_draft);
-    await _applySettings(next, feedbackLabel: 'Saved and applied live.');
+    await _applySettings(next, feedbackLabel: context.l10n.admSavedAndAppliedLive);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (widget.loading && widget.settings == null) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -190,7 +192,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Changes apply live immediately without restarting Onzoku.',
+                      l10n.admChangesApplyLiveNotice,
                       style: TextStyle(color: c.dim, fontSize: 12.5),
                     ),
                   ),
@@ -230,7 +232,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                     onPressed: _saving || !_hasUnsavedTextChanges
                         ? null
                         : () => unawaited(_saveFormFields()),
-                    child: const Text('Save changes'),
+                    child: Text(l10n.admSaveChanges),
                   ),
                 ],
               );
@@ -261,14 +263,13 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
 
           // Public access
           AdminSectionCard(
-            title: 'Public access',
+            title: l10n.admPublicAccess,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _EditorialFieldRow(
-                  title: 'Public URL',
-                  subtitle:
-                      'Used for Discord cover art, Listen-Along links, public shares, and invites — even when you connect over a local IP.',
+                  title: l10n.admPublicUrl,
+                  subtitle: l10n.admPublicUrlSubtitle,
                   controlWidth: 320,
                   child: TextField(
                     controller: _publicUrlCtrl,
@@ -295,30 +296,28 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
 
           // Federation
           AdminSectionCard(
-            title: 'Federation',
+            title: l10n.admFederation,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _EditorialToggleRow(
-                  title: 'Enable federation',
-                  subtitle:
-                      'Allow federated listening sessions and cross-server track streaming. Refreshes server capabilities automatically.',
+                  title: l10n.admEnableFederation,
+                  subtitle: l10n.admEnableFederationSubtitle,
                   value: _draft.federationEnabled,
                   disabled: _saving,
                   onChanged: (v) => unawaited(
                     _applySettings(
                       _collectFromFields(_draft).copyWith(federationEnabled: v),
                       feedbackLabel: v
-                          ? 'Federation enabled live.'
-                          : 'Federation disabled live.',
+                          ? l10n.admFederationEnabledLive
+                          : l10n.admFederationDisabledLive,
                     ),
                   ),
                 ),
                 Divider(height: 1, color: c.line.withValues(alpha: 0.65)),
                 _EditorialToggleRow(
-                  title: 'Allow private / LAN peers',
-                  subtitle:
-                      'Permit federation requests to RFC1918, loopback, and local network addresses',
+                  title: l10n.admAllowPrivateLanPeers,
+                  subtitle: l10n.admAllowPrivateLanPeersSubtitle,
                   value: _draft.federationAllowPrivate,
                   disabled: _saving || !_draft.federationEnabled,
                   onChanged: (v) => unawaited(
@@ -326,15 +325,14 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                       _collectFromFields(
                         _draft,
                       ).copyWith(federationAllowPrivate: v),
-                      feedbackLabel: 'Private peer policy updated live.',
+                      feedbackLabel: l10n.admPrivatePeerPolicyUpdatedLive,
                     ),
                   ),
                 ),
                 Divider(height: 1, color: c.line.withValues(alpha: 0.65)),
                 _EditorialFieldRow(
-                  title: 'Federation cache size (MB)',
-                  subtitle:
-                      'Disk cache budget for proxied remote tracks and cover art (10–10240 MB)',
+                  title: l10n.admFederationCacheSizeMb,
+                  subtitle: l10n.admFederationCacheSizeSubtitle,
                   controlWidth: 140,
                   child: TextField(
                     controller: _fedCacheCtrl,
@@ -360,30 +358,28 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
 
           // Library Scanner & Watcher
           AdminSectionCard(
-            title: 'Library scanner & watcher',
+            title: l10n.admLibraryScannerAndWatcher,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _EditorialToggleRow(
-                  title: 'Watch library folders',
-                  subtitle:
-                      'Automatically detect new, modified, or removed audio files on disk',
+                  title: l10n.admWatchLibraryFolders,
+                  subtitle: l10n.admWatchLibraryFoldersSubtitle,
                   value: _draft.watchEnabled,
                   disabled: _saving,
                   onChanged: (v) => unawaited(
                     _applySettings(
                       _collectFromFields(_draft).copyWith(watchEnabled: v),
                       feedbackLabel: v
-                          ? 'Folder watcher enabled live.'
-                          : 'Folder watcher disabled live.',
+                          ? l10n.admFolderWatcherEnabledLive
+                          : l10n.admFolderWatcherDisabledLive,
                     ),
                   ),
                 ),
                 Divider(height: 1, color: c.line.withValues(alpha: 0.65)),
                 _EditorialFieldRow(
-                  title: 'Watch debounce (seconds)',
-                  subtitle:
-                      'Wait time after filesystem events settle before triggering an incremental scan (1–300 s)',
+                  title: l10n.admWatchDebounceSeconds,
+                  subtitle: l10n.admWatchDebounceSubtitle,
                   controlWidth: 140,
                   child: TextField(
                     controller: _debounceCtrl,
@@ -404,17 +400,16 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 ),
                 Divider(height: 1, color: c.line.withValues(alpha: 0.65)),
                 _EditorialFieldRow(
-                  title: 'Periodic scan interval',
-                  subtitle:
-                      'Go duration string such as 30m, 6h, or 24h (leave empty or 0 to disable)',
+                  title: l10n.admPeriodicScanInterval,
+                  subtitle: l10n.admPeriodicScanIntervalSubtitle,
                   controlWidth: 180,
                   child: TextField(
                     controller: _scanIntervalCtrl,
                     enabled: !_saving,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'e.g. 6h',
-                      contentPadding: EdgeInsets.symmetric(
+                      hintText: l10n.admPeriodicScanIntervalHint,
+                      contentPadding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 10,
                       ),
@@ -425,15 +420,14 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 ),
                 Divider(height: 1, color: c.line.withValues(alpha: 0.65)),
                 _EditorialToggleRow(
-                  title: 'Compute ReplayGain during scan',
-                  subtitle:
-                      'Calculate loudness tags automatically for tracks missing ReplayGain metadata',
+                  title: l10n.admComputeReplayGain,
+                  subtitle: l10n.admComputeReplayGainSubtitle,
                   value: _draft.computeReplayGain,
                   disabled: _saving,
                   onChanged: (v) => unawaited(
                     _applySettings(
                       _collectFromFields(_draft).copyWith(computeReplayGain: v),
-                      feedbackLabel: 'ReplayGain scan setting applied live.',
+                      feedbackLabel: l10n.admReplayGainSettingAppliedLive,
                     ),
                   ),
                 ),
@@ -444,14 +438,13 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
 
           // Uploads & Diagnostics
           AdminSectionCard(
-            title: 'Uploads & diagnostics',
+            title: l10n.admUploadsAndDiagnostics,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _EditorialFieldRow(
-                  title: 'Upload folder',
-                  subtitle:
-                      'Server directory path where uploaded audio files and archives are stored',
+                  title: l10n.admUploadFolder,
+                  subtitle: l10n.admUploadFolderSubtitle,
                   controlWidth: 280,
                   child: TextField(
                     controller: _uploadFolderCtrl,
@@ -470,9 +463,8 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 ),
                 Divider(height: 1, color: c.line.withValues(alpha: 0.65)),
                 _EditorialFieldRow(
-                  title: 'Log level',
-                  subtitle:
-                      'Runtime verbosity for server logs and the live Logs tab',
+                  title: l10n.admLogLevel,
+                  subtitle: l10n.admLogLevelSubtitle,
                   controlWidth: 180,
                   child: DropdownButtonFormField<String>(
                     key: ValueKey('onzoku-log-level-${_draft.logLevel}'),
@@ -488,11 +480,23 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                         vertical: 10,
                       ),
                     ),
-                    items: const [
-                      DropdownMenuItem(value: 'debug', child: Text('Debug')),
-                      DropdownMenuItem(value: 'info', child: Text('Info')),
-                      DropdownMenuItem(value: 'warn', child: Text('Warn')),
-                      DropdownMenuItem(value: 'error', child: Text('Error')),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'debug',
+                        child: Text(l10n.admLogLevelDebug),
+                      ),
+                      DropdownMenuItem(
+                        value: 'info',
+                        child: Text(l10n.admLogLevelInfo),
+                      ),
+                      DropdownMenuItem(
+                        value: 'warn',
+                        child: Text(l10n.admLogLevelWarn),
+                      ),
+                      DropdownMenuItem(
+                        value: 'error',
+                        child: Text(l10n.commonError),
+                      ),
                     ],
                     onChanged: _saving
                         ? null
@@ -501,7 +505,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                             unawaited(
                               _applySettings(
                                 _collectFromFields(_draft).copyWith(logLevel: v),
-                                feedbackLabel: 'Log level set to $v.',
+                                feedbackLabel: l10n.admLogLevelSetTo(v),
                               ),
                             );
                           },

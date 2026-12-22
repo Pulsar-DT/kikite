@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -38,13 +39,14 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
   static String _prefKey(OnzokuLyricProviderItem p) =>
       p.quality.isNotEmpty ? '${p.provider}:${p.quality}' : p.provider;
 
-  static String _displayProviderName(String raw) => switch (raw) {
-    'lrclib' => 'LRCLib',
-    'lrc.red' => 'LRC.Red',
-    'netease' => 'NetEase',
-    'embedded' => 'Embedded tags & .lrc',
-    _ => raw,
-  };
+  static String _displayProviderName(String raw, AppLocalizations l10n) =>
+      switch (raw) {
+        'lrclib' => 'LRCLib',
+        'lrc.red' => 'LRC.Red',
+        'netease' => 'NetEase',
+        'embedded' => l10n.setALyricsProviderEmbedded,
+        _ => raw,
+      };
 
   List<OnzokuLyricProviderItem> _providers = const [];
   bool _allowByModel = false;
@@ -204,13 +206,14 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
   }
 
   Future<void> _toggleAllowByModel(bool nextVal) async {
+    final l10n = context.l10n;
     final prevVal = _allowByModel;
     setState(() => _allowByModel = nextVal);
     final ok = await _saveProviders(
       _providers,
       nextVal
-          ? 'Enabled lrc.red model-generated (byModel) lyrics.'
-          : 'Disabled lrc.red model-generated (byModel) lyrics.',
+          ? l10n.setALyricsByModelEnabled
+          : l10n.setALyricsByModelDisabled,
       allowByModel: nextVal,
     );
     if (!ok && mounted) {
@@ -219,6 +222,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
   }
 
   Future<void> _resetProviders() async {
+    final l10n = context.l10n;
     final next = [..._providers]
       ..sort((a, b) {
         final ai = _defaultOrder.indexOf(_prefKey(a));
@@ -236,7 +240,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
           quality: p.quality,
         ),
     ];
-    await _saveProviders(enabled, 'Lyric providers reset to default order.');
+    await _saveProviders(enabled, l10n.setALyricsProvidersReset);
   }
 
   void _onSearchChanged(String raw) {
@@ -288,11 +292,12 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
 
   Future<void> _runTrace([String? explicitId]) async {
     if (_tracing) return;
+    final l10n = context.l10n;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
     final id = (explicitId ?? _trackIdCtrl.text).trim();
     if (id.isEmpty) {
-      setState(() => _traceError = 'Enter a track ID or pick one from search.');
+      setState(() => _traceError = l10n.setALyricsTraceMissingTrackId);
       return;
     }
     final seq = ++_traceSeq;
@@ -326,6 +331,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
   Future<void> _refetchTrackLyrics(String trackId) async {
     final id = trackId.trim();
     if (id.isEmpty || _refetchingTrackId != null) return;
+    final l10n = context.l10n;
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
     if (client == null || srv == null) return;
@@ -344,13 +350,13 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
       ref.invalidate(trackLyricsProvider(id));
       setState(() {
         _refetchingTrackId = null;
-        _traceInfo = 'Re-fetched lyrics for track $id.';
+        _traceInfo = l10n.setALyricsRefetched(id);
       });
     } catch (e) {
       if (mounted) {
         setState(() {
           _refetchingTrackId = null;
-          _traceError = 'Re-fetch failed: $e';
+          _traceError = l10n.setALyricsRefetchFailed('$e');
         });
       }
     }
@@ -374,6 +380,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final srv = ref.watch(activeServerProvider);
 
@@ -389,16 +396,15 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsEditorialList(
-          subheading: 'Lyrics Sources & Rankings',
+          subheading: l10n.setALyricsSourcesHeading,
           topPadding: 12,
           children: [
         SettingsToggleRow(
           key: const Key('settings-lyrics-allow-by-model'),
           icon: LucideIcons.sparkles,
           iconColor: _allowByModel ? c.accent : c.dim,
-          title: 'Allow lrc.red model-generated (byModel) lyrics',
-          subtitle:
-              'Permit AI/model-aligned fallback lyrics from lrc.red when community-synced lyrics are unavailable',
+          title: l10n.setALyricsAllowByModelTitle,
+          subtitle: l10n.setALyricsAllowByModelSubtitle,
           value: _allowByModel,
           onChanged: busy ? null : (v) => unawaited(_toggleAllowByModel(v)),
         ),
@@ -414,7 +420,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Provider priority & sync tiers',
+                          l10n.setALyricsPriorityTitle,
                           style: TextStyle(
                             color: c.text,
                             fontSize: 14,
@@ -423,7 +429,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Drag or reorder rows to prioritize any provider and sync level for your account.',
+                          l10n.setALyricsPrioritySubtitle,
                           style: TextStyle(color: c.dim, fontSize: 12.5),
                         ),
                       ],
@@ -432,7 +438,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                   const SizedBox(width: 8),
                   IconButton(
                     key: const Key('settings-lyrics-refresh-button'),
-                    tooltip: 'Refresh lyrics sources',
+                    tooltip: l10n.setALyricsRefreshTooltip,
                     visualDensity: VisualDensity.compact,
                     onPressed: busy ? null : () => unawaited(_load()),
                     icon: _loading
@@ -456,7 +462,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                         ? null
                         : () => unawaited(_resetProviders()),
                     icon: const Icon(LucideIcons.rotateCcw, size: 14),
-                    label: const Text('Reset default'),
+                    label: Text(l10n.setALyricsResetDefault),
                   ),
                   FilledButton.icon(
                     key: const Key('settings-lyrics-save-button'),
@@ -465,7 +471,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                         : () => unawaited(
                             _saveProviders(
                               _providers,
-                              'Lyric provider order saved.',
+                              l10n.setALyricsOrderSaved,
                             ),
                           ),
                     icon: _saving
@@ -475,7 +481,11 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(LucideIcons.save, size: 14),
-                    label: Text(_dirty ? 'Save order *' : 'Save order'),
+                    label: Text(
+                      _dirty
+                          ? l10n.setALyricsSaveOrderDirty
+                          : l10n.setALyricsSaveOrder,
+                    ),
                   ),
                 ],
               ),
@@ -523,7 +533,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                 )
               else if (_providers.isEmpty)
                 Text(
-                  'No lyric provider data available.',
+                  l10n.setALyricsNoProviders,
                   style: TextStyle(color: c.dim, fontSize: 12.5),
                 )
               else
@@ -584,7 +594,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              _displayProviderName(item.provider),
+                              _displayProviderName(item.provider, l10n),
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13.5,
@@ -601,7 +611,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                           ],
                           IconButton(
                             key: Key('lyrics-provider-up-$key'),
-                            tooltip: 'Move up',
+                            tooltip: l10n.setAMoveUp,
                             visualDensity: VisualDensity.compact,
                             onPressed: (busy || i == 0)
                                 ? null
@@ -614,7 +624,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                           ),
                           IconButton(
                             key: Key('lyrics-provider-down-$key'),
-                            tooltip: 'Move down',
+                            tooltip: l10n.setAMoveDown,
                             visualDensity: VisualDensity.compact,
                             onPressed: (busy || i == _providers.length - 1)
                                 ? null
@@ -638,7 +648,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
       ],
     ),
         SettingsEditorialList(
-          subheading: 'Track Lyrics Trace & Editor',
+          subheading: l10n.setALyricsTraceHeading,
           children: [
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
@@ -646,7 +656,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Lyrics resolution trace',
+                    l10n.setALyricsTraceTitle,
                     style: TextStyle(
                       color: c.text,
                       fontSize: 14,
@@ -655,7 +665,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Live trace bypasses disk cache and checks every provider. Open the synced editor or re-fetch sidecar lyrics for any track.',
+                    l10n.setALyricsTraceSubtitle,
                     style: TextStyle(color: c.dim, fontSize: 12.5),
                   ),
                   const SizedBox(height: 12),
@@ -665,9 +675,9 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                         child: TextField(
                           key: const Key('settings-lyrics-trace-id'),
                           controller: _trackIdCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Track ID',
-                            hintText: 'Paste a track ID or pick one below',
+                          decoration: InputDecoration(
+                            labelText: l10n.setALyricsTrackIdLabel,
+                            hintText: l10n.setALyricsTrackIdHint,
                           ),
                           onSubmitted: (_) => unawaited(_runTrace()),
                         ),
@@ -678,7 +688,9 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                         onPressed: _tracing ? null : () => unawaited(_runTrace()),
                         icon: const Icon(LucideIcons.searchCheck, size: 15),
                         label: Text(
-                          _tracing ? 'Tracing...' : 'Trace resolution',
+                          _tracing
+                              ? l10n.setALyricsTracing
+                              : l10n.setALyricsTraceResolution,
                         ),
                       ),
                     ],
@@ -697,7 +709,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                             onChanged: (v) => setState(() => _enhanced = v),
                           ),
                           const SizedBox(width: 6),
-                          const Text('Enhanced (word sync)'),
+                          Text(l10n.setALyricsEnhancedWordSync),
                         ],
                       ),
                       Row(
@@ -708,7 +720,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                             onChanged: (v) => setState(() => _providerOnly = v),
                           ),
                           const SizedBox(width: 6),
-                          const Text('Provider only (skip stored)'),
+                          Text(l10n.setALyricsProviderOnly),
                         ],
                       ),
                     ],
@@ -771,7 +783,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Find a track',
+                    l10n.setALyricsFindTrack,
                     style: TextStyle(
                       color: c.text,
                       fontSize: 14,
@@ -783,7 +795,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                     key: const Key('settings-lyrics-search-input'),
                     controller: _searchCtrl,
                     decoration: InputDecoration(
-                      labelText: 'Search artist or title',
+                      labelText: l10n.setALyricsSearchArtistOrTitle,
                       prefixIcon: const Icon(LucideIcons.search, size: 16),
                       suffixIcon: _searching
                           ? const Padding(
@@ -798,7 +810,7 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                             )
                           : (_searchCtrl.text.isNotEmpty
                                 ? IconButton(
-                                    tooltip: 'Clear',
+                                    tooltip: l10n.commonClear,
                                     onPressed: () {
                                       _searchDebounce?.cancel();
                                       ++_searchSeq;
@@ -836,14 +848,14 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
                               onPressed: _tracing
                                   ? null
                                   : () => unawaited(_runTrace(t.id)),
-                              child: const Text('Trace'),
+                              child: Text(l10n.setALyricsTraceAction),
                             ),
                             FilledButton.tonal(
                               onPressed: () => _openEditor(t.id),
-                              child: const Text('Open Editor'),
+                              child: Text(l10n.setALyricsOpenEditor),
                             ),
                             IconButton(
-                              tooltip: 'Re-fetch lyrics',
+                              tooltip: l10n.setALyricsRefetchTooltip,
                               visualDensity: VisualDensity.compact,
                               onPressed: _refetchingTrackId != null
                                   ? null
@@ -875,21 +887,21 @@ class _LyricsSettingsSectionState extends ConsumerState<LyricsSettingsSection> {
   }
 }
 
-String _prettyTraceWinner(String raw) {
+String _prettyTraceWinner(String raw, AppLocalizations l10n) {
   final s = raw.trim();
-  if (s.isEmpty || s == 'none') return 'none';
+  if (s.isEmpty || s == 'none') return l10n.setALyricsWinnerNone;
   if (s == 'lrc.red') return 'LRC.Red';
   if (s == 'lrclib') return 'LRCLIB';
   if (s == 'netease') return 'NetEase';
   if (s == 'sidecar' ||
       s == 'stored:sidecar' ||
       s.startsWith('stored:sidecar:')) {
-    return 'Saved lyrics file';
+    return l10n.setALyricsWinnerSavedFile;
   }
   if (s == 'embedded' ||
       s == 'stored:embedded' ||
       s.startsWith('stored:')) {
-    return 'Embedded tags';
+    return l10n.setALyricsWinnerEmbedded;
   }
   return s;
 }
@@ -912,6 +924,7 @@ class _TraceResultView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return SelectionArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -931,7 +944,9 @@ class _TraceResultView extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                'Winner: ${_prettyTraceWinner(trace.winner)}',
+                l10n.setALyricsTraceWinner(
+                  _prettyTraceWinner(trace.winner, l10n),
+                ),
                 style: TextStyle(
                   color: trace.winner.isEmpty || trace.winner == 'none'
                       ? c.dim
@@ -942,19 +957,19 @@ class _TraceResultView extends StatelessWidget {
               ),
               if (trace.timing.isNotEmpty)
                 Text(
-                  '· ${trace.timing}-synced',
+                  l10n.setALyricsTimingSynced(trace.timing),
                   style: TextStyle(color: c.dim, fontSize: 12.5),
                 ),
               if (trace.cached)
                 Text(
-                  '· disk cache',
+                  l10n.setALyricsDiskCache,
                   style: TextStyle(color: c.dim, fontSize: 12.5),
                 ),
               if (trace.ref.isNotEmpty)
                 TextButton.icon(
                   onPressed: () => onOpenRef(trace.ref),
                   icon: const Icon(LucideIcons.externalLink, size: 13),
-                  label: const Text('Source page'),
+                  label: Text(l10n.setALyricsSourcePage),
                 ),
               if (trace.id.isNotEmpty) ...[
                 FilledButton.tonalIcon(
@@ -963,7 +978,7 @@ class _TraceResultView extends StatelessWidget {
                   ),
                   onPressed: onOpenEditor,
                   icon: const Icon(LucideIcons.slidersHorizontal, size: 13),
-                  label: const Text('Open Editor'),
+                  label: Text(l10n.setALyricsOpenEditor),
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
@@ -977,7 +992,11 @@ class _TraceResultView extends StatelessWidget {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(LucideIcons.refreshCw, size: 13),
-                  label: Text(refetching ? 'Re-fetching...' : 'Re-fetch'),
+                  label: Text(
+                    refetching
+                        ? l10n.setALyricsRefetching
+                        : l10n.setALyricsRefetch,
+                  ),
                 ),
               ],
             ],
@@ -985,7 +1004,7 @@ class _TraceResultView extends StatelessWidget {
           const SizedBox(height: 8),
           if (trace.steps.isEmpty)
             Text(
-              'No rungs recorded.',
+              l10n.setALyricsNoRungs,
               style: TextStyle(color: c.dim, fontSize: 12.5),
             )
           else
@@ -1019,8 +1038,10 @@ class _TraceResultView extends StatelessWidget {
                       width: 72,
                       child: Text(
                         s.consulted
-                            ? (s.outcome.isEmpty ? 'checked' : s.outcome)
-                            : 'skipped',
+                            ? (s.outcome.isEmpty
+                                  ? l10n.setALyricsOutcomeChecked
+                                  : s.outcome)
+                            : l10n.setALyricsOutcomeSkipped,
                         style: TextStyle(
                           color: s.outcome == 'hit'
                               ? c.ok
@@ -1057,11 +1078,12 @@ class _LyricTierBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final norm = quality.trim().toLowerCase();
     final (label, tint) = switch (norm) {
-      'word' => ('Word', const Color(0xFF4C8DFF)),
-      'line' => ('Line', const Color(0xFF3FB978)),
-      'plain' => ('Unsynced', c.dim),
+      'word' => (l10n.setALyricsTierWord, const Color(0xFF4C8DFF)),
+      'line' => (l10n.setALyricsTierLine, const Color(0xFF3FB978)),
+      'plain' => (l10n.setALyricsTierUnsynced, c.dim),
       _ => (quality, c.dim),
     };
     final fg = enabled ? tint : c.dim.withValues(alpha: 0.7);

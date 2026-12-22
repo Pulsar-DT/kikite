@@ -9,6 +9,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../player/player_widgets.dart';
 import '../stats/listening_history_screen.dart' show formatRelativeTimestamp;
 
@@ -54,14 +55,14 @@ Future<bool> showSaveBookmarkDialog(
     );
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Bookmark saved at $posBadge')),
+        SnackBar(content: Text(context.l10n.miscBookmarkSavedAt(posBadge))),
       );
     }
     return true;
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not save bookmark: $e')),
+        SnackBar(content: Text(context.l10n.miscCouldNotSaveBookmark('$e'))),
       );
     }
     return false;
@@ -80,6 +81,7 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
   List<Bookmark> _bookmarks = const [];
   bool _loading = true;
   String? _error;
+  bool _noActiveServer = false;
 
   @override
   void initState() {
@@ -94,7 +96,8 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'No active server connected.';
+          _error = null;
+          _noActiveServer = true;
         });
       }
       return;
@@ -102,6 +105,7 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _noActiveServer = false;
     });
     try {
       final list = await client.getBookmarks();
@@ -139,12 +143,16 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
             .toList(growable: false);
       });
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Removed bookmark for "${bookmark.entry.title}"')),
+        SnackBar(
+          content: Text(
+            context.l10n.miscRemovedBookmarkFor(bookmark.entry.title),
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not delete bookmark: $e')),
+        SnackBar(content: Text(context.l10n.miscCouldNotDeleteBookmark('$e'))),
       );
     }
   }
@@ -152,6 +160,9 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
+    final effectiveError =
+        _error ?? (_noActiveServer ? l10n.miscNoActiveServerConnected : null);
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final hPad = isWide ? AppTokens.spaceXl : AppTokens.spaceMd;
@@ -168,7 +179,7 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
             children: [
               if (GoRouter.maybeOf(context)?.canPop() ?? false) ...[
                 IconButton(
-                  tooltip: 'Back',
+                  tooltip: l10n.commonBack,
                   onPressed: () => context.pop(),
                   icon: const Icon(LucideIcons.chevronLeft, size: 22),
                 ),
@@ -179,21 +190,21 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Bookmarks',
+                      l10n.paletteBookmarks,
                       style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Resume tracks, audiobooks, and mixes right where you left off',
+                      l10n.miscBookmarksSubtitle,
                       style: TextStyle(color: c.dim, fontSize: 13),
                     ),
                   ],
                 ),
               ),
               IconButton(
-                tooltip: 'Refresh bookmarks',
+                tooltip: l10n.miscRefreshBookmarks,
                 onPressed: _loading ? null : () => unawaited(_load()),
                 icon: const Icon(LucideIcons.refreshCw, size: 18),
               ),
@@ -205,9 +216,9 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
               padding: EdgeInsets.symmetric(vertical: 64),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_error != null)
+          else if (effectiveError != null)
             NetworkErrorView(
-              message: _error!,
+              message: effectiveError,
               onRetry: () => unawaited(_load()),
               onBrowseDownloads: () => context.go('/downloads'),
             )
@@ -225,14 +236,14 @@ class _BookmarksScreenState extends ConsumerState<BookmarksScreen> {
                   Icon(LucideIcons.bookmark, size: 36, color: c.dim),
                   const SizedBox(height: AppTokens.spaceMd),
                   Text(
-                    'No bookmarks saved yet',
+                    l10n.miscNoBookmarksYet,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Use "Save Bookmark…" from the Now Playing menu to save your current playback position.',
+                    l10n.miscNoBookmarksHint,
                     textAlign: TextAlign.center,
                     style: TextStyle(color: c.dim, fontSize: 13),
                   ),
@@ -294,11 +305,13 @@ class _BookmarkTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final track = bookmark.entry;
     final coverArt = track.coverArt.isNotEmpty ? track.coverArt : track.id;
     final posLabel = formatBookmarkPosition(bookmark.position);
     final updatedLabel = formatRelativeTimestamp(
       bookmark.changed ?? bookmark.created,
+      l10n: l10n,
     );
 
     return GestureDetector(
@@ -394,7 +407,7 @@ class _BookmarkTile extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               IconButton(
-                tooltip: 'Delete bookmark',
+                tooltip: l10n.miscDeleteBookmark,
                 onPressed: onDelete,
                 icon: Icon(LucideIcons.trash2, size: 16, color: c.dim),
               ),
@@ -435,9 +448,10 @@ class _SaveBookmarkDialogState extends State<_SaveBookmarkDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Save Bookmark'),
+      title: Text(l10n.miscSaveBookmarkTitle),
       content: SizedBox(
         width: 400,
         child: SingleChildScrollView(
@@ -496,9 +510,9 @@ class _SaveBookmarkDialogState extends State<_SaveBookmarkDialog> {
                 autofocus: true,
                 maxLines: 2,
                 textInputAction: TextInputAction.done,
-                decoration: const InputDecoration(
-                  labelText: 'Note (optional)',
-                  hintText: 'e.g. Great guitar solo, resume chapter 3…',
+                decoration: InputDecoration(
+                  labelText: l10n.miscNoteOptional,
+                  hintText: l10n.miscBookmarkNoteHint,
                 ),
                 onSubmitted: (_) => _submit(),
               ),
@@ -509,11 +523,11 @@ class _SaveBookmarkDialogState extends State<_SaveBookmarkDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('Save'),
+          child: Text(l10n.commonSave),
         ),
       ],
     );

@@ -205,12 +205,13 @@ void _showJoinFeedback(
   String? error,
 }) {
   if (ctx == null || !ctx.mounted) return;
+  final l10n = ctx.l10n;
   ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
     SnackBar(
       content: Text(
         ok
-            ? 'Joined listening session $code'
-            : (error ?? 'Could not join session $code.'),
+            ? l10n.miscSessionJoinedCode(code)
+            : (error ?? l10n.miscSessionCouldNotJoinCode(code)),
       ),
     ),
   );
@@ -316,17 +317,18 @@ class _GuestListenAlongDialogState
 
   Future<void> _submit() async {
     if (_submitting) return;
+    final l10n = context.l10n;
     _maybeParsePastedInput(_codeCtrl.text);
     final serverUrl = _serverCtrl.text.trim();
     final code = _codeCtrl.text.trim().toUpperCase();
     final displayName = _nameCtrl.text.trim();
 
     if (serverUrl.isEmpty) {
-      setState(() => _error = 'Enter the Onzoku server URL.');
+      setState(() => _error = l10n.miscGuestEnterServerUrl);
       return;
     }
     if (code.isEmpty) {
-      setState(() => _error = 'Enter the session join code.');
+      setState(() => _error = l10n.miscGuestEnterJoinCode);
       return;
     }
 
@@ -356,7 +358,7 @@ class _GuestListenAlongDialogState
       _submitting = false;
       _error =
           ref.read(sharedSessionProvider).lastError ??
-          'Could not join guest session.';
+          l10n.miscGuestCouldNotJoin;
     });
   }
 
@@ -501,7 +503,7 @@ class _GuestListenAlongDialogState
                 textInputAction: TextInputAction.done,
                 decoration: InputDecoration(
                   labelText: l10n.sessionDisplayName,
-                  hintText: 'Your name in the session',
+                  hintText: l10n.miscGuestDisplayNameHint,
                   isDense: true,
                 ),
                 onSubmitted: (_) => unawaited(_submit()),

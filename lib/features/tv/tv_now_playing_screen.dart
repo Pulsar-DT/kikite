@@ -15,6 +15,7 @@ import '../../core/theme/ambience.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
+import '../../l10n/l10n.dart';
 import '../player/ambient_visualizer.dart';
 import '../player/lyrics_view.dart';
 import '../player/player_widgets.dart';
@@ -419,7 +420,7 @@ class TvNowPlayingScreenState extends ConsumerState<TvNowPlayingScreen>
                                 Text(
                                   track.formattedArtist.isNotEmpty
                                       ? track.formattedArtist
-                                      : 'Unknown Artist',
+                                      : context.l10n.miscUnknownArtist,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -576,7 +577,9 @@ class _TvAudioSpecsBadge extends StatelessWidget {
     final format =
         eq != null && eq.effectiveFormat.isNotEmpty && eq.effectiveFormat != 'raw'
         ? eq.effectiveFormat.toUpperCase()
-        : (track.suffix.isNotEmpty ? track.suffix.toUpperCase() : 'AUDIO');
+        : (track.suffix.isNotEmpty
+              ? track.suffix.toUpperCase()
+              : context.l10n.miscAudioUpper);
     final kbps = pb.measuredAudioBitrate != null && pb.measuredAudioBitrate! > 0
         ? pb.measuredAudioBitrate!.round()
         : (eq != null && eq.effectiveBitrate > 0
@@ -696,13 +699,14 @@ class _TvUpNextQueuePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final items = pb.queue.items;
     final currentIndex = pb.queue.currentIndex;
 
     if (items.isEmpty) {
       return Center(
         child: Text(
-          'Queue is empty',
+          l10n.miscQueueIsEmpty,
           style: TextStyle(
             fontSize: 20,
             color: Colors.white.withValues(alpha: 0.6),
@@ -721,7 +725,7 @@ class _TvUpNextQueuePanel extends StatelessWidget {
               Icon(LucideIcons.listMusic, size: 20, color: accentColor),
               const SizedBox(width: 10),
               Text(
-                'Up Next (${items.length})',
+                l10n.miscUpNextCount(items.length),
                 style: const TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w700,
@@ -801,10 +805,16 @@ class _TvTransportBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final repeatMode = pb.queue.repeatMode;
     final repeatIcon = repeatMode == RepeatMode.one
         ? LucideIcons.repeat1
         : LucideIcons.repeat;
+    final repeatTooltip = switch (repeatMode) {
+      RepeatMode.off => l10n.playerRepeatOff,
+      RepeatMode.all => l10n.playerRepeatAll,
+      RepeatMode.one => l10n.playerRepeatOne,
+    };
     final gap = compact ? AppTokens.spaceSm : AppTokens.spaceMd;
     final primarySize = compact ? 54.0 : 66.0;
     final skipSize = compact ? 46.0 : 56.0;
@@ -818,7 +828,7 @@ class _TvTransportBar extends StatelessWidget {
       children: [
         TvFocusableButton(
           icon: LucideIcons.arrowLeft,
-          label: 'Back',
+          label: l10n.commonBack,
           accentColor: accentColor,
           padding: pillPadding,
           onPressed: onBack,
@@ -826,7 +836,7 @@ class _TvTransportBar extends StatelessWidget {
         const Spacer(),
         TvFocusableButton(
           icon: LucideIcons.shuffle,
-          tooltip: 'Toggle shuffle',
+          tooltip: l10n.miscToggleShuffleLower,
           selected: pb.queue.shuffled,
           accentColor: accentColor,
           circular: true,
@@ -837,7 +847,7 @@ class _TvTransportBar extends StatelessWidget {
         SizedBox(width: gap),
         TvFocusableButton(
           icon: LucideIcons.skipBack,
-          tooltip: 'Previous track',
+          tooltip: l10n.miscPreviousTrackLower,
           accentColor: accentColor,
           circular: true,
           size: skipSize,
@@ -849,7 +859,7 @@ class _TvTransportBar extends StatelessWidget {
           focusNode: playPauseFocus,
           autofocus: true,
           icon: pb.playing ? LucideIcons.pause : LucideIcons.play,
-          tooltip: pb.playing ? 'Pause' : 'Play',
+          tooltip: pb.playing ? l10n.commonPause : l10n.commonPlay,
           isPrimary: true,
           circular: true,
           size: primarySize,
@@ -860,7 +870,7 @@ class _TvTransportBar extends StatelessWidget {
         SizedBox(width: gap),
         TvFocusableButton(
           icon: LucideIcons.skipForward,
-          tooltip: 'Next track',
+          tooltip: l10n.miscNextTrackLower,
           accentColor: accentColor,
           circular: true,
           size: skipSize,
@@ -870,7 +880,7 @@ class _TvTransportBar extends StatelessWidget {
         SizedBox(width: gap),
         TvFocusableButton(
           icon: repeatIcon,
-          tooltip: repeatMode.label,
+          tooltip: repeatTooltip,
           selected: repeatMode != RepeatMode.off,
           accentColor: accentColor,
           circular: true,
@@ -881,7 +891,7 @@ class _TvTransportBar extends StatelessWidget {
         const Spacer(),
         TvFocusableButton(
           icon: showQueue ? LucideIcons.micVocal : LucideIcons.listMusic,
-          label: showQueue ? 'Lyrics' : 'Queue',
+          label: showQueue ? l10n.playerLyrics : l10n.commonQueue,
           selected: showQueue,
           accentColor: accentColor,
           padding: pillPadding,
@@ -890,7 +900,7 @@ class _TvTransportBar extends StatelessWidget {
         SizedBox(width: gap),
         TvFocusableButton(
           icon: LucideIcons.audioLines,
-          label: 'Visualizer',
+          label: l10n.miscVisualizer,
           selected: showVisualizer,
           accentColor: accentColor,
           padding: pillPadding,
@@ -908,6 +918,7 @@ class _TvEmptyNowPlaying extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -918,9 +929,9 @@ class _TvEmptyNowPlaying extends StatelessWidget {
             color: Colors.white.withValues(alpha: 0.35),
           ),
           const SizedBox(height: AppTokens.spaceLg),
-          const Text(
-            'Nothing playing yet',
-            style: TextStyle(
+          Text(
+            l10n.miscNothingPlayingYet,
+            style: const TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.w700,
               color: Colors.white,
@@ -928,7 +939,7 @@ class _TvEmptyNowPlaying extends StatelessWidget {
           ),
           const SizedBox(height: AppTokens.spaceSm),
           Text(
-            'Pick an album, playlist, or song to start listening on your TV.',
+            l10n.miscNothingPlayingTvSubtitle,
             style: TextStyle(
               fontSize: 16,
               color: Colors.white.withValues(alpha: 0.7),
@@ -939,7 +950,7 @@ class _TvEmptyNowPlaying extends StatelessWidget {
             autofocus: true,
             isPrimary: true,
             icon: LucideIcons.arrowLeft,
-            label: 'Browse Music',
+            label: l10n.miscBrowseMusic,
             onPressed: onBack,
           ),
         ],

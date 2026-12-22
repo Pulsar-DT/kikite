@@ -34,7 +34,7 @@ enum TvTab {
     TvTab.library => context.l10n.tvLibrary,
     TvTab.search => context.l10n.tvSearch,
     TvTab.nowPlaying => context.l10n.tvNowPlaying,
-    TvTab.pairTv => label,
+    TvTab.pairTv => context.l10n.miscPairTv,
     TvTab.settings => context.l10n.tvSettings,
   };
 }
@@ -518,7 +518,7 @@ class _TvNavRail extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                'Kikite TV',
+                                context.l10n.miscKikiteTv,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -604,7 +604,9 @@ class _TvNavRail extends StatelessWidget {
                                   ),
                                 ),
                                 Text(
-                                  isPlaying ? 'Playing' : 'Paused',
+                                  isPlaying
+                                      ? context.l10n.miscStatusPlaying
+                                      : context.l10n.miscStatusPaused,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 11.5, color: c.accent),
@@ -634,6 +636,7 @@ class _TvNoServerPrompt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppTokens.space2xl),
@@ -643,7 +646,7 @@ class _TvNoServerPrompt extends StatelessWidget {
             Icon(LucideIcons.tv, size: 64, color: c.accent),
             const SizedBox(height: AppTokens.spaceLg),
             Text(
-              'Connect your Onzoku server',
+              l10n.miscConnectOnzokuServer,
               style: TextStyle(
                 fontSize: 28,
                 fontWeight: FontWeight.w800,
@@ -652,7 +655,7 @@ class _TvNoServerPrompt extends StatelessWidget {
             ),
             const SizedBox(height: AppTokens.spaceSm),
             Text(
-              'Pair this TV with a quick QR scan or 6-digit code.',
+              l10n.miscPairTvPromptSubtitle,
               style: TextStyle(fontSize: 16, color: c.dim),
             ),
             const SizedBox(height: AppTokens.spaceXl),
@@ -660,7 +663,7 @@ class _TvNoServerPrompt extends StatelessWidget {
               autofocus: true,
               isPrimary: true,
               icon: LucideIcons.qrCode,
-              label: 'Pair TV Now',
+              label: l10n.miscPairTvNow,
               onPressed: onOpenPairTv,
             ),
           ],
@@ -690,6 +693,7 @@ class _TvHomeTab extends ConsumerWidget {
     }
 
     final c = context.colors;
+    final l10n = context.l10n;
     final feedAsync = ref.watch(homeFeedProvider);
 
     return feedAsync.when(
@@ -701,7 +705,7 @@ class _TvHomeTab extends ConsumerWidget {
             Icon(LucideIcons.wifiOff, size: 48, color: c.err),
             const SizedBox(height: AppTokens.spaceMd),
             Text(
-              'Could not load Home feed: $err',
+              l10n.miscCouldNotLoadHomeFeed(err.toString()),
               style: TextStyle(fontSize: 16, color: c.dim),
             ),
             const SizedBox(height: AppTokens.spaceLg),
@@ -709,7 +713,7 @@ class _TvHomeTab extends ConsumerWidget {
               autofocus: true,
               isPrimary: true,
               icon: LucideIcons.refreshCw,
-              label: context.l10n.commonRetry,
+              label: l10n.commonRetry,
               onPressed: () => unawaited(ref.read(homeFeedProvider.notifier).refresh()),
             ),
           ],
@@ -726,7 +730,7 @@ class _TvHomeTab extends ConsumerWidget {
             Row(
               children: [
                 Text(
-                  context.l10n.navHome,
+                  l10n.navHome,
                   style: TextStyle(
                     fontSize: 32,
                     fontWeight: FontWeight.w800,
@@ -737,7 +741,7 @@ class _TvHomeTab extends ConsumerWidget {
                 const Spacer(),
                 TvFocusableButton(
                   icon: LucideIcons.refreshCw,
-                  label: context.l10n.commonRefresh,
+                  label: l10n.commonRefresh,
                   onPressed: () =>
                       unawaited(ref.read(homeFeedProvider.notifier).refresh()),
                 ),
@@ -746,7 +750,7 @@ class _TvHomeTab extends ConsumerWidget {
             const SizedBox(height: AppTokens.spaceXl),
             if (feed.recent.isNotEmpty) ...[
               _TvHorizontalShelf<Album>(
-                title: 'Recently Played',
+                title: l10n.miscRecentlyPlayedTitle,
                 items: feed.recent,
                 itemBuilder: (album, idx) => _TvAlbumCard(
                   album: album,
@@ -758,7 +762,7 @@ class _TvHomeTab extends ConsumerWidget {
             ],
             if (feed.newest.isNotEmpty) ...[
               _TvHorizontalShelf<Album>(
-                title: 'Recently Added',
+                title: l10n.miscRecentlyAddedTitle,
                 items: feed.newest,
                 itemBuilder: (album, _) => _TvAlbumCard(
                   album: album,
@@ -868,7 +872,7 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
               const SizedBox(width: AppTokens.spaceMd),
               TvFocusableButton(
                 icon: LucideIcons.refreshCw,
-                tooltip: 'Refresh library',
+                tooltip: context.l10n.miscRefreshLibrary,
                 onPressed: () => unawaited(
                   ref.read(libraryOverviewProvider.notifier).refresh(),
                 ),
@@ -882,7 +886,7 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
                 Center(child: CircularProgressIndicator(color: c.accent)),
             error: (err, _) => Center(
               child: Text(
-                'Could not load library: $err',
+                context.l10n.miscCouldNotLoadLibrary(err.toString()),
                 style: TextStyle(fontSize: 16, color: c.dim),
               ),
             ),
@@ -895,11 +899,12 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
 
   Widget _buildGrid(LibraryOverviewData data) {
     final c = context.colors;
+    final l10n = context.l10n;
     switch (_filter) {
       case _TvLibraryFilter.albums:
         if (data.albums.isEmpty) {
           return Center(
-            child: Text('No albums found', style: TextStyle(color: c.dim)),
+            child: Text(l10n.miscNoAlbumsFound, style: TextStyle(color: c.dim)),
           );
         }
         return _TvCardGrid<Album>(
@@ -913,7 +918,10 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
       case _TvLibraryFilter.artists:
         if (data.artists.isEmpty) {
           return Center(
-            child: Text('No artists found', style: TextStyle(color: c.dim)),
+            child: Text(
+              l10n.miscNoArtistsFound,
+              style: TextStyle(color: c.dim),
+            ),
           );
         }
         return _TvCardGrid<Artist>(
@@ -927,7 +935,10 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
       case _TvLibraryFilter.playlists:
         if (data.playlists.isEmpty) {
           return Center(
-            child: Text('No playlists found', style: TextStyle(color: c.dim)),
+            child: Text(
+              l10n.miscNoPlaylistsFound,
+              style: TextStyle(color: c.dim),
+            ),
           );
         }
         return _TvCardGrid<Playlist>(
@@ -943,7 +954,7 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
         if (starred.isEmpty) {
           return Center(
             child: Text(
-              'No favorites yet',
+              l10n.miscNoFavoritesYet,
               style: TextStyle(fontSize: 18, color: c.dim),
             ),
           );
@@ -956,7 +967,7 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
           children: [
             if (starred.albums.isNotEmpty) ...[
               _TvHorizontalShelf<Album>(
-                title: 'Favorite Albums',
+                title: l10n.miscFavoriteAlbums,
                 items: starred.albums,
                 itemBuilder: (album, _) => _TvAlbumCard(
                   album: album,
@@ -967,7 +978,7 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
             ],
             if (starred.artists.isNotEmpty) ...[
               _TvHorizontalShelf<Artist>(
-                title: 'Favorite Artists',
+                title: l10n.miscFavoriteArtists,
                 items: starred.artists,
                 itemBuilder: (artist, _) => _TvArtistCard(
                   artist: artist,
@@ -978,7 +989,7 @@ class _TvLibraryTabState extends ConsumerState<_TvLibraryTab> {
             ],
             if (starred.songs.isNotEmpty) ...[
               Text(
-                'Favorite Songs',
+                l10n.miscFavoriteSongs,
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
@@ -1096,6 +1107,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
     }
 
     final c = context.colors;
+    final l10n = context.l10n;
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -1106,7 +1118,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            context.l10n.tvSearch,
+            l10n.tvSearch,
             style: TextStyle(
               fontSize: 32,
               fontWeight: FontWeight.w800,
@@ -1135,7 +1147,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
                     style: TextStyle(fontSize: 18, color: c.text),
                     textInputAction: TextInputAction.search,
                     decoration: InputDecoration(
-                      hintText: 'Search songs, albums, or artists...',
+                      hintText: l10n.miscTvSearchHint,
                       hintStyle: TextStyle(color: c.faint),
                       border: InputBorder.none,
                     ),
@@ -1146,7 +1158,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
                 if (_queryCtrl.text.isNotEmpty) ...[
                   TvFocusableButton(
                     icon: LucideIcons.x,
-                    tooltip: 'Clear search',
+                    tooltip: l10n.miscClearSearch,
                     onPressed: () {
                       _queryCtrl.clear();
                       _onQueryChanged('');
@@ -1157,7 +1169,7 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
                 TvFocusableButton(
                   isPrimary: true,
                   icon: LucideIcons.search,
-                  label: context.l10n.commonSearch,
+                  label: l10n.commonSearch,
                   onPressed: () => unawaited(_runSearch(_queryCtrl.text)),
                 ),
               ],
@@ -1170,21 +1182,21 @@ class _TvSearchTabState extends ConsumerState<_TvSearchTab> {
                 : _error != null
                 ? Center(
                     child: Text(
-                      'Search failed: $_error',
+                      l10n.miscSearchFailed(_error!),
                       style: TextStyle(fontSize: 16, color: c.err),
                     ),
                   )
                 : _lastQuery.isEmpty
                 ? Center(
                     child: Text(
-                      'Type a query above to search your library.',
+                      l10n.miscTvSearchEmptyPrompt,
                       style: TextStyle(fontSize: 18, color: c.dim),
                     ),
                   )
                 : _result.isEmpty
                 ? Center(
                     child: Text(
-                      'No matches for "$_lastQuery".',
+                      l10n.miscNoMatchesForQuery(_lastQuery),
                       style: TextStyle(fontSize: 18, color: c.dim),
                     ),
                   )
@@ -1266,11 +1278,13 @@ class _TvSettingsTab extends ConsumerWidget {
     return _screensaverOptions[(idx + 1) % _screensaverOptions.length];
   }
 
-  String _screensaverLabel(int sec) => sec <= 0 ? 'Off' : '${sec}s';
+  String _screensaverLabel(int sec, AppLocalizations l10n) =>
+      sec <= 0 ? l10n.tvModeOff : '${sec}s';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final serversState = ref.watch(serversProvider);
     final sessionState = ref.watch(sharedSessionProvider);
 
@@ -1281,7 +1295,7 @@ class _TvSettingsTab extends ConsumerWidget {
       ),
       children: [
         Text(
-          'TV Settings',
+          l10n.miscTvSettings,
           style: TextStyle(
             fontSize: 32,
             fontWeight: FontWeight.w800,
@@ -1293,31 +1307,29 @@ class _TvSettingsTab extends ConsumerWidget {
         TvFocusableTile(
           autofocus: true,
           leading: Icon(LucideIcons.logOut, size: 22, color: c.accent),
-          title: Text(context.l10n.tvExitTvMode),
-          subtitle: const Text('Return to the standard Kikite interface'),
+          title: Text(l10n.tvExitTvMode),
+          subtitle: Text(l10n.miscExitTvModeSubtitle),
           trailing: Icon(LucideIcons.chevronRight, size: 20, color: c.dim),
           onTap: onExitTvMode,
         ),
         const SizedBox(height: AppTokens.spaceMd),
         TvFocusableTile(
           leading: Icon(LucideIcons.sparkles, size: 22, color: c.accent),
-          title: const Text('Screensaver Delay'),
-          subtitle: const Text(
-            'Fade controls during Now Playing playback after inactivity',
+          title: Text(l10n.miscScreensaverDelay),
+          subtitle: Text(l10n.miscScreensaverDelaySubtitle),
+          trailing: _TvValuePill(
+            label: _screensaverLabel(screensaverSeconds, l10n),
           ),
-          trailing: _TvValuePill(label: _screensaverLabel(screensaverSeconds)),
           onTap: () =>
               onScreensaverChanged(_nextScreensaverDelay(screensaverSeconds)),
         ),
         const SizedBox(height: AppTokens.spaceMd),
         TvFocusableTile(
           leading: Icon(LucideIcons.shieldCheck, size: 22, color: c.accent),
-          title: const Text('OLED Burn-In Pixel Shift'),
-          subtitle: const Text(
-            'Subtly drift Now Playing elements while screensaver is active',
-          ),
+          title: Text(l10n.miscOledBurnInPixelShift),
+          subtitle: Text(l10n.miscOledBurnInPixelShiftSubtitle),
           trailing: _TvValuePill(
-            label: oledBurnInShift ? 'On' : 'Off',
+            label: oledBurnInShift ? l10n.tvModeOn : l10n.tvModeOff,
             active: oledBurnInShift,
           ),
           onTap: () => onOledBurnInShiftChanged(!oledBurnInShift),
@@ -1325,14 +1337,16 @@ class _TvSettingsTab extends ConsumerWidget {
         const SizedBox(height: AppTokens.spaceMd),
         TvFocusableTile(
           leading: Icon(LucideIcons.cast, size: 22, color: c.accent),
-          title: const Text('Always-Ready TV Target Session'),
+          title: Text(l10n.miscAlwaysReadyTvTarget),
           subtitle: Text(
             sessionState.isInSession
-                ? 'Active Listen-Along target (code: ${sessionState.session?.joinCode ?? ''})'
-                : 'Auto-advertise a solo Listen-Along session so phones can hand off to this TV',
+                ? l10n.miscActiveListenAlongTargetCode(
+                    sessionState.session?.joinCode ?? '',
+                  )
+                : l10n.miscAlwaysReadyTvTargetSubtitle,
           ),
           trailing: _TvValuePill(
-            label: alwaysReadyTarget ? 'On' : 'Off',
+            label: alwaysReadyTarget ? l10n.tvModeOn : l10n.tvModeOff,
             active: alwaysReadyTarget,
           ),
           onTap: () => onAlwaysReadyTargetChanged(!alwaysReadyTarget),
@@ -1341,7 +1355,7 @@ class _TvSettingsTab extends ConsumerWidget {
         Row(
           children: [
             Text(
-              'Pair / Switch Server',
+              l10n.miscPairSwitchServer,
               style: TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w700,
@@ -1352,7 +1366,7 @@ class _TvSettingsTab extends ConsumerWidget {
             TvFocusableButton(
               isPrimary: true,
               icon: LucideIcons.qrCode,
-              label: 'Pair New Server',
+              label: l10n.miscPairNewServer,
               onPressed: onOpenPairTv,
             ),
           ],
@@ -1360,7 +1374,7 @@ class _TvSettingsTab extends ConsumerWidget {
         const SizedBox(height: AppTokens.spaceMd),
         if (serversState.servers.isEmpty)
           Text(
-            'No servers saved yet. Pair a server above.',
+            l10n.miscNoServersSavedPairAbove,
             style: TextStyle(fontSize: 15, color: c.dim),
           )
         else
@@ -1383,9 +1397,9 @@ class _TvSettingsTab extends ConsumerWidget {
                     : srv.baseUrl,
               ),
               trailing: serversState.activeServer?.id == srv.id
-                  ? _TvValuePill(label: 'Active', active: true)
+                  ? _TvValuePill(label: l10n.downloadsActive, active: true)
                   : Text(
-                      'Switch',
+                      l10n.miscSwitch,
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -1857,7 +1871,7 @@ class _TvCollectionHeaderState extends State<_TvCollectionHeader> {
                       autofocus: true,
                       isPrimary: true,
                       icon: LucideIcons.play,
-                      label: 'Play All',
+                      label: context.l10n.miscPlayAllTitle,
                       onPressed: widget.onPlayAll,
                     ),
                   if (widget.onShuffleAll != null)
@@ -1961,7 +1975,7 @@ class _TvAlbumDetailView extends ConsumerWidget {
           Center(child: CircularProgressIndicator(color: c.accent))
         else if (detailAsync.hasError && tracks.isEmpty)
           Text(
-            'Could not load album tracks: ${detailAsync.error}',
+            context.l10n.miscCouldNotLoadAlbumTracks('${detailAsync.error}'),
             style: TextStyle(fontSize: 15, color: c.err),
           )
         else
@@ -2045,7 +2059,7 @@ class _TvPlaylistDetailView extends ConsumerWidget {
           Center(child: CircularProgressIndicator(color: c.accent))
         else if (detailAsync.hasError && tracks.isEmpty)
           Text(
-            'Could not load playlist: ${detailAsync.error}',
+            context.l10n.miscCouldNotLoadPlaylist('${detailAsync.error}'),
             style: TextStyle(fontSize: 15, color: c.err),
           )
         else
@@ -2101,7 +2115,7 @@ class _TvArtistDetailView extends ConsumerWidget {
         _TvCollectionHeader(
           title: resolvedArtist.name,
           subtitle: albums.isNotEmpty
-              ? '${albums.length} ${albums.length == 1 ? 'release' : 'releases'}'
+              ? context.l10n.miscReleaseCount(albums.length)
               : context.l10n.librarySortArtist,
           artwork: CoverArtView(
             coverIdOrUrl: resolvedArtist.preferredCoverId,
@@ -2134,13 +2148,13 @@ class _TvArtistDetailView extends ConsumerWidget {
           Center(child: CircularProgressIndicator(color: c.accent))
         else if (detailAsync.hasError && bundle == null)
           Text(
-            'Could not load artist: ${detailAsync.error}',
+            context.l10n.miscCouldNotLoadArtist('${detailAsync.error}'),
             style: TextStyle(fontSize: 15, color: c.err),
           )
         else ...[
           if (albums.isNotEmpty) ...[
             _TvHorizontalShelf<Album>(
-              title: 'Discography',
+              title: context.l10n.miscDiscography,
               items: albums,
               itemBuilder: (album, _) => _TvAlbumCard(
                 album: album,
@@ -2151,7 +2165,7 @@ class _TvArtistDetailView extends ConsumerWidget {
           ],
           if (topSongs.isNotEmpty) ...[
             Text(
-              'Popular Tracks',
+              context.l10n.miscPopularTracks,
               style: TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w700,

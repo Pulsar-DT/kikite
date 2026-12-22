@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -125,7 +126,7 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
         downloadWebTextFile('onzoku.log', text);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Downloaded onzoku.log')),
+            SnackBar(content: Text(context.l10n.admDownloadedOnzokuLog)),
           );
         }
         return;
@@ -135,7 +136,7 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
         await File(loc.path).writeAsString(text);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Saved logs to ${loc.path}')),
+            SnackBar(content: Text(context.l10n.admSavedLogsToPath(loc.path))),
           );
         }
         return;
@@ -144,7 +145,7 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Log download failed: $e')),
+          SnackBar(content: Text(context.l10n.admLogDownloadFailed('$e'))),
         );
       }
     }
@@ -153,6 +154,7 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Padding(
       padding: const EdgeInsets.all(AppTokens.spaceLg),
       child: Column(
@@ -165,11 +167,11 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
             children: [
               SegmentedButton<String>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: '', label: Text('All')),
-                  ButtonSegment(value: 'info', label: Text('Info')),
-                  ButtonSegment(value: 'warn', label: Text('Warn')),
-                  ButtonSegment(value: 'error', label: Text('Error')),
+                segments: [
+                  ButtonSegment(value: '', label: Text(l10n.commonAll)),
+                  ButtonSegment(value: 'info', label: Text(l10n.admLogLevelInfo)),
+                  ButtonSegment(value: 'warn', label: Text(l10n.admLogLevelWarn)),
+                  ButtonSegment(value: 'error', label: Text(l10n.commonError)),
                 ],
                 selected: {_level},
                 onSelectionChanged: (sel) {
@@ -181,16 +183,16 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
                 width: 240,
                 child: TextField(
                   controller: _queryCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'Filter text…',
-                    prefixIcon: Icon(LucideIcons.search, size: 15),
+                  decoration: InputDecoration(
+                    hintText: l10n.admFilterTextHint,
+                    prefixIcon: const Icon(LucideIcons.search, size: 15),
                     isDense: true,
                   ),
                   onSubmitted: (_) => unawaited(_load(reset: true)),
                 ),
               ),
               FilterChip(
-                label: const Text('Auto'),
+                label: Text(l10n.commonAuto),
                 selected: _autoRefresh,
                 onSelected: (v) {
                   setState(() => _autoRefresh = v);
@@ -198,7 +200,7 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
                 },
               ),
               IconButton(
-                tooltip: 'Refresh logs',
+                tooltip: l10n.admRefreshLogs,
                 onPressed: () => unawaited(_load(reset: true)),
                 icon: const Icon(LucideIcons.refreshCw, size: 16),
               ),
@@ -230,7 +232,7 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
                   : (_entries.isEmpty
                         ? Center(
                             child: Text(
-                              'No matching log entries.',
+                              l10n.admNoMatchingLogEntries,
                               style: TextStyle(color: c.dim),
                             ),
                           )
@@ -285,7 +287,7 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Ring buffer capacity: $_capacity lines · showing ${_entries.length}',
+            l10n.admLogRingBufferFooter(_capacity, _entries.length),
             style: TextStyle(fontSize: 11.5, color: c.faint),
           ),
         ],

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -175,14 +176,20 @@ class _IntegrationsSettingsSectionState
     }
   }
 
-  String _enrichmentSummary(OnzokuEnrichmentStatus? info) {
-    if (info == null) return _loading ? 'Loading…' : 'Unknown';
-    return '${info.enriched}/${info.total} enriched${info.running ? ' (running)' : ''}';
+  String _enrichmentSummary(
+    AppLocalizations l10n,
+    OnzokuEnrichmentStatus? info,
+  ) {
+    if (info == null) return _loading ? l10n.commonLoading : l10n.commonUnknown;
+    return info.running
+        ? l10n.setAIntEnrichedProgressRunning(info.enriched, info.total)
+        : l10n.setAIntEnrichedProgress(info.enriched, info.total);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final srv = ref.watch(activeServerProvider);
     final client = ref.watch(subsonicClientProvider);
@@ -196,12 +203,12 @@ class _IntegrationsSettingsSectionState
     final st = _status;
     final linked = st?.listenBrainzLinked == true;
     final lbStatusLabel = st == null
-        ? (_loading ? 'Loading…' : 'Unavailable')
+        ? (_loading ? l10n.commonLoading : l10n.setAStatusUnavailable)
         : (linked
               ? (st.listenBrainzUser.isNotEmpty
-                    ? 'Linked (${st.listenBrainzUser})'
-                    : 'Linked')
-              : 'Not linked');
+                    ? l10n.setAIntLinkedAs(st.listenBrainzUser)
+                    : l10n.setAIntLinked)
+              : l10n.setAIntNotLinked);
     final lbStatusColor = st == null ? c.dim : (linked ? c.ok : c.dim);
 
     final selectableFolders = <(int, String)>[
@@ -262,7 +269,7 @@ class _IntegrationsSettingsSectionState
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              'Account status',
+                              l10n.setAIntAccountStatus,
                               style: TextStyle(
                                 color: c.text,
                                 fontSize: 14,
@@ -298,7 +305,7 @@ class _IntegrationsSettingsSectionState
                       ),
                       IconButton(
                         key: const Key('settings-integrations-refresh-button'),
-                        tooltip: 'Refresh integrations',
+                        tooltip: l10n.setAIntRefreshTooltip,
                         visualDensity: VisualDensity.compact,
                         onPressed: _busy ? null : () => unawaited(_loadAll()),
                         icon: _loading
@@ -322,16 +329,20 @@ class _IntegrationsSettingsSectionState
                     Row(
                       children: [
                         Text(
-                          'Feedback sync',
+                          l10n.setAIntFeedbackSync,
                           style: TextStyle(color: c.dim, fontSize: 13),
                         ),
                         const Spacer(),
                         Text(
                           st!.listenBrainzSyncing
-                              ? 'Syncing (${st.listenBrainzTotal})'
+                              ? l10n.setAIntSyncingCount(st.listenBrainzTotal)
                               : (st.listenBrainzLastSynced.isNotEmpty
-                                    ? 'Synced ${st.listenBrainzLastSynced.split('T').first}'
-                                    : 'Idle'),
+                                    ? l10n.setAIntSyncedDate(
+                                        st.listenBrainzLastSynced
+                                            .split('T')
+                                            .first,
+                                      )
+                                    : l10n.setAIntIdle),
                           style: TextStyle(color: c.text, fontSize: 13),
                         ),
                       ],
@@ -347,12 +358,12 @@ class _IntegrationsSettingsSectionState
                               ? null
                               : () => unawaited(
                                   _runOp(
-                                    'ListenBrainz sync started.',
+                                    l10n.setAIntLbSyncStarted,
                                     () => client.syncListenBrainz(),
                                   ),
                                 ),
                           icon: const Icon(LucideIcons.refreshCw, size: 15),
-                          label: const Text('Sync now'),
+                          label: Text(l10n.setAIntSyncNow),
                         ),
                         OutlinedButton.icon(
                           key: const Key('settings-integrations-lb-unlink'),
@@ -360,7 +371,7 @@ class _IntegrationsSettingsSectionState
                               ? null
                               : () => unawaited(
                                   _runOp(
-                                    'ListenBrainz unlinked.',
+                                    l10n.setAIntLbUnlinked,
                                     () => client.unlinkListenBrainz(),
                                   ),
                                 ),
@@ -370,7 +381,7 @@ class _IntegrationsSettingsSectionState
                             color: c.err,
                           ),
                           label: Text(
-                            'Unlink',
+                            l10n.setAIntUnlink,
                             style: TextStyle(color: c.err),
                           ),
                         ),
@@ -382,8 +393,8 @@ class _IntegrationsSettingsSectionState
                       key: const Key('settings-integrations-lb-token'),
                       controller: _tokenCtrl,
                       enabled: !_busy,
-                      decoration: const InputDecoration(
-                        labelText: 'ListenBrainz user token',
+                      decoration: InputDecoration(
+                        labelText: l10n.setAIntLbUserTokenLabel,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -393,18 +404,22 @@ class _IntegrationsSettingsSectionState
                         key: const Key('settings-integrations-lb-link'),
                         onPressed: _busy || client == null
                             ? null
-                            : () => unawaited(
-                                _runOp('ListenBrainz linked.', () async {
-                                  final tok = _tokenCtrl.text.trim();
-                                  if (tok.isEmpty) {
-                                    throw StateError('Token is required.');
-                                  }
-                                  await client.linkListenBrainz(token: tok);
-                                  if (mounted) _tokenCtrl.clear();
-                                }),
-                              ),
+                            : () {
+                                final tokenRequiredMsg =
+                                    l10n.setAIntTokenRequired;
+                                unawaited(
+                                  _runOp(l10n.setAIntLbLinked, () async {
+                                    final tok = _tokenCtrl.text.trim();
+                                    if (tok.isEmpty) {
+                                      throw StateError(tokenRequiredMsg);
+                                    }
+                                    await client.linkListenBrainz(token: tok);
+                                    if (mounted) _tokenCtrl.clear();
+                                  }),
+                                );
+                              },
                         icon: const Icon(LucideIcons.link, size: 15),
-                        label: const Text('Link'),
+                        label: Text(l10n.setAIntLink),
                       ),
                     ),
                   ],
@@ -414,7 +429,7 @@ class _IntegrationsSettingsSectionState
           ],
         ),
         SettingsEditorialList(
-          subheading: 'MusicBrainz enrichment',
+          subheading: l10n.setAIntMbEnrichmentHeading,
           children: [
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
@@ -425,7 +440,7 @@ class _IntegrationsSettingsSectionState
                     Row(
                       children: [
                         Text(
-                          'Library scope',
+                          l10n.setALibraryScope,
                           style: TextStyle(
                             color: c.dim,
                             fontSize: 13,
@@ -437,14 +452,18 @@ class _IntegrationsSettingsSectionState
                           key: const Key('settings-integrations-library-picker'),
                           value: _selectedLibraryId,
                           items: [
-                            const DropdownMenuItem<int?>(
+                            DropdownMenuItem<int?>(
                               value: null,
-                              child: Text('All my libraries'),
+                              child: Text(l10n.setAAllMyLibraries),
                             ),
                             for (final (id, name) in selectableFolders)
                               DropdownMenuItem<int?>(
                                 value: id,
-                                child: Text(name.isNotEmpty ? name : 'Library $id'),
+                                child: Text(
+                                  name.isNotEmpty
+                                      ? name
+                                      : l10n.setALibraryNumber(id),
+                                ),
                               ),
                           ],
                           onChanged: _busy ? null : _selectLibrary,
@@ -457,8 +476,8 @@ class _IntegrationsSettingsSectionState
                     progressKey: const Key(
                       'settings-integrations-artist-progress',
                     ),
-                    label: 'Artist metadata',
-                    summary: _enrichmentSummary(st?.artistInfo),
+                    label: l10n.setAIntArtistMetadata,
+                    summary: _enrichmentSummary(l10n, st?.artistInfo),
                     info: st?.artistInfo,
                   ),
                   const SizedBox(height: 12),
@@ -466,8 +485,8 @@ class _IntegrationsSettingsSectionState
                     progressKey: const Key(
                       'settings-integrations-album-progress',
                     ),
-                    label: 'Album metadata',
-                    summary: _enrichmentSummary(st?.albumInfo),
+                    label: l10n.setAIntAlbumMetadata,
+                    summary: _enrichmentSummary(l10n, st?.albumInfo),
                     info: st?.albumInfo,
                   ),
                   const SizedBox(height: 14),
@@ -484,14 +503,14 @@ class _IntegrationsSettingsSectionState
                             ? null
                             : () => unawaited(
                                 _runOp(
-                                  'MusicBrainz artist enrichment started.',
+                                  l10n.setAIntMbArtistStarted,
                                   () => client.triggerMusicBrainzArtistInfo(
                                     libraryId: _selectedLibraryId,
                                   ),
                                 ),
                               ),
                         icon: const Icon(LucideIcons.users, size: 15),
-                        label: const Text('Run artist enrichment'),
+                        label: Text(l10n.setAIntRunArtistEnrichment),
                       ),
                       OutlinedButton.icon(
                         key: const Key('settings-integrations-mb-album'),
@@ -502,14 +521,14 @@ class _IntegrationsSettingsSectionState
                             ? null
                             : () => unawaited(
                                 _runOp(
-                                  'MusicBrainz album enrichment started.',
+                                  l10n.setAIntMbAlbumStarted,
                                   () => client.triggerMusicBrainzAlbumInfo(
                                     libraryId: _selectedLibraryId,
                                   ),
                                 ),
                               ),
                         icon: const Icon(LucideIcons.disc3, size: 15),
-                        label: const Text('Run album enrichment'),
+                        label: Text(l10n.setAIntRunAlbumEnrichment),
                       ),
                     ],
                   ),

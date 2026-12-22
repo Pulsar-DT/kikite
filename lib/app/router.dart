@@ -32,6 +32,7 @@ import '../features/stats/stats_screen.dart';
 import '../features/tv/tv_pair_screen.dart';
 import '../features/workspace/modular_workspace_screen.dart';
 import '../features/workspace/workspace_layout.dart';
+import '../l10n/l10n.dart';
 import '../shared/desktop_window_chrome.dart';
 import 'providers.dart';
 import 'shell.dart';
@@ -448,8 +449,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/invite/:token',
-        builder: (_, state) => DesktopStandaloneWindowFrame(
-          title: 'Accept Invite',
+        builder: (context, state) => DesktopStandaloneWindowFrame(
+          title: context.l10n.miscAcceptInvite,
           child: InviteAcceptScreen(
             token: state.pathParameters['token']!,
             serverUrl: state.uri.queryParameters['server'],
@@ -469,9 +470,9 @@ final routerProvider = Provider<GoRouter>((ref) {
                 ),
               );
             }
-            return const DesktopStandaloneWindowFrame(
-              title: 'Kikite',
-              child: OnboardingScreen(),
+            return DesktopStandaloneWindowFrame(
+              title: context.l10n.appTitle,
+              child: const OnboardingScreen(),
             );
           },
         ),
@@ -479,8 +480,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/tv/pair',
-        builder: (_, _) => DesktopStandaloneWindowFrame(
-          title: 'Pair TV',
+        builder: (context, _) => DesktopStandaloneWindowFrame(
+          title: context.l10n.miscPairTv,
           child: Scaffold(
             body: TvPairScreen(
               onPaired: () => router.go('/'),
@@ -492,8 +493,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/pair/:code',
-        builder: (_, state) => DesktopStandaloneWindowFrame(
-          title: 'Approve TV Pairing',
+        builder: (context, state) => DesktopStandaloneWindowFrame(
+          title: context.l10n.miscApproveTvPairing,
           child: _PairApproveScreen(
             code: state.pathParameters['code'] ?? '',
             onDone: () => router.go('/'),
@@ -503,16 +504,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/auth',
-        builder: (_, _) => const DesktopStandaloneWindowFrame(
-          title: 'Servers',
-          child: ServerListScreen(),
+        builder: (context, _) => DesktopStandaloneWindowFrame(
+          title: context.l10n.authServers,
+          child: const ServerListScreen(),
         ),
       ),
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/auth/add',
-        builder: (_, state) => DesktopStandaloneWindowFrame(
-          title: 'Connect Server',
+        builder: (context, state) => DesktopStandaloneWindowFrame(
+          title: context.l10n.miscConnectServer,
           child: AddServerScreen(
             existing: state.extra is ServerConfig
                 ? state.extra as ServerConfig
@@ -544,9 +545,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/logs',
-        builder: (_, _) => const DesktopStandaloneWindowFrame(
-          title: 'App Logs',
-          child: AppLogsScreen(),
+        builder: (context, _) => DesktopStandaloneWindowFrame(
+          title: context.l10n.miscAppLogsTitle,
+          child: const AppLogsScreen(),
         ),
       ),
       GoRoute(
@@ -569,8 +570,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/lyrics-editor/:trackId',
-        builder: (_, state) => DesktopStandaloneWindowFrame(
-          title: 'Lyrics Editor',
+        builder: (context, state) => DesktopStandaloneWindowFrame(
+          title: context.l10n.miscLyricsEditor,
           child: LyricsEditorScreen(
             trackId: state.pathParameters['trackId']!,
           ),
@@ -598,9 +599,10 @@ class _PairApproveScreenState extends ConsumerState<_PairApproveScreen> {
   bool _approved = false;
 
   Future<void> _approve() async {
+    final l10n = context.l10n;
     final client = ref.read(subsonicClientProvider);
     if (client == null) {
-      setState(() => _status = 'Sign in to an Onzoku server first to approve this TV.');
+      setState(() => _status = l10n.miscPairApproveSignInFirst);
       return;
     }
     setState(() {
@@ -613,22 +615,23 @@ class _PairApproveScreenState extends ConsumerState<_PairApproveScreen> {
       setState(() {
         _submitting = false;
         _approved = true;
-        _status = 'TV paired! You can return to your TV now.';
+        _status = l10n.miscPairApproveSuccess;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _status = 'Could not approve pairing code: $e';
+        _status = l10n.miscPairApproveError('$e');
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final formatted = widget.code.trim().toUpperCase();
     return Scaffold(
-      appBar: AppBar(title: const Text('Pair TV / Device')),
+      appBar: AppBar(title: Text(l10n.miscPairTvDeviceTitle)),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -638,7 +641,7 @@ class _PairApproveScreenState extends ConsumerState<_PairApproveScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Approve TV Pairing',
+                  l10n.miscApproveTvPairing,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 12),
@@ -661,13 +664,19 @@ class _PairApproveScreenState extends ConsumerState<_PairApproveScreen> {
                   children: [
                     OutlinedButton(
                       onPressed: widget.onDone,
-                      child: Text(_approved ? 'Done' : 'Cancel'),
+                      child: Text(
+                        _approved ? l10n.commonDone : l10n.commonCancel,
+                      ),
                     ),
                     if (!_approved) ...[
                       const SizedBox(width: 12),
                       FilledButton(
                         onPressed: _submitting ? null : _approve,
-                        child: Text(_submitting ? 'Approving…' : 'Approve TV'),
+                        child: Text(
+                          _submitting
+                              ? l10n.miscApproving
+                              : l10n.miscApproveTv,
+                        ),
                       ),
                     ],
                   ],

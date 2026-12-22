@@ -64,8 +64,8 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
       SnackBar(
         content: Text(
           added > 0
-              ? 'Synced downloads — queued $added new ${added == 1 ? 'track' : 'tracks'}.'
-              : 'All downloaded albums and playlists are up to date.',
+              ? context.l10n.brwSyncedDownloadsQueued(added)
+              : context.l10n.brwAllDownloadsUpToDate,
         ),
       ),
     );
@@ -82,8 +82,8 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
       SnackBar(
         content: Text(
           added > 0
-              ? 'Synced "${container.title}" — queued $added new ${added == 1 ? 'track' : 'tracks'}.'
-              : '"${container.title}" is already up to date.',
+              ? context.l10n.brwSyncedCollectionQueued(container.title, added)
+              : context.l10n.brwCollectionUpToDate(container.title),
         ),
       ),
     );
@@ -103,8 +103,8 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
       SnackBar(
         content: Text(
           count > 0
-              ? 'Re-downloading $count ${count == 1 ? 'track' : 'tracks'} from "${container.title}" at current quality.'
-              : 'No tracks available to re-download for "${container.title}".',
+              ? context.l10n.brwRedownloadingCollection(count, container.title)
+              : context.l10n.brwNoTracksToRedownload(container.title),
         ),
       ),
     );
@@ -121,8 +121,8 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
       SnackBar(
         content: Text(
           ok
-              ? 'Re-downloading "${entry.track.title}" at current quality.'
-              : 'Unable to re-download "${entry.track.title}".',
+              ? context.l10n.brwRedownloadingTrack(entry.track.title)
+              : context.l10n.brwUnableToRedownloadTrack(entry.track.title),
         ),
       ),
     );
@@ -217,7 +217,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                       : LucideIcons.cloud,
                   iconColor: settings.offlineMode ? c.warn : c.dim,
                   label: settings.offlineMode
-                      ? '${l10n.downloadsOfflineMode}: ON'
+                      ? l10n.brwOfflineModeOn
                       : l10n.downloadsOfflineMode,
                   selected: settings.offlineMode,
                   accentColor: c.warn,
@@ -264,7 +264,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                           )
                         : const Icon(LucideIcons.refreshCw, size: 15),
                     label: Text(
-                      dl.syncingCollections ? 'Syncing…' : 'Sync Now',
+                      dl.syncingCollections ? l10n.brwSyncing : l10n.brwSyncNow,
                     ),
                   ),
                 if (dl.completedTracks.isNotEmpty)
@@ -301,7 +301,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 const SizedBox(width: AppTokens.spaceSm),
                 Expanded(
                   child: Text(
-                    'Offline file downloads are available on native desktop and mobile apps.',
+                    l10n.brwOfflineDownloadsNativeOnly,
                     style: TextStyle(color: c.dim, fontSize: 13),
                   ),
                 ),
@@ -330,8 +330,8 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 SnackBar(
                   content: Text(
                     updated > 0
-                        ? 'Cached offline lyrics for $updated tracks.'
-                        : 'No new lyrics available for offline tracks.',
+                        ? context.l10n.brwCachedOfflineLyrics(updated)
+                        : context.l10n.brwNoNewOfflineLyrics,
                   ),
                 ),
               );
@@ -357,7 +357,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                       if (_searchQuery.isEmpty)
                         IgnorePointer(
                           child: Text(
-                            'Filter by title, artist, album, or format (e.g. flac, opus)…',
+                            l10n.brwDownloadsFilterHint,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: c.faint, fontSize: 13.5),
@@ -382,7 +382,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 ),
                 if (_searchQuery.isNotEmpty)
                   IconButton(
-                    tooltip: 'Clear search',
+                    tooltip: l10n.brwClearSearch,
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(LucideIcons.x, size: 15),
                     onPressed: () {
@@ -502,29 +502,29 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
       case OfflineFilterKind.active:
         return [
           buildTransferSection(
-            'Active & queued (${filteredActiveTransfers.length})',
+            l10n.brwActiveAndQueuedCount(filteredActiveTransfers.length),
             filteredActiveTransfers,
             hasQuery
-                ? 'No matching active downloads.'
-                : 'No active or queued downloads.',
+                ? l10n.brwNoMatchingActiveDownloads
+                : l10n.brwNoActiveDownloads,
           ),
         ];
       case OfflineFilterKind.failed:
         return [
           buildTransferSection(
-            'Failed downloads (${filteredFailedTransfers.length})',
+            l10n.brwFailedDownloadsCount(filteredFailedTransfers.length),
             filteredFailedTransfers,
             hasQuery
-                ? 'No matching failed downloads.'
-                : 'No failed downloads.',
+                ? l10n.brwNoMatchingFailedDownloads
+                : l10n.brwNoFailedDownloads,
           ),
         ];
       case OfflineFilterKind.albums:
         return [
           _ContainerList(
             emptyLabel: hasQuery
-                ? 'No matching downloaded albums.'
-                : 'No downloaded albums yet.',
+                ? l10n.brwNoMatchingDownloadedAlbums
+                : l10n.brwNoDownloadedAlbums,
             containers: filteredAlbums,
             allTracks: dl.tracks,
             fallbackIcon: LucideIcons.disc3,
@@ -546,8 +546,8 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         return [
           _ContainerList(
             emptyLabel: hasQuery
-                ? 'No matching downloaded playlists.'
-                : 'No downloaded playlists yet.',
+                ? l10n.brwNoMatchingDownloadedPlaylists
+                : l10n.brwNoDownloadedPlaylists,
             containers: filteredPlaylists,
             allTracks: dl.tracks,
             fallbackIcon: LucideIcons.listMusic,
@@ -570,7 +570,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
           _OfflineTracksList(
             entries: filteredCompletedTracks,
             emptyLabel: hasQuery
-                ? 'No matching downloaded tracks.'
+                ? l10n.brwNoMatchingDownloadedTracks
                 : l10n.downloadsEmptyTitle,
             offlineMode: offlineMode,
             onRedownload: (entry) => unawaited(_redownloadTrack(context, entry)),
@@ -581,7 +581,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
         if (filteredAllTransfers.isNotEmpty) {
           sections.add(
             buildTransferSection(
-              'Queue & transfers (${filteredAllTransfers.length})',
+              l10n.brwQueueAndTransfersCount(filteredAllTransfers.length),
               filteredAllTransfers,
               '',
             ),
@@ -673,7 +673,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
               child: Center(
                 child: hasQuery
                     ? Text(
-                        'No downloaded items match "$_searchQuery".',
+                        l10n.brwNoDownloadedItemsMatch(_searchQuery),
                         style: TextStyle(color: c.dim),
                       )
                     : Column(
@@ -707,15 +707,16 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     OfflineContainerEntry container,
   ) async {
     final c = context.colors;
-    final kindLabel = container.type == 'playlist' ? 'playlist' : 'album';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: c.elevated,
-        title: Text('Remove downloaded $kindLabel?'),
-        content: Text(
-          'Remove offline downloads for "${container.title}" from this device?',
+        title: Text(
+          container.type == 'playlist'
+              ? ctx.l10n.brwRemoveDownloadedPlaylistTitle
+              : ctx.l10n.brwRemoveDownloadedAlbumTitle,
         ),
+        content: Text(ctx.l10n.brwRemoveOfflineDownloadsBody(container.title)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -743,10 +744,8 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Clear all downloads?'),
-        content: const Text(
-          'Removes all downloaded audio, offline covers, and cached lyrics from this device.',
-        ),
+        title: Text(ctx.l10n.brwClearAllDownloadsTitle),
+        content: Text(ctx.l10n.brwClearAllDownloadsBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -795,6 +794,7 @@ class _StorageSummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Container(
       padding: const EdgeInsets.all(AppTokens.spaceMd),
       decoration: BoxDecoration(
@@ -811,7 +811,15 @@ class _StorageSummaryCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${formatDownloadBytes(usedBytes)} used · $trackCount offline tracks${isPaused ? ' · Paused' : ''}',
+                  isPaused
+                      ? l10n.brwStorageUsedOfflineTracksPaused(
+                          formatDownloadBytes(usedBytes),
+                          trackCount,
+                        )
+                      : l10n.brwStorageUsedOfflineTracks(
+                          formatDownloadBytes(usedBytes),
+                          trackCount,
+                        ),
                   style: const TextStyle(
                     fontWeight: FontWeight.w600,
                     fontSize: 13.5,
@@ -828,8 +836,8 @@ class _StorageSummaryCard extends StatelessWidget {
                       value: preset,
                       child: Text(
                         preset == 0
-                            ? 'Cap: Unlimited'
-                            : 'Cap: ${formatDownloadCapLabel(preset)}',
+                            ? l10n.brwCapUnlimited
+                            : l10n.brwCapLabel(formatDownloadCapLabel(preset)),
                         style: const TextStyle(fontSize: 12.5),
                       ),
                     ),
@@ -868,8 +876,8 @@ class _StorageSummaryCard extends StatelessWidget {
                       : const Icon(LucideIcons.micVocal, size: 15),
                   label: Text(
                     backfillingLyrics
-                        ? 'Caching lyrics…'
-                        : 'Cache lyrics ($missingLyricsCount)',
+                        ? l10n.brwCachingLyrics
+                        : l10n.brwCacheLyricsCount(missingLyricsCount),
                   ),
                 ),
               if (hasAnyDownloads)
@@ -907,12 +915,13 @@ class _TransferTile extends StatelessWidget {
     final c = context.colors;
     final l10n = context.l10n;
     final statusLabel = switch (entry.status) {
-      DownloadTaskStatus.queued => isPaused ? 'Paused' : l10n.downloadsQueued,
+      DownloadTaskStatus.queued =>
+        isPaused ? l10n.brwPaused : l10n.downloadsQueued,
       DownloadTaskStatus.downloading =>
         entry.totalBytes > 0
             ? '${l10n.commonDownloading} · ${formatDownloadBytes(entry.bytesReceived)} / ${formatDownloadBytes(entry.totalBytes)}'
             : '${l10n.commonDownloading}…',
-      DownloadTaskStatus.failed => entry.errorMessage ?? 'Download failed',
+      DownloadTaskStatus.failed => entry.errorMessage ?? l10n.brwDownloadFailed,
       DownloadTaskStatus.completed => l10n.downloadsCompleted,
     };
     return Container(
@@ -1112,7 +1121,7 @@ class _ContainerCard extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   '${entry.subtitle.isNotEmpty ? '${entry.subtitle} · ' : ''}'
-                  '$doneCount/${entry.trackIds.length} offline · ${formatDownloadBytes(bytes)}',
+                  '${context.l10n.brwOfflineProgressSize(doneCount, entry.trackIds.length, formatDownloadBytes(bytes))}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: c.dim, fontSize: 12),
@@ -1141,28 +1150,28 @@ class _ContainerCard extends StatelessWidget {
             icon: const Icon(LucideIcons.shuffle, size: 17),
           ),
           PopupMenuButton<String>(
-            tooltip: 'More actions',
+            tooltip: context.l10n.brwMoreActions,
             icon: Icon(LucideIcons.ellipsisVertical, size: 17, color: c.dim),
-            itemBuilder: (_) => [
+            itemBuilder: (menuCtx) => [
               if (!offlineMode)
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'sync',
                   child: Row(
                     children: [
-                      Icon(LucideIcons.refreshCw, size: 15),
-                      SizedBox(width: 8),
-                      Text('Sync collection'),
+                      const Icon(LucideIcons.refreshCw, size: 15),
+                      const SizedBox(width: 8),
+                      Text(menuCtx.l10n.brwSyncCollection),
                     ],
                   ),
                 ),
               if (!offlineMode)
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'redownload',
                   child: Row(
                     children: [
-                      Icon(LucideIcons.arrowUpCircle, size: 15),
-                      SizedBox(width: 8),
-                      Text('Re-download at Current Quality'),
+                      const Icon(LucideIcons.arrowUpCircle, size: 15),
+                      const SizedBox(width: 8),
+                      Text(menuCtx.l10n.brwRedownloadAtCurrentQuality),
                     ],
                   ),
                 ),
@@ -1172,7 +1181,10 @@ class _ContainerCard extends StatelessWidget {
                   children: [
                     Icon(LucideIcons.trash2, size: 15, color: c.err),
                     const SizedBox(width: 8),
-                    Text('Remove download', style: TextStyle(color: c.err)),
+                    Text(
+                      menuCtx.l10n.brwRemoveDownload,
+                      style: TextStyle(color: c.err),
+                    ),
                   ],
                 ),
               ),
@@ -1264,7 +1276,7 @@ class _OfflineTracksList extends ConsumerWidget {
                   ],
                   if (!offlineMode)
                     IconButton(
-                      tooltip: 'Re-download at Current Quality',
+                      tooltip: context.l10n.brwRedownloadAtCurrentQuality,
                       constraints: compact
                           ? const BoxConstraints.tightFor(width: 34, height: 34)
                           : null,
@@ -1278,7 +1290,7 @@ class _OfflineTracksList extends ConsumerWidget {
                       ),
                     ),
                   IconButton(
-                    tooltip: 'Remove download',
+                    tooltip: context.l10n.brwRemoveDownload,
                     constraints: compact
                         ? const BoxConstraints.tightFor(width: 34, height: 34)
                         : null,

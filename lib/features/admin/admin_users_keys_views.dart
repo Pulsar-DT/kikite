@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,19 +12,34 @@ import '../../core/routing/deep_link.dart';
 import '../../core/theme/tokens.dart';
 import 'admin_widgets.dart';
 
-const _editableRoles = <(String key, String label)>[
-  ('adminRole', 'Admin'),
-  ('streamRole', 'Stream'),
-  ('downloadRole', 'Download'),
-  ('uploadRole', 'Upload'),
-  ('playlistRole', 'Playlists'),
-  ('shareRole', 'Shares'),
-  ('podcastRole', 'Podcasts'),
-  ('jukeboxRole', 'Jukebox'),
-  ('commentRole', 'Chat'),
-  ('settingsRole', 'Settings'),
-  ('coverArtRole', 'Cover art'),
+const _editableRoleKeys = <String>[
+  'adminRole',
+  'streamRole',
+  'downloadRole',
+  'uploadRole',
+  'playlistRole',
+  'shareRole',
+  'podcastRole',
+  'jukeboxRole',
+  'commentRole',
+  'settingsRole',
+  'coverArtRole',
 ];
+
+String _localizedRoleLabel(String key, AppLocalizations l10n) => switch (key) {
+  'adminRole' => l10n.admRoleAdmin,
+  'streamRole' => l10n.admRoleStream,
+  'downloadRole' => l10n.commonDownload,
+  'uploadRole' => l10n.admRoleUpload,
+  'playlistRole' => l10n.libraryPlaylists,
+  'shareRole' => l10n.sharesTitle,
+  'podcastRole' => l10n.podcastsTitle,
+  'jukeboxRole' => l10n.admRoleJukebox,
+  'commentRole' => l10n.admRoleChat,
+  'settingsRole' => l10n.navSettings,
+  'coverArtRole' => l10n.admRoleCoverArt,
+  _ => key,
+};
 
 class AdminUsersTab extends StatefulWidget {
   const AdminUsersTab({
@@ -79,7 +95,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
 
     if (username.isEmpty) return;
     if (existing == null && !useInviteLink && password.isEmpty) {
-      setState(() => _err = 'Password is required to create a user.');
+      setState(() => _err = context.l10n.admPasswordRequiredToCreateUser);
       return;
     }
 
@@ -209,11 +225,12 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
       context: context,
       builder: (ctx) {
         final c = ctx.colors;
+        final dialogL10n = ctx.l10n;
         Future<void> copyText(String value, String label) async {
           await Clipboard.setData(ClipboardData(text: value));
           if (!ctx.mounted) return;
           ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-            SnackBar(content: Text('$label copied to clipboard.')),
+            SnackBar(content: Text(dialogL10n.admCopiedToClipboard(label))),
           );
         }
 
@@ -250,7 +267,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                   ),
                   const SizedBox(width: 8),
                   IconButton(
-                    tooltip: 'Copy $label',
+                    tooltip: dialogL10n.admCopyLabel(label),
                     onPressed: () => copyText(url, label),
                     icon: const Icon(LucideIcons.copy, size: 16),
                   ),
@@ -272,7 +289,9 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  isReset ? 'Password reset link ready' : 'Invite link ready',
+                  isReset
+                      ? dialogL10n.admPasswordResetLinkReady
+                      : dialogL10n.admInviteLinkReady,
                 ),
               ),
             ],
@@ -285,14 +304,14 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
               children: [
                 Text(
                   isReset
-                      ? 'Share this one-time link with ${result.username} so they can set a new password.'
-                      : 'Share this one-time link with ${result.username} so they can set their own password and sign in.',
+                      ? dialogL10n.admResetLinkDescription(result.username)
+                      : dialogL10n.admInviteLinkDescription(result.username),
                   style: TextStyle(color: c.text, fontSize: 13),
                 ),
                 const SizedBox(height: 14),
-                linkTile('Web setup URL', webUrl),
+                linkTile(dialogL10n.admWebSetupUrl, webUrl),
                 const SizedBox(height: 12),
-                linkTile('Kikite app link', appDeepLink),
+                linkTile(dialogL10n.admKikiteAppLink, appDeepLink),
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -300,7 +319,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Single-use link · expires in 72 hours.',
+                        dialogL10n.admSingleUseLinkExpires,
                         style: TextStyle(color: c.dim, fontSize: 12),
                       ),
                     ),
@@ -312,7 +331,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
           actions: [
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Done'),
+              child: Text(dialogL10n.commonDone),
             ),
           ],
         );
@@ -323,22 +342,23 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
   Future<void> _deleteUser(SubsonicUser user) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Delete "${user.username}"?'),
-        content: const Text(
-          'Removes this account and its sessions/playlists from the server.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final dialogL10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(dialogL10n.admDeleteUserConfirmTitle(user.username)),
+          content: Text(dialogL10n.admDeleteUserConfirmBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(dialogL10n.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(dialogL10n.commonDelete),
+            ),
+          ],
+        );
+      },
     );
     if (ok != true || !mounted) return;
     setState(() {
@@ -358,6 +378,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return ListView(
       padding: const EdgeInsets.all(AppTokens.spaceLg),
       children: [
@@ -366,14 +387,14 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
           const SizedBox(height: AppTokens.spaceMd),
         ],
         AdminSectionCard(
-          title: 'Users (${widget.users.length})',
+          title: l10n.admUsersCountTitle(widget.users.length),
           trailing: FilledButton.icon(
             onPressed: _busy ? null : () => _openUserDialog(),
             icon: const Icon(LucideIcons.userPlus, size: 15),
-            label: const Text('Add user'),
+            label: Text(l10n.admAddUser),
           ),
           child: widget.users.isEmpty
-              ? Text('No users returned.', style: TextStyle(color: c.dim))
+              ? Text(l10n.admNoUsersReturned, style: TextStyle(color: c.dim))
               : Column(
                   children: [
                     for (final u in widget.users) ...[
@@ -428,7 +449,9 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                                           ),
                                         ),
                                         child: Text(
-                                          u.adminRole ? 'admin' : 'user',
+                                          u.adminRole
+                                              ? l10n.admUserBadgeAdmin
+                                              : l10n.admUserBadgeUser,
                                           style: TextStyle(
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.w600,
@@ -444,9 +467,11 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                                     [
                                       if (u.email.isNotEmpty) u.email,
                                       if (u.maxBitRate > 0)
-                                        'max ${u.maxBitRate}k',
+                                        l10n.admMaxBitrateShort(u.maxBitRate),
                                       if (u.lastLoggedIn.isNotEmpty)
-                                        'seen ${u.lastLoggedIn.split('T').first}',
+                                        l10n.admLastSeenDate(
+                                          u.lastLoggedIn.split('T').first,
+                                        ),
                                     ].join(' · '),
                                     style: TextStyle(
                                       fontSize: 12,
@@ -457,13 +482,13 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                               ),
                             ),
                             IconButton(
-                              tooltip: 'Edit user',
+                              tooltip: l10n.admEditUser,
                               onPressed: _busy ? null : () => _openUserDialog(u),
                               icon: const Icon(LucideIcons.pencil, size: 16),
                             ),
                             if (u.username != widget.currentUsername)
                               IconButton(
-                                tooltip: 'Delete user',
+                                tooltip: l10n.admDeleteUser,
                                 onPressed: _busy ? null : () => _deleteUser(u),
                                 icon: Icon(
                                   LucideIcons.trash2,
@@ -547,7 +572,7 @@ class _AdminUserDialogState extends State<_AdminUserDialog> {
     _roles = existing != null
         ? Map<String, bool>.from(existing.roleMap)
         : <String, bool>{
-            for (final (k, _) in _editableRoles)
+            for (final k in _editableRoleKeys)
               k: k == 'streamRole' || k == 'settingsRole' || k == 'playlistRole',
           };
     _selectedFolders = existing != null
@@ -570,11 +595,14 @@ class _AdminUserDialogState extends State<_AdminUserDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final existing = widget.existing;
     final isOnzoku = widget.isOnzoku;
     return AlertDialog(
       title: Text(
-        existing == null ? 'Create user' : 'Edit ${existing.username}',
+        existing == null
+            ? l10n.admCreateUser
+            : l10n.admEditUsername(existing.username),
       ),
       content: SizedBox(
         width: 440,
@@ -586,17 +614,15 @@ class _AdminUserDialogState extends State<_AdminUserDialog> {
               TextField(
                 controller: _userCtrl,
                 enabled: existing == null || isOnzoku,
-                decoration: const InputDecoration(labelText: 'Username'),
+                decoration: InputDecoration(labelText: l10n.onboardingUsername),
               ),
               if (existing == null && isOnzoku) ...[
                 const SizedBox(height: 8),
                 CheckboxListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Send one-time invite link'),
-                  subtitle: const Text(
-                    'User sets their own password (uncheck to set a manual password)',
-                  ),
+                  title: Text(l10n.admSendInviteLink),
+                  subtitle: Text(l10n.admSendInviteLinkSubtitle),
                   value: _useInviteLink,
                   onChanged: (v) => setState(() => _useInviteLink = v == true),
                 ),
@@ -608,8 +634,8 @@ class _AdminUserDialogState extends State<_AdminUserDialog> {
                   obscureText: true,
                   decoration: InputDecoration(
                     labelText: existing == null
-                        ? 'Password'
-                        : 'New password (leave blank to keep)',
+                        ? l10n.onboardingPassword
+                        : l10n.admNewPasswordHint,
                   ),
                 ),
               ],
@@ -636,30 +662,28 @@ class _AdminUserDialogState extends State<_AdminUserDialog> {
                       );
                     },
                     icon: const Icon(LucideIcons.keyRound, size: 15),
-                    label: const Text('Generate password reset link'),
+                    label: Text(l10n.admGeneratePasswordResetLink),
                   ),
                 ),
               ],
               const SizedBox(height: 10),
               TextField(
                 controller: _emailCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Email (optional)',
-                ),
+                decoration: InputDecoration(labelText: l10n.admEmailOptional),
               ),
               if (existing != null || isOnzoku) ...[
                 const SizedBox(height: 10),
                 TextField(
                   controller: _bitRateCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Max bitrate kbps (0 = unlimited)',
+                  decoration: InputDecoration(
+                    labelText: l10n.admMaxBitrateKbpsHint,
                   ),
                 ),
               ],
               const SizedBox(height: 14),
               Text(
-                'PERMISSIONS',
+                l10n.admPermissionsHeader,
                 style: Theme.of(context).textTheme.labelSmall,
               ),
               const SizedBox(height: 6),
@@ -667,9 +691,9 @@ class _AdminUserDialogState extends State<_AdminUserDialog> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final (key, label) in _editableRoles)
+                  for (final key in _editableRoleKeys)
                     FilterChip(
-                      label: Text(label),
+                      label: Text(_localizedRoleLabel(key, l10n)),
                       selected: _roles[key] == true,
                       onSelected: (v) => setState(() => _roles[key] = v),
                     ),
@@ -678,7 +702,7 @@ class _AdminUserDialogState extends State<_AdminUserDialog> {
               if (widget.libraries.any((l) => !l.isUserOwned)) ...[
                 const SizedBox(height: 14),
                 Text(
-                  'LIBRARIES',
+                  l10n.admLibrariesHeader,
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
                 const SizedBox(height: 4),
@@ -704,7 +728,7 @@ class _AdminUserDialogState extends State<_AdminUserDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(
@@ -721,8 +745,10 @@ class _AdminUserDialogState extends State<_AdminUserDialog> {
           ),
           child: Text(
             existing == null
-                ? (_useInviteLink ? 'Create & generate link' : 'Create')
-                : 'Save',
+                ? (_useInviteLink
+                      ? l10n.admCreateAndGenerateLink
+                      : l10n.commonCreate)
+                : l10n.commonSave,
           ),
         ),
       ],
@@ -765,7 +791,7 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
   Future<void> _createKey() async {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
-      setState(() => _err = 'Key label is required.');
+      setState(() => _err = context.l10n.admKeyLabelRequired);
       return;
     }
     setState(() {
@@ -813,6 +839,7 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return ListView(
       padding: const EdgeInsets.all(AppTokens.spaceLg),
       children: [
@@ -836,9 +863,9 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Copy your API key now (shown once):',
-                        style: TextStyle(fontWeight: FontWeight.w600),
+                      Text(
+                        l10n.admCopyApiKeyNow,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                       SelectableText(
                         _createdKey!,
@@ -852,7 +879,7 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Copy',
+                  tooltip: l10n.commonCopy,
                   onPressed: () =>
                       Clipboard.setData(ClipboardData(text: _createdKey!)),
                   icon: const Icon(LucideIcons.copy, size: 16),
@@ -863,7 +890,7 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
           const SizedBox(height: AppTokens.spaceMd),
         ],
         AdminSectionCard(
-          title: 'Create API key',
+          title: l10n.admCreateApiKey,
           child: Wrap(
             spacing: AppTokens.spaceMd,
             runSpacing: AppTokens.spaceSm,
@@ -873,9 +900,9 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
                 width: 220,
                 child: TextField(
                   controller: _nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Label',
-                    hintText: 'Kikite Web',
+                  decoration: InputDecoration(
+                    labelText: l10n.tagEditorLabel,
+                    hintText: l10n.admApiKeyLabelHint,
                   ),
                 ),
               ),
@@ -886,9 +913,9 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
                       ? _selectedUser
                       : '',
                   items: [
-                    const DropdownMenuItem(
+                    DropdownMenuItem(
                       value: '',
-                      child: Text('Current user'),
+                      child: Text(l10n.admCurrentUser),
                     ),
                     for (final u in widget.users)
                       DropdownMenuItem(
@@ -900,27 +927,27 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
                 ),
               DropdownButton<int>(
                 value: _expiryDays,
-                items: const [
-                  DropdownMenuItem(value: 0, child: Text('Never expires')),
-                  DropdownMenuItem(value: 30, child: Text('30 days')),
-                  DropdownMenuItem(value: 90, child: Text('90 days')),
-                  DropdownMenuItem(value: 365, child: Text('1 year')),
+                items: [
+                  DropdownMenuItem(value: 0, child: Text(l10n.admNeverExpires)),
+                  DropdownMenuItem(value: 30, child: Text(l10n.admExpiry30Days)),
+                  DropdownMenuItem(value: 90, child: Text(l10n.admExpiry90Days)),
+                  DropdownMenuItem(value: 365, child: Text(l10n.admExpiry1Year)),
                 ],
                 onChanged: (v) => setState(() => _expiryDays = v ?? 0),
               ),
               FilledButton.icon(
                 onPressed: _busy ? null : _createKey,
                 icon: const Icon(LucideIcons.plus, size: 15),
-                label: const Text('Generate key'),
+                label: Text(l10n.admGenerateKey),
               ),
             ],
           ),
         ),
         const SizedBox(height: AppTokens.spaceMd),
         AdminSectionCard(
-          title: 'Active keys (${widget.keys.length})',
+          title: l10n.admActiveKeysCountTitle(widget.keys.length),
           child: widget.keys.isEmpty
-              ? Text('No API keys created.', style: TextStyle(color: c.dim))
+              ? Text(l10n.admNoApiKeysCreated, style: TextStyle(color: c.dim))
               : Column(
                   children: [
                     for (final k in widget.keys) ...[
@@ -932,16 +959,23 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
                           [
                             if (k.user.isNotEmpty) k.user,
                             if (k.createdAt.isNotEmpty)
-                              'created ${k.createdAt.split('T').first}',
+                              l10n.admKeyCreatedDate(
+                                k.createdAt.split('T').first,
+                              ),
                             k.expiresAt.isNotEmpty
-                                ? 'expires ${k.expiresAt.split('T').first}'
-                                : 'no expiry',
+                                ? l10n.admKeyExpiresDate(
+                                    k.expiresAt.split('T').first,
+                                  )
+                                : l10n.admKeyNoExpiry,
                           ].join(' · '),
                           style: TextStyle(color: c.dim, fontSize: 12),
                         ),
                         trailing: TextButton(
                           onPressed: _busy ? null : () => _revokeKey(k),
-                          child: Text('Revoke', style: TextStyle(color: c.err)),
+                          child: Text(
+                            l10n.admRevoke,
+                            style: TextStyle(color: c.err),
+                          ),
                         ),
                       ),
                       Divider(color: c.line, height: 1),

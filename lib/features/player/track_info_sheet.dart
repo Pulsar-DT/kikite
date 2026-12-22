@@ -133,10 +133,10 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
     return '$formatted kHz';
   }
 
-  String _formatChannels(int count) => switch (count) {
-    1 => 'Mono (1 ch)',
-    2 => 'Stereo (2 ch)',
-    _ => 'Multichannel ($count ch)',
+  String _formatChannels(AppLocalizations l10n, int count) => switch (count) {
+    1 => l10n.plrChannelsMono,
+    2 => l10n.plrChannelsStereo,
+    _ => l10n.plrChannelsMultichannel(count),
   };
 
   String _formatDate(DateTime dt) {
@@ -149,8 +149,8 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
     return '$y-$m-$d $hh:$mm';
   }
 
-  String _roleLabel(String role) {
-    if (role.trim().isEmpty) return 'Contributor';
+  String _roleLabel(AppLocalizations l10n, String role) {
+    if (role.trim().isEmpty) return l10n.plrCreditContributor;
     final clean = role.trim().replaceAll('_', ' ');
     return clean[0].toUpperCase() + clean.substring(1);
   }
@@ -159,7 +159,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
     unawaited(Clipboard.setData(ClipboardData(text: value)));
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text('${context.l10n.commonCopied} $label'),
+        content: Text(context.l10n.plrCopiedValue(label)),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -181,7 +181,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
     // Group contributors by role
     final groupedContributors = <String, List<TrackContributor>>{};
     for (final contrib in t.contributors) {
-      final key = _roleLabel(contrib.role);
+      final key = _roleLabel(l10n, contrib.role);
       groupedContributors.putIfAbsent(key, () => []).add(contrib);
     }
 
@@ -190,7 +190,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
       if (t.contentType.isNotEmpty) t.contentType,
     ];
     final resolutionParts = <String>[
-      if (t.bitDepth != null && t.bitDepth! > 0) '${t.bitDepth}-bit',
+      if (t.bitDepth != null && t.bitDepth! > 0) l10n.plrBitDepth(t.bitDepth!),
       if (t.samplingRate != null && t.samplingRate! > 0)
         _formatSampleRate(t.samplingRate!),
     ];
@@ -198,8 +198,8 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
         ? t.genres
         : (t.genre.isNotEmpty ? [t.genre] : const <String>[]);
     final trackDiscLabel = [
-      if (t.track > 0) 'Track ${t.track}',
-      if (t.discNumber > 0) 'Disc ${t.discNumber}',
+      if (t.track > 0) l10n.plrTrackNumber(t.track),
+      if (t.discNumber > 0) l10n.plrDiscNumber(t.discNumber),
     ].join(' · ');
 
     final hasCredits =
@@ -333,8 +333,8 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                                 const Spacer(),
                                 IconButton(
                                   tooltip: currentStarred
-                                      ? 'Remove favorite'
-                                      : 'Favorite track',
+                                      ? l10n.plrRemoveFavorite
+                                      : l10n.plrFavoriteTrack,
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () async {
                                     final prev = currentStarred;
@@ -392,7 +392,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                     if (t.channelCount != null && t.channelCount! > 0)
                       _InfoRow(
                         label: l10n.trackInfoChannels,
-                        value: _formatChannels(t.channelCount!),
+                        value: _formatChannels(l10n, t.channelCount!),
                       ),
                     if (t.duration > 0)
                       _InfoRow(
@@ -407,23 +407,30 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                     if (t.replayGain.trackGain != null)
                       _InfoRow(
                         label: l10n.trackInfoReplayGainTrack,
-                        value:
-                            '${t.replayGain.trackGain!.toStringAsFixed(2)} dB'
-                            '${t.replayGain.trackPeak != null ? ' · peak ${t.replayGain.trackPeak!.toStringAsFixed(4)}' : ''}',
+                        value: t.replayGain.trackPeak != null
+                            ? l10n.plrReplayGainWithPeak(
+                                t.replayGain.trackGain!.toStringAsFixed(2),
+                                t.replayGain.trackPeak!.toStringAsFixed(4),
+                              )
+                            : '${t.replayGain.trackGain!.toStringAsFixed(2)} dB',
                       ),
                     if (t.replayGain.albumGain != null)
                       _InfoRow(
                         label: l10n.trackInfoReplayGainAlbum,
-                        value:
-                            '${t.replayGain.albumGain!.toStringAsFixed(2)} dB'
-                            '${t.replayGain.albumPeak != null ? ' · peak ${t.replayGain.albumPeak!.toStringAsFixed(4)}' : ''}',
+                        value: t.replayGain.albumPeak != null
+                            ? l10n.plrReplayGainWithPeak(
+                                t.replayGain.albumGain!.toStringAsFixed(2),
+                                t.replayGain.albumPeak!.toStringAsFixed(4),
+                              )
+                            : '${t.replayGain.albumGain!.toStringAsFixed(2)} dB',
                       ),
                     if (t.path != null && t.path!.isNotEmpty)
                       _InfoRow(
                         label: l10n.trackInfoFilePath,
                         value: t.path!,
                         selectable: true,
-                        onCopy: () => _copyValue('file path', t.path!),
+                        onCopy: () =>
+                            _copyValue(l10n.plrFilePathLower, t.path!),
                       ),
                   ],
                 ),
@@ -467,11 +474,13 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                       ),
                     if (t.musicBrainzId != null && t.musicBrainzId!.isNotEmpty)
                       _InfoRow(
-                        label: 'MusicBrainz ID',
+                        label: l10n.plrTrackInfoMusicBrainzId,
                         value: t.musicBrainzId!,
                         selectable: true,
-                        onCopy: () =>
-                            _copyValue('MusicBrainz ID', t.musicBrainzId!),
+                        onCopy: () => _copyValue(
+                          l10n.plrTrackInfoMusicBrainzId,
+                          t.musicBrainzId!,
+                        ),
                       ),
                     if (t.averageRating != null && t.averageRating! > 0)
                       _InfoRow(
@@ -523,15 +532,18 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                           },
                         ),
                       if (t.works.isNotEmpty)
-                        _InfoRow(label: 'Works', value: t.works.join(', ')),
+                        _InfoRow(
+                          label: l10n.plrTrackInfoWorks,
+                          value: t.works.join(', '),
+                        ),
                       if (t.movements.isNotEmpty)
                         _InfoRow(
-                          label: 'Movements',
+                          label: l10n.plrTrackInfoMovements,
                           value: t.movements.join(', '),
                         ),
                       if (t.groupings.isNotEmpty)
                         _InfoRow(
-                          label: 'Groupings',
+                          label: l10n.plrTrackInfoGroupings,
                           value: t.groupings.join(', '),
                         ),
                     ],
@@ -663,7 +675,7 @@ class _InfoRow extends StatelessWidget {
           ),
           if (onCopy != null)
             IconButton(
-              tooltip: '${context.l10n.commonCopy} $label',
+              tooltip: context.l10n.plrCopyValueTooltip(label),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
               visualDensity: VisualDensity.compact,

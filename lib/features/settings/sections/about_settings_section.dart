@@ -23,7 +23,7 @@ Future<void> openSettingsExternalLink(BuildContext context, String url) async {
     await Clipboard.setData(ClipboardData(text: url));
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Copied $url to clipboard')),
+        SnackBar(content: Text(context.l10n.setBCopiedUrlToClipboard(url))),
       );
     }
   }
@@ -142,26 +142,29 @@ class _AppUpdatesTile extends ConsumerWidget {
     final Color statusColor;
     if (desktopUpdateState.downloading) {
       final pct = (desktopUpdateState.downloadProgress * 100).round();
-      statusText =
-          pct > 0 ? 'Downloading update ($pct%)…' : 'Downloading update…';
+      statusText = pct > 0
+          ? l10n.setBDownloadingUpdatePercent(pct)
+          : l10n.setBDownloadingUpdate;
       statusColor = c.accent;
     } else if (desktopUpdateState.downloadError != null) {
       statusText = desktopUpdateState.downloadError!;
       statusColor = c.err;
     } else if (state.checking) {
-      statusText = 'Checking for updates…';
+      statusText = l10n.setBCheckingForUpdates;
       statusColor = c.dim;
     } else if (res == null) {
-      statusText = 'Current v${UpdateChecker.defaultAppVersion}';
+      statusText = l10n.setBUpdateCurrentVersion(
+        UpdateChecker.defaultAppVersion,
+      );
       statusColor = c.dim;
     } else if (res.error != null) {
       statusText = res.error!;
       statusColor = c.err;
     } else if (res.updateAvailable && release != null) {
-      statusText = 'Update available: v${release.version}';
+      statusText = l10n.setBUpdateAvailableVersion(release.version);
       statusColor = c.accent;
     } else {
-      statusText = 'Up to date (v${res.currentVersion})';
+      statusText = l10n.setBUpdateUpToDate(res.currentVersion);
       statusColor = c.ok;
     }
 
@@ -324,26 +327,29 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
     });
   }
 
-  String _messageForResult(ShizukuPermissionRequestResult result) {
+  String _messageForResult(
+    AppLocalizations l10n,
+    ShizukuPermissionRequestResult result,
+  ) {
     if (result.isTimeout) {
-      return "Permission prompt didn't appear — open Shizuku → Authorized applications to allow Kikite.";
+      return l10n.setBShizukuTimeout;
     }
     if (result.isRationaleRequired) {
       return result.message.isNotEmpty
           ? result.message
-          : 'Shizuku permission was previously denied — open Shizuku → Authorized applications to allow Kikite.';
+          : l10n.setBShizukuPreviouslyDenied;
     }
     if (result.isDenied) {
-      return 'Permission denied — open Shizuku → Authorized applications to allow Kikite.';
+      return l10n.setBShizukuDenied;
     }
     if (result.isUnavailable) {
       return result.message.isNotEmpty
           ? result.message
-          : 'Shizuku is not running.';
+          : l10n.setBShizukuNotRunning;
     }
     return result.message.isNotEmpty
-        ? 'Could not request permission (${result.message}) — open Shizuku → Authorized applications to allow Kikite.'
-        : 'Could not request permission — open Shizuku → Authorized applications to allow Kikite.';
+        ? l10n.setBShizukuRequestErrorDetail(result.message)
+        : l10n.setBShizukuRequestError;
   }
 
   Future<void> _authorize() async {
@@ -357,11 +363,12 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
       result = await AndroidUpdaterBridge.requestShizukuPermission();
     } finally {
       if (mounted) {
+        final l10n = context.l10n;
         setState(() {
           _requesting = false;
           if (result != null && !result.granted) {
             _lastRequestFailed = true;
-            _feedbackMessage = _messageForResult(result);
+            _feedbackMessage = _messageForResult(l10n, result);
           } else if (result?.granted == true) {
             _lastRequestFailed = false;
             _feedbackMessage = null;
@@ -376,28 +383,28 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
     final opened = await AndroidUpdaterBridge.openShizukuApp();
     if (!mounted || opened) return;
     setState(() {
-      _feedbackMessage =
-          'Could not open Shizuku app. Open it manually from your app drawer.';
+      _feedbackMessage = context.l10n.setBShizukuCouldNotOpen;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final s = _status;
     final String label;
     final Color color;
     if (s == null) {
-      label = 'Checking Shizuku status…';
+      label = l10n.setBShizukuChecking;
       color = c.dim;
     } else if (s.available && s.authorized) {
-      label = 'Shizuku authorized — silent in-app updates ready';
+      label = l10n.setBShizukuAuthorized;
       color = c.ok;
     } else if (s.available) {
-      label = 'Shizuku detected — authorize for silent in-app updates';
+      label = l10n.setBShizukuDetected;
       color = c.accent;
     } else {
-      label = 'Using standard Android installer (Shizuku not running)';
+      label = l10n.setBShizukuStandardInstaller;
       color = c.dim;
     }
 
@@ -407,7 +414,7 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
     final inlineHint =
         _feedbackMessage ??
         (needsAuth && s.shouldShowRationale
-            ? 'Shizuku permission was previously denied — open Shizuku → Authorized applications to allow Kikite.'
+            ? l10n.setBShizukuPreviouslyDenied
             : null);
 
     return Padding(
@@ -433,7 +440,7 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
                     style: FilledButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                     ),
-                    child: const Text('Open Shizuku'),
+                    child: Text(l10n.setBOpenShizuku),
                   )
                 else
                   FilledButton.tonal(
@@ -444,7 +451,9 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
                       visualDensity: VisualDensity.compact,
                     ),
                     child: Text(
-                      _requesting ? 'Requesting…' : 'Authorize Shizuku',
+                      _requesting
+                          ? l10n.setBRequesting
+                          : l10n.setBAuthorizeShizuku,
                     ),
                   ),
                 if (prioritizeOpenShizuku)
@@ -456,7 +465,9 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
                       visualDensity: VisualDensity.compact,
                     ),
                     child: Text(
-                      _requesting ? 'Requesting…' : 'Authorize Shizuku',
+                      _requesting
+                          ? l10n.setBRequesting
+                          : l10n.setBAuthorizeShizuku,
                     ),
                   )
                 else
@@ -467,11 +478,11 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                     ),
-                    child: const Text('Open Shizuku'),
+                    child: Text(l10n.setBOpenShizuku),
                   ),
               ],
               IconButton(
-                tooltip: context.l10n.settingsReCheckShizuku,
+                tooltip: l10n.settingsReCheckShizuku,
                 icon: Icon(LucideIcons.refreshCw, size: 14, color: c.dim),
                 onPressed: _requesting ? null : () => unawaited(_refresh()),
                 visualDensity: VisualDensity.compact,

@@ -56,15 +56,15 @@ class _DiscordClientIdDialogState extends State<DiscordClientIdDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Default: ${DiscordRpcConfig.defaultClientId}',
+            l10n.setBDiscordDefaultClientId(DiscordRpcConfig.defaultClientId),
             style: TextStyle(color: c.dim, fontSize: 12),
           ),
           const SizedBox(height: AppTokens.spaceSm),
           TextField(
             controller: _ctrl,
-            decoration: const InputDecoration(
-              labelText: 'Application Client ID',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: l10n.setBApplicationClientId,
+              border: const OutlineInputBorder(),
             ),
           ),
         ],
@@ -117,9 +117,10 @@ class _KeyboardShortcutsEditorDialogState
   }
 
   void _startRecording(ShortcutAction action) {
+    final l10n = context.l10n;
     setState(() {
       _recordingAction = action;
-      _statusMessage = 'Press any key combo for "${action.label}" (Esc to cancel)…';
+      _statusMessage = l10n.setBShortcutPressKeyCombo(action.label);
     });
     _captureFocusNode.requestFocus();
   }
@@ -154,8 +155,9 @@ class _KeyboardShortcutsEditorDialogState
       alt: hw.isAltPressed,
     );
     if (combo == null) {
+      final l10n = context.l10n;
       setState(() {
-        _statusMessage = 'Unsupported key — try a letter, number, arrow, or Space.';
+        _statusMessage = l10n.setBShortcutUnsupportedKey;
       });
       return KeyEventResult.handled;
     }
@@ -172,11 +174,16 @@ class _KeyboardShortcutsEditorDialogState
     unawaited(
       ref.read(settingsProvider.notifier).setShortcutBinding(target, combo),
     );
+    final l10n = context.l10n;
     setState(() {
       _recordingAction = null;
       _statusMessage = conflict != null
-          ? 'Bound "${target.label}" to ${combo.displayLabel} (also used by "${conflict.label}").'
-          : 'Bound "${target.label}" to ${combo.displayLabel}.';
+          ? l10n.setBShortcutBoundConflict(
+              target.label,
+              combo.displayLabel,
+              conflict.label,
+            )
+          : l10n.setBShortcutBound(target.label, combo.displayLabel);
     });
     return KeyEventResult.handled;
   }
@@ -207,11 +214,11 @@ class _KeyboardShortcutsEditorDialogState
                   _cancelRecording();
                   unawaited(notifier.resetShortcutBindings());
                   setState(() {
-                    _statusMessage = 'Restored all shortcuts to defaults.';
+                    _statusMessage = l10n.setBShortcutsRestoredDefaults;
                   });
                 },
                 icon: const Icon(LucideIcons.rotateCcw, size: 14),
-                label: const Text('Reset all'),
+                label: Text(l10n.setBResetAll),
               ),
           ],
         ),
@@ -222,8 +229,7 @@ class _KeyboardShortcutsEditorDialogState
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                _statusMessage ??
-                    'Click any shortcut badge to remap it. Press Esc while recording to cancel.',
+                _statusMessage ?? l10n.setBShortcutsHelpHint,
                 style: TextStyle(
                   color: _recordingAction != null ? c.accent : c.dim,
                   fontSize: 12,
@@ -246,8 +252,9 @@ class _KeyboardShortcutsEditorDialogState
                             _cancelRecording();
                             unawaited(notifier.resetShortcutBinding(action));
                             setState(() {
-                              _statusMessage =
-                                  'Reset "${action.label}" to default.';
+                              _statusMessage = l10n.setBShortcutResetOne(
+                                action.label,
+                              );
                             });
                           },
                         ),
@@ -263,7 +270,7 @@ class _KeyboardShortcutsEditorDialogState
           if (_recordingAction != null)
             TextButton(
               onPressed: _cancelRecording,
-              child: const Text('Cancel capture'),
+              child: Text(l10n.setBCancelCapture),
             ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -329,9 +336,9 @@ class _ShortcutEditorRow extends StatelessWidget {
               ),
               child: Text(
                 isRecording
-                    ? 'Press key…'
+                    ? context.l10n.setBPressKey
                     : (action == ShortcutAction.playPause && !isCustomized
-                          ? 'Space / K'
+                          ? context.l10n.setBShortcutSpaceOrK
                           : combo.displayLabel),
                 style: TextStyle(
                   fontSize: 12,
@@ -441,10 +448,19 @@ class DesktopSettingsSection extends ConsumerWidget {
                       vertical: 10,
                     ),
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 0, child: Text('App name')),
-                    DropdownMenuItem(value: 2, child: Text('Song title')),
-                    DropdownMenuItem(value: 1, child: Text('Artist name')),
+                  items: [
+                    DropdownMenuItem(
+                      value: 0,
+                      child: Text(l10n.setBDiscordDisplayAppName),
+                    ),
+                    DropdownMenuItem(
+                      value: 2,
+                      child: Text(l10n.setBDiscordDisplaySongTitle),
+                    ),
+                    DropdownMenuItem(
+                      value: 1,
+                      child: Text(l10n.setBDiscordDisplayArtistName),
+                    ),
                   ],
                   onChanged: (v) {
                     if (v != null) {
@@ -466,11 +482,23 @@ class DesktopSettingsSection extends ConsumerWidget {
                       vertical: 10,
                     ),
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 2, child: Text('Listening')),
-                    DropdownMenuItem(value: 0, child: Text('Playing')),
-                    DropdownMenuItem(value: 3, child: Text('Watching')),
-                    DropdownMenuItem(value: 5, child: Text('Competing')),
+                  items: [
+                    DropdownMenuItem(
+                      value: 2,
+                      child: Text(l10n.setBDiscordActivityListening),
+                    ),
+                    DropdownMenuItem(
+                      value: 0,
+                      child: Text(l10n.setBDiscordActivityPlaying),
+                    ),
+                    DropdownMenuItem(
+                      value: 3,
+                      child: Text(l10n.setBDiscordActivityWatching),
+                    ),
+                    DropdownMenuItem(
+                      value: 5,
+                      child: Text(l10n.setBDiscordActivityCompeting),
+                    ),
                   ],
                   onChanged: (v) {
                     if (v != null) {
@@ -483,11 +511,10 @@ class DesktopSettingsSection extends ConsumerWidget {
                 title: l10n.settingsCoverArtSource,
                 subtitle: switch (settings.discordImagePriority) {
                   DiscordImagePriority.server =>
-                    'Uses public server art first; local/LAN servers fall back to MusicBrainz + CAA.',
+                    l10n.setBDiscordCoverArtServerLocal,
                   DiscordImagePriority.musicbrainz =>
-                    'Looks up MusicBrainz + Cover Art Archive first, falling back to public server art.',
-                  DiscordImagePriority.none =>
-                    'Disable cover art in Discord and show the default Kikite icon.',
+                    l10n.setBDiscordCoverArtMusicBrainz,
+                  DiscordImagePriority.none => l10n.setBDiscordCoverArtNone,
                 },
                 desktopControlWidth: 240,
                 control: DropdownButtonFormField<DiscordImagePriority>(
@@ -502,7 +529,16 @@ class DesktopSettingsSection extends ConsumerWidget {
                   ),
                   items: [
                     for (final p in DiscordImagePriority.values)
-                      DropdownMenuItem(value: p, child: Text(p.label)),
+                      DropdownMenuItem(
+                        value: p,
+                        child: Text(switch (p) {
+                          DiscordImagePriority.server =>
+                            l10n.setBDiscordImagePriorityServer,
+                          DiscordImagePriority.musicbrainz =>
+                            l10n.setBDiscordImagePriorityMbz,
+                          DiscordImagePriority.none => l10n.ambienceOff,
+                        }),
+                      ),
                   ],
                   onChanged: (v) {
                     if (v != null) {
@@ -525,8 +561,10 @@ class DesktopSettingsSection extends ConsumerWidget {
               icon: LucideIcons.keyboard,
               title: l10n.settingsKeyboardShortcuts,
               subtitle: settings.shortcutBindings.hasCustomizations
-                  ? '${settings.shortcutBindings.overrides.length} customized · View & remap global shortcuts'
-                  : 'View & remap shortcuts (Space, H, Y, I, Ctrl/Cmd+F, …)',
+                  ? l10n.setBShortcutsCustomizedSubtitle(
+                      settings.shortcutBindings.overrides.length,
+                    )
+                  : l10n.setBShortcutsDefaultSubtitle,
               onTap: () => unawaited(showKeyboardShortcutsDialog(context)),
             ),
             DesktopUpdaterTile(updateState: updateState),
@@ -545,6 +583,7 @@ class DesktopUpdaterTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final res = updateState.checkResult;
     final release = res.release;
@@ -552,15 +591,16 @@ class DesktopUpdaterTile extends ConsumerWidget {
 
     final statusText = switch (res.status) {
       DesktopUpdateStatus.idle =>
-        'Current v${res.currentVersion} · GitHub Releases',
-      DesktopUpdateStatus.checking => 'Checking GitHub Releases...',
-      DesktopUpdateStatus.upToDate => 'Up to date (v${res.currentVersion})',
+        l10n.setBUpdateCurrentGitHub(res.currentVersion),
+      DesktopUpdateStatus.checking => l10n.setBUpdateCheckingGitHub,
+      DesktopUpdateStatus.upToDate =>
+        l10n.setBUpdateUpToDate(res.currentVersion),
       DesktopUpdateStatus.updateAvailable =>
-        'Update available: ${release?.tagName ?? ''}',
+        l10n.setBUpdateAvailableTag(release?.tagName ?? ''),
       DesktopUpdateStatus.noReleases =>
-        'Current v${res.currentVersion} · No GitHub releases published yet',
+        l10n.setBUpdateNoReleases(res.currentVersion),
       DesktopUpdateStatus.error =>
-        res.errorMessage ?? 'Failed to check for updates',
+        res.errorMessage ?? l10n.setBUpdateCheckFailed,
     };
 
     return Padding(
@@ -587,7 +627,7 @@ class DesktopUpdaterTile extends ConsumerWidget {
                       onPressed: () => unawaited(
                         DesktopUpdateService.openReleasePage(release.htmlUrl),
                       ),
-                      child: const Text('Open release'),
+                      child: Text(l10n.setBUpdateOpenRelease),
                     ),
                   if (showPrimaryUpdateAction)
                     FilledButton.tonal(
@@ -617,7 +657,7 @@ class DesktopUpdaterTile extends ConsumerWidget {
                                 .read(desktopUpdateProvider.notifier)
                                 .checkForUpdates(),
                           ),
-                    child: const Text('Check'),
+                    child: Text(l10n.setBUpdateCheck),
                   ),
                 ],
               );
@@ -631,7 +671,7 @@ class DesktopUpdaterTile extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'App updates',
+                          l10n.settingsAppUpdates,
                           style: TextStyle(
                             color: c.text,
                             fontSize: 14,
@@ -699,7 +739,7 @@ class DesktopUpdaterTile extends ConsumerWidget {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            'Ready: $filename',
+                            l10n.setBUpdateReadyFile(filename),
                             style: TextStyle(
                               color: c.text,
                               fontSize: 12,
@@ -714,14 +754,14 @@ class DesktopUpdaterTile extends ConsumerWidget {
                         DesktopUpdateService.openDownloadedFile(path),
                       ),
                       icon: const Icon(LucideIcons.externalLink, size: 14),
-                      label: const Text('Open download'),
+                      label: Text(l10n.setBUpdateOpenDownload),
                     ),
                     OutlinedButton.icon(
                       onPressed: () => unawaited(
                         DesktopUpdateService.revealInFolder(path),
                       ),
                       icon: const Icon(LucideIcons.folderOpen, size: 14),
-                      label: const Text('Show in folder'),
+                      label: Text(l10n.setBUpdateShowInFolder),
                     ),
                   ],
                 );

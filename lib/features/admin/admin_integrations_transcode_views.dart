@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -72,26 +73,30 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
   Future<void> _clearCache() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Clear transcode cache?'),
-        content: Text(
-          _stats != null
-              ? 'This will remove ${_stats!.fileCount} cached transcode '
-                    '${_stats!.fileCount == 1 ? 'file' : 'files'} '
-                    '(${formatAdminBytes(_stats!.sizeBytes)}) from the server.'
-              : 'This will remove all cached transcoded audio files from the server.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+      builder: (ctx) {
+        final dialogL10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(dialogL10n.admClearTranscodeCacheConfirmTitle),
+          content: Text(
+            _stats != null
+                ? dialogL10n.admClearTranscodeCacheConfirmBodyWithStats(
+                    _stats!.fileCount,
+                    formatAdminBytes(_stats!.sizeBytes),
+                  )
+                : dialogL10n.admClearTranscodeCacheConfirmBodyDefault,
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Clear Cache'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(dialogL10n.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(dialogL10n.admClearCache),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
     setState(() {
@@ -104,16 +109,14 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Cleared $removed cached transcode ${removed == 1 ? 'file' : 'files'}.',
-          ),
+          content: Text(context.l10n.admClearedTranscodeCacheSnackbar(removed)),
         ),
       );
     } catch (e) {
       if (mounted) {
         setState(() => _err = '$e');
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to clear cache: $e')),
+          SnackBar(content: Text(context.l10n.admFailedToClearCache('$e'))),
         );
       }
     } finally {
@@ -174,6 +177,7 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final profiles = widget.transcode?.profiles ?? const [];
     final prefs = widget.transcode?.prefs ?? const [];
 
@@ -184,17 +188,17 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
           AdminErrorBanner(message: _err!),
           const SizedBox(height: AppTokens.spaceMd),
         ],
-        _buildCacheStatsCard(c),
+        _buildCacheStatsCard(c, l10n),
         const SizedBox(height: AppTokens.spaceMd),
         AdminSectionCard(
-          title: 'Transcode profiles (${profiles.length})',
+          title: l10n.admTranscodeProfilesCountTitle(profiles.length),
           trailing: FilledButton.icon(
             onPressed: _busy ? null : _showCreateProfileDialog,
             icon: const Icon(LucideIcons.plus, size: 15),
-            label: const Text('New profile'),
+            label: Text(l10n.admNewProfile),
           ),
           child: profiles.isEmpty
-              ? Text('No profiles returned.', style: TextStyle(color: c.dim))
+              ? Text(l10n.admNoProfilesReturned, style: TextStyle(color: c.dim))
               : Column(
                   children: [
                     for (final p in profiles)
@@ -213,16 +217,25 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
                                 ),
                         ),
                         title: Text(
-                          '${p.format.toUpperCase()} · ${p.bitRate > 0 ? '${p.bitRate} kbps' : 'Lossless / Copy'}',
+                          p.bitRate > 0
+                              ? l10n.admTranscodeProfileBitrateTitle(
+                                  p.format.toUpperCase(),
+                                  p.bitRate,
+                                )
+                              : l10n.admTranscodeProfileLosslessTitle(
+                                  p.format.toUpperCase(),
+                                ),
                         ),
                         subtitle: Text(
-                          p.builtin ? '${p.id} · built-in' : '${p.id} · custom',
+                          p.builtin
+                              ? l10n.admProfileBuiltIn(p.id)
+                              : l10n.admProfileCustom(p.id),
                           style: TextStyle(fontSize: 12, color: c.dim),
                         ),
                         trailing: p.builtin
                             ? null
                             : IconButton(
-                                tooltip: 'Delete profile',
+                                tooltip: l10n.admDeleteProfile,
                                 onPressed: _busy
                                     ? null
                                     : () => _runOp(
@@ -241,17 +254,17 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
         ),
         const SizedBox(height: AppTokens.spaceMd),
         AdminSectionCard(
-          title: 'User & client overrides (${prefs.length})',
+          title: l10n.admUserClientOverridesCountTitle(prefs.length),
           trailing: OutlinedButton.icon(
             onPressed: _busy || widget.users.isEmpty
                 ? null
                 : _showSetOverrideDialog,
             icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
-            label: const Text('Add override'),
+            label: Text(l10n.admAddOverride),
           ),
           child: prefs.isEmpty
               ? Text(
-                  'No per-user or per-client transcode overrides configured.',
+                  l10n.admNoOverridesConfigured,
                   style: TextStyle(color: c.dim),
                 )
               : Column(
@@ -265,10 +278,13 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
                           color: c.dim,
                         ),
                         title: Text(
-                          '${pref.user.isNotEmpty ? pref.user : pref.userId} · ${pref.client.isEmpty ? 'All clients' : pref.client}',
+                          '${pref.user.isNotEmpty ? pref.user : pref.userId} · ${pref.client.isEmpty ? l10n.admAllClients : pref.client}',
                         ),
                         subtitle: Text(
-                          '${pref.format.toUpperCase()} @ ${pref.bitRate} kbps',
+                          l10n.admTranscodeOverrideFormatBitrate(
+                            pref.format.toUpperCase(),
+                            pref.bitRate,
+                          ),
                           style: TextStyle(fontSize: 12, color: c.dim),
                         ),
                         trailing: TextButton(
@@ -283,7 +299,10 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
                                         clientName: pref.client,
                                       ),
                                 ),
-                          child: Text('Clear', style: TextStyle(color: c.err)),
+                          child: Text(
+                            l10n.commonClear,
+                            style: TextStyle(color: c.err),
+                          ),
                         ),
                       ),
                   ],
@@ -293,26 +312,26 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
     );
   }
 
-  Widget _buildCacheStatsCard(AppColors c) {
+  Widget _buildCacheStatsCard(AppColors c, AppLocalizations l10n) {
     final stats = _stats;
     final budgetText = stats != null && stats.maxBytes > 0
         ? '${formatAdminBytes(stats.sizeBytes)} / ${formatAdminBytes(stats.maxBytes)}'
         : (stats != null ? formatAdminBytes(stats.sizeBytes) : '—');
     return AdminSectionCard(
-      title: 'Transcode Cache & FFmpeg Status',
+      title: l10n.admTranscodeCacheFfmpegStatus,
       trailing: Wrap(
         spacing: 8,
         runSpacing: 8,
         children: [
           IconButton(
-            tooltip: 'Refresh transcode stats',
+            tooltip: l10n.admRefreshTranscodeStats,
             onPressed: _loadingStats || _busy ? null : _loadStats,
             icon: Icon(LucideIcons.refreshCw, size: 15, color: c.dim),
           ),
           OutlinedButton.icon(
             onPressed: _busy || _loadingStats ? null : _clearCache,
             icon: const Icon(LucideIcons.trash2, size: 15),
-            label: const Text('Clear Transcode Cache'),
+            label: Text(l10n.admClearTranscodeCache),
           ),
         ],
       ),
@@ -323,35 +342,43 @@ class _AdminTranscodeTabState extends State<AdminTranscodeTab> {
             )
           : _statsErr != null && stats == null
           ? Text(
-              'Transcode stats unavailable: $_statsErr',
+              l10n.admTranscodeStatsUnavailable(_statsErr!),
               style: TextStyle(fontSize: 13, color: c.dim),
             )
           : stats == null
           ? Text(
-              'No transcode cache data returned.',
+              l10n.admNoTranscodeCacheData,
               style: TextStyle(fontSize: 13, color: c.dim),
             )
           : Column(
               children: [
                 AdminKvRow(
                   label: 'FFmpeg',
-                  value: stats.ffmpegReady ? 'Available' : 'Unavailable',
+                  value: stats.ffmpegReady
+                      ? l10n.admAvailable
+                      : l10n.admUnavailable,
                   valueColor: stats.ffmpegReady ? c.ok : c.err,
                 ),
                 if (stats.ffmpegPath.isNotEmpty)
-                  AdminKvRow(label: 'FFmpeg path', value: stats.ffmpegPath),
+                  AdminKvRow(
+                    label: l10n.admFfmpegPath,
+                    value: stats.ffmpegPath,
+                  ),
                 AdminKvRow(
-                  label: 'Cached files',
+                  label: l10n.admCachedFiles,
                   value: '${stats.fileCount}',
                 ),
-                AdminKvRow(label: 'Cache disk usage', value: budgetText),
+                AdminKvRow(label: l10n.admCacheDiskUsage, value: budgetText),
                 if (stats.maxConcurrent > 0)
                   AdminKvRow(
-                    label: 'Max concurrent jobs',
+                    label: l10n.admMaxConcurrentJobs,
                     value: '${stats.maxConcurrent}',
                   ),
                 if (stats.cacheDir.isNotEmpty)
-                  AdminKvRow(label: 'Cache directory', value: stats.cacheDir),
+                  AdminKvRow(
+                    label: l10n.admCacheDirectory,
+                    value: stats.cacheDir,
+                  ),
               ],
             ),
     );
@@ -385,8 +412,9 @@ class _CreateTranscodeProfileDialogState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return AlertDialog(
-      title: const Text('Create transcode profile'),
+      title: Text(l10n.admCreateTranscodeProfile),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -405,8 +433,8 @@ class _CreateTranscodeProfileDialogState
           TextField(
             controller: _brCtrl,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Bitrate kbps (0 = copy / lossless)',
+            decoration: InputDecoration(
+              labelText: l10n.admBitrateKbpsCopyHint,
             ),
           ),
         ],
@@ -414,14 +442,14 @@ class _CreateTranscodeProfileDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, (
             format: _format,
             bitRate: int.tryParse(_brCtrl.text.trim()) ?? 0,
           )),
-          child: const Text('Create'),
+          child: Text(l10n.commonCreate),
         ),
       ],
     );
@@ -462,8 +490,9 @@ class _SetTranscodeOverrideDialogState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return AlertDialog(
-      title: const Text('Set user/client override'),
+      title: Text(l10n.admSetUserClientOverride),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -482,9 +511,9 @@ class _SetTranscodeOverrideDialogState
           const SizedBox(height: 8),
           TextField(
             controller: _clientCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Client name (blank = all clients)',
-              hintText: 'Kikite Mobile',
+            decoration: InputDecoration(
+              labelText: l10n.admClientNameBlankHint,
+              hintText: l10n.admClientNameExampleHint,
             ),
           ),
           const SizedBox(height: 8),
@@ -502,14 +531,14 @@ class _SetTranscodeOverrideDialogState
           TextField(
             controller: _brCtrl,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Bitrate kbps'),
+            decoration: InputDecoration(labelText: l10n.admBitrateKbpsLabel),
           ),
         ],
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, (
@@ -518,7 +547,7 @@ class _SetTranscodeOverrideDialogState
             format: _format,
             bitRate: int.tryParse(_brCtrl.text.trim()) ?? 0,
           )),
-          child: const Text('Save override'),
+          child: Text(l10n.admSaveOverride),
         ),
       ],
     );

@@ -486,7 +486,7 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
               ),
             ),
             IconButton(
-              tooltip: 'Dismiss error',
+              tooltip: context.l10n.plrDismissError,
               visualDensity: VisualDensity.compact,
               onPressed: () =>
                   ref.read(playbackControllerProvider).dismissError(),
@@ -848,7 +848,9 @@ class _MinimalModularHeader extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 child: Text(
                   isCastConnected && castDeviceName != null
-                      ? 'CASTING · ${castDeviceName.toUpperCase()}'
+                      ? context.l10n.plrCastingToDevice(
+                          castDeviceName.toUpperCase(),
+                        )
                       : context.l10n.navNowPlaying.toUpperCase(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -869,7 +871,7 @@ class _MinimalModularHeader extends ConsumerWidget {
               children: [
                 if (isSwappedLayout && onReturnToPrimaryLayout != null)
                   Tooltip(
-                    message: 'Back to $primaryLayoutLabel',
+                    message: context.l10n.plrBackToLayout(primaryLayoutLabel),
                     child: IconButton(
                       onPressed: onReturnToPrimaryLayout,
                       icon: Icon(
@@ -954,10 +956,15 @@ class _MinimalModularHeader extends ConsumerWidget {
                         settings.audioDspConfig.hasActiveFilters ||
                         settings.audioExclusiveMode;
                     final abLabel = pb.isAbLoopActive
-                        ? 'Clear A↔B Loop (${_formatAbTimestamp(pb.abLoopStart!)}–${_formatAbTimestamp(pb.abLoopEnd!)})'
+                        ? context.l10n.plrClearAbLoop(
+                            _formatAbTimestamp(pb.abLoopStart!),
+                            _formatAbTimestamp(pb.abLoopEnd!),
+                          )
                         : pb.hasAbLoopStart
-                        ? 'Set Loop Point B (A: ${_formatAbTimestamp(pb.abLoopStart!)})'
-                        : 'Set A-B Loop Point A';
+                        ? context.l10n.plrSetLoopPointB(
+                            _formatAbTimestamp(pb.abLoopStart!),
+                          )
+                        : context.l10n.plrSetLoopPointA;
                     final canBookmark =
                         activeSrv != null &&
                         activeTrack != null &&
@@ -992,13 +999,13 @@ class _MinimalModularHeader extends ConsumerWidget {
                         ),
                       ),
                       if (canBookmark)
-                        const PopupMenuItem<String>(
+                        PopupMenuItem<String>(
                           value: 'save_bookmark',
                           child: Row(
                             children: [
-                              Icon(LucideIcons.bookmarkPlus, size: 17),
-                              SizedBox(width: 10),
-                              Text('Save Bookmark…'),
+                              const Icon(LucideIcons.bookmarkPlus, size: 17),
+                              const SizedBox(width: 10),
+                              Text(context.l10n.plrSaveBookmarkEllipsis),
                             ],
                           ),
                         ),
@@ -1016,8 +1023,12 @@ class _MinimalModularHeader extends ConsumerWidget {
                             const SizedBox(width: 10),
                             Text(
                               playbackSpeed != 1.0
-                                  ? 'Speed (${playbackSpeed.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x) & Sleep timer'
-                                  : 'Speed & Sleep timer',
+                                  ? context.l10n.plrSpeedAndSleepTimerValue(
+                                      playbackSpeed
+                                          .toStringAsFixed(2)
+                                          .replaceFirst(RegExp(r'\.?0+$'), ''),
+                                    )
+                                  : context.l10n.plrSpeedAndSleepTimer,
                             ),
                           ],
                         ),
@@ -1033,13 +1044,13 @@ class _MinimalModularHeader extends ConsumerWidget {
                             ],
                           ),
                         ),
-                      const PopupMenuItem<String>(
+                      PopupMenuItem<String>(
                         value: 'quality',
                         child: Row(
                           children: [
-                            Icon(LucideIcons.audioLines, size: 17),
-                            SizedBox(width: 10),
-                            Text('Streaming quality'),
+                            const Icon(LucideIcons.audioLines, size: 17),
+                            const SizedBox(width: 10),
+                            Text(context.l10n.plrStreamingQuality),
                           ],
                         ),
                       ),
@@ -1055,7 +1066,11 @@ class _MinimalModularHeader extends ConsumerWidget {
                                 size: 17,
                               ),
                               const SizedBox(width: 10),
-                              Text(fullscreen ? 'Exit fullscreen' : 'Fullscreen'),
+                              Text(
+                                fullscreen
+                                    ? context.l10n.plrExitFullscreen
+                                    : context.l10n.plrFullscreen,
+                              ),
                             ],
                           ),
                         ),
@@ -1183,12 +1198,15 @@ class _PlayerHeader extends ConsumerWidget {
 
     Widget buildNarrowOverflowMenu({required bool includeSleepAndSessions}) {
       final abMenuLabel = (abLoopStart != null && abLoopEnd != null)
-          ? 'Clear A↔B Loop (${_formatAbTimestamp(abLoopStart)}–${_formatAbTimestamp(abLoopEnd)})'
+          ? context.l10n.plrClearAbLoop(
+              _formatAbTimestamp(abLoopStart),
+              _formatAbTimestamp(abLoopEnd),
+            )
           : abLoopStart != null
-          ? 'Set Loop Point B (A: ${_formatAbTimestamp(abLoopStart)})'
-          : 'Set A-B Loop Point A';
+          ? context.l10n.plrSetLoopPointB(_formatAbTimestamp(abLoopStart))
+          : context.l10n.plrSetLoopPointA;
       return PopupMenuButton<String>(
-        tooltip: 'Player options',
+        tooltip: context.l10n.plrPlayerOptions,
         padding: EdgeInsets.zero,
         icon: Icon(
           LucideIcons.ellipsisVertical,
@@ -1248,13 +1266,13 @@ class _PlayerHeader extends ConsumerWidget {
             ),
           ),
           if (canSaveBookmark)
-            const PopupMenuItem<String>(
+            PopupMenuItem<String>(
               value: 'save_bookmark',
               child: Row(
                 children: [
-                  Icon(LucideIcons.bookmarkPlus, size: 17),
-                  SizedBox(width: 10),
-                  Text('Save Bookmark…'),
+                  const Icon(LucideIcons.bookmarkPlus, size: 17),
+                  const SizedBox(width: 10),
+                  Text(context.l10n.plrSaveBookmarkEllipsis),
                 ],
               ),
             ),
@@ -1273,8 +1291,12 @@ class _PlayerHeader extends ConsumerWidget {
                   const SizedBox(width: 10),
                   Text(
                     playbackSpeed != 1.0
-                        ? 'Speed (${playbackSpeed.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}x) & Sleep timer'
-                        : 'Speed & Sleep timer',
+                        ? context.l10n.plrSpeedAndSleepTimerValue(
+                            playbackSpeed
+                                .toStringAsFixed(2)
+                                .replaceFirst(RegExp(r'\.?0+$'), ''),
+                          )
+                        : context.l10n.plrSpeedAndSleepTimer,
                   ),
                 ],
               ),
@@ -1296,13 +1318,13 @@ class _PlayerHeader extends ConsumerWidget {
                 ],
               ),
             ),
-          const PopupMenuItem<String>(
+          PopupMenuItem<String>(
             value: 'quality',
             child: Row(
               children: [
-                Icon(LucideIcons.audioLines, size: 17),
-                SizedBox(width: 10),
-                Text('Streaming quality'),
+                const Icon(LucideIcons.audioLines, size: 17),
+                const SizedBox(width: 10),
+                Text(context.l10n.plrStreamingQuality),
               ],
             ),
           ),
@@ -1325,7 +1347,7 @@ class _PlayerHeader extends ConsumerWidget {
             ? Row(
                 children: [
                   IconButton(
-                    tooltip: 'Back to player',
+                    tooltip: context.l10n.plrBackToPlayer,
                     constraints: compactIconConstraints,
                     padding: compactIconPadding,
                     style: compactIconStyle,
@@ -1390,7 +1412,7 @@ class _PlayerHeader extends ConsumerWidget {
                   ),
                   if (showLyricsOptions)
                     IconButton(
-                      tooltip: 'Lyrics timing & options',
+                      tooltip: context.l10n.plrLyricsTimingAndOptions,
                       visualDensity: VisualDensity.compact,
                       constraints: compactIconConstraints,
                       padding: compactIconPadding,
@@ -1406,7 +1428,7 @@ class _PlayerHeader extends ConsumerWidget {
                     ),
                   if (isSwappedLayout && onReturnToPrimaryLayout != null)
                     Tooltip(
-                      message: 'Back to $primaryLayoutLabel',
+                      message: context.l10n.plrBackToLayout(primaryLayoutLabel),
                       child: IconButton(
                         visualDensity: VisualDensity.compact,
                         constraints: compactIconConstraints,
@@ -1424,7 +1446,7 @@ class _PlayerHeader extends ConsumerWidget {
                     buildNarrowOverflowMenu(includeSleepAndSessions: false)
                   else
                     IconButton(
-                      tooltip: 'Streaming quality',
+                      tooltip: context.l10n.plrStreamingQuality,
                       visualDensity: VisualDensity.compact,
                       constraints: compactIconConstraints,
                       padding: compactIconPadding,
@@ -1471,7 +1493,9 @@ class _PlayerHeader extends ConsumerWidget {
                       ),
                       child: Text(
                         isCastConnected && castDeviceName != null
-                            ? 'CASTING · ${castDeviceName.toUpperCase()}'
+                            ? context.l10n.plrCastingToDevice(
+                                castDeviceName.toUpperCase(),
+                              )
                             : context.l10n.navNowPlaying.toUpperCase(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1492,7 +1516,7 @@ class _PlayerHeader extends ConsumerWidget {
                     children: [
                       if (showLyricsOptions)
                         IconButton(
-                          tooltip: 'Lyrics timing & options',
+                          tooltip: context.l10n.plrLyricsTimingAndOptions,
                           constraints: compactIconConstraints,
                           padding: compactIconPadding,
                           style: compactIconStyle,
@@ -1507,7 +1531,9 @@ class _PlayerHeader extends ConsumerWidget {
                         ),
                       if (isSwappedLayout && onReturnToPrimaryLayout != null)
                         Tooltip(
-                          message: 'Back to $primaryLayoutLabel',
+                          message: context.l10n.plrBackToLayout(
+                            primaryLayoutLabel,
+                          ),
                           child: IconButton(
                             constraints: compactIconConstraints,
                             padding: compactIconPadding,
@@ -1607,7 +1633,7 @@ class _PlayerHeader extends ConsumerWidget {
                           ),
                         if (canSaveBookmark)
                           IconButton(
-                            tooltip: 'Save Bookmark…',
+                            tooltip: context.l10n.plrSaveBookmarkEllipsis,
                             constraints: compactIconConstraints,
                             padding: compactIconPadding,
                             style: compactIconStyle,
@@ -1626,7 +1652,7 @@ class _PlayerHeader extends ConsumerWidget {
                             ),
                           ),
                         IconButton(
-                          tooltip: 'Streaming quality',
+                          tooltip: context.l10n.plrStreamingQuality,
                           constraints: compactIconConstraints,
                           padding: compactIconPadding,
                           style: compactIconStyle,
@@ -1642,8 +1668,8 @@ class _PlayerHeader extends ConsumerWidget {
                         if (showRightPanelToggle)
                           IconButton(
                             tooltip: showRightPanel
-                                ? 'Hide right panel'
-                                : 'Show right panel',
+                                ? context.l10n.plrHideRightPanel
+                                : context.l10n.plrShowRightPanel,
                             onPressed: onToggleRightPanel,
                             icon: Icon(
                               showRightPanel
@@ -1657,8 +1683,8 @@ class _PlayerHeader extends ConsumerWidget {
                           ),
                         IconButton(
                           tooltip: fullscreen
-                              ? 'Exit fullscreen (F)'
-                              : 'Fullscreen (F)',
+                              ? context.l10n.plrExitFullscreenShortcut
+                              : context.l10n.plrFullscreenShortcut,
                           onPressed: onToggleFullscreen,
                           icon: Icon(
                             fullscreen
@@ -2345,7 +2371,7 @@ class _TabletopSplitBody extends ConsumerWidget {
                           if (AndroidOutputSwitcher.isSupported)
                             IconButton(
                               key: const Key('expanded-player-output-switcher-btn'),
-                              tooltip: 'Output',
+                              tooltip: context.l10n.plrOutput,
                               onPressed: () {
                                 AppHaptics.light();
                                 unawaited(
@@ -2549,7 +2575,7 @@ class _CompactCoverBody extends ConsumerWidget {
                     ),
                   if (AndroidOutputSwitcher.isSupported)
                     IconButton(
-                      tooltip: 'Output',
+                      tooltip: context.l10n.plrOutput,
                       onPressed: () {
                         AppHaptics.light();
                         unawaited(
@@ -2680,7 +2706,7 @@ class _TrackMetaAndControls extends ConsumerWidget {
             ),
             Builder(
               builder: (btnCtx) => IconButton(
-                tooltip: 'More track options',
+                tooltip: context.l10n.plrMoreTrackOptions,
                 visualDensity: VisualDensity.compact,
                 onPressed: () {
                   final box = btnCtx.findRenderObject() as RenderBox?;
@@ -3156,7 +3182,7 @@ class _TrackStarButtonState extends ConsumerState<_TrackStarButton> {
       if (!mounted) return;
       setState(() => _starredOverride = current);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not update favorite: $e')),
+        SnackBar(content: Text(context.l10n.plrCouldNotUpdateFavorite('$e'))),
       );
     } finally {
       if (mounted) {
@@ -3170,7 +3196,9 @@ class _TrackStarButtonState extends ConsumerState<_TrackStarButton> {
     final c = context.colors;
     final isStarred = _starredOverride ?? widget.track.starred.isNotEmpty;
     return IconButton(
-      tooltip: isStarred ? 'Remove favorite' : 'Favorite track',
+      tooltip: isStarred
+          ? context.l10n.plrRemoveFavorite
+          : context.l10n.plrFavoriteTrack,
       visualDensity: VisualDensity.compact,
       onPressed: _toggle,
       icon: Icon(
@@ -3318,7 +3346,7 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
             thumbColor: dynAccent,
           ),
           child: Semantics(
-            label: 'Playback position',
+            label: context.l10n.plrPlaybackPosition,
             child: Slider(
               padding: EdgeInsets.zero,
               value: durSecs > 0 ? posSecs : 0,
@@ -3360,7 +3388,7 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
             ),
             if (retryAttempt > 0)
               Text(
-                'Retrying ($retryAttempt/3)…',
+                context.l10n.plrRetryingAttempt(retryAttempt),
                 style: TextStyle(fontSize: 11 * s, color: c.warn),
               )
             else if (!showAudioSpecs)
@@ -3553,34 +3581,36 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
 
     Future<void> pushQueueToServer() async {
       final messenger = ScaffoldMessenger.of(context);
+      final l10n = context.l10n;
       try {
         await ctrl.syncQueueToServer(force: true, throwOnError: true);
         messenger.showSnackBar(
-          const SnackBar(content: Text('Queue saved to server')),
+          SnackBar(content: Text(l10n.plrQueueSavedToServer)),
         );
       } catch (e) {
         messenger.showSnackBar(
-          SnackBar(content: Text('Failed to save queue: $e')),
+          SnackBar(content: Text(l10n.plrFailedSaveQueue('$e'))),
         );
       }
     }
 
     Future<void> pullQueueFromServer() async {
       final messenger = ScaffoldMessenger.of(context);
+      final l10n = context.l10n;
       try {
         final loaded = await ctrl.loadServerQueueFromServer(force: true);
         messenger.showSnackBar(
           SnackBar(
             content: Text(
               loaded
-                  ? 'Loaded queue from server'
-                  : 'Server queue is empty',
+                  ? l10n.plrLoadedQueueFromServer
+                  : l10n.plrServerQueueEmpty,
             ),
           ),
         );
       } catch (e) {
         messenger.showSnackBar(
-          SnackBar(content: Text('Failed to load queue: $e')),
+          SnackBar(content: Text(l10n.plrFailedLoadQueue('$e'))),
         );
       }
     }
@@ -3594,8 +3624,9 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
         showSaveAsPlaylistDialog(
           context,
           ref,
-          defaultName:
-              'Queue · ${DateTime.now().toIso8601String().substring(0, 10)}',
+          defaultName: context.l10n.plrQueueDateName(
+            DateTime.now().toIso8601String().substring(0, 10),
+          ),
           tracks: [for (final item in items) item.track],
         ),
       );
@@ -3633,7 +3664,9 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         runSpacing: 2,
                         children: [
                           Text(
-                            queue.shuffled ? 'Shuffled queue' : 'Play queue',
+                            queue.shuffled
+                                ? context.l10n.plrShuffledQueue
+                                : context.l10n.plrPlayQueue,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -3654,7 +3687,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
-                                'Instant mix added',
+                                context.l10n.plrInstantMixAdded,
                                 style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w600,
@@ -3707,8 +3740,8 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                             IconButton(
                               visualDensity: VisualDensity.compact,
                               tooltip: _filterOpen
-                                  ? 'Close filter'
-                                  : 'Filter queue',
+                                  ? context.l10n.plrCloseFilter
+                                  : context.l10n.plrFilterQueue,
                               onPressed: items.isEmpty && !_filterOpen
                                   ? null
                                   : _toggleFilter,
@@ -3723,8 +3756,8 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                             IconButton(
                               visualDensity: VisualDensity.compact,
                               tooltip: _downloadedOnly
-                                  ? 'Show all queue tracks'
-                                  : 'Downloaded only',
+                                  ? context.l10n.plrShowAllQueueTracks
+                                  : context.l10n.plrDownloadedOnly,
                               onPressed: items.isEmpty && !_downloadedOnly
                                   ? null
                                   : _toggleDownloadedOnly,
@@ -3738,7 +3771,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                           ],
                           if (compactHeader)
                             PopupMenuButton<String>(
-                              tooltip: 'Queue actions',
+                              tooltip: context.l10n.plrQueueActions,
                               padding: EdgeInsets.zero,
                               style: IconButton.styleFrom(
                                 visualDensity: VisualDensity.compact,
@@ -3793,8 +3826,8 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                                         ),
                                         title: Text(
                                           _filterOpen
-                                              ? 'Close filter'
-                                              : 'Filter queue',
+                                              ? context.l10n.plrCloseFilter
+                                              : context.l10n.plrFilterQueue,
                                         ),
                                       ),
                                     ),
@@ -3814,8 +3847,8 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                                         ),
                                         title: Text(
                                           _downloadedOnly
-                                              ? 'Show all queue tracks'
-                                              : 'Downloaded only',
+                                              ? context.l10n.plrShowAllQueueTracks
+                                              : context.l10n.plrDownloadedOnly,
                                         ),
                                       ),
                                     ),
@@ -3831,8 +3864,8 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                                         ),
                                         title: Text(
                                           autoExtend
-                                              ? 'Auto-extend queue: ON'
-                                              : 'Auto-extend queue: OFF',
+                                              ? context.l10n.plrAutoExtendQueueOn
+                                              : context.l10n.plrAutoExtendQueueOff,
                                         ),
                                       ),
                                     ),
@@ -3841,52 +3874,60 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                                   PopupMenuItem<String>(
                                     value: 'save_playlist',
                                     enabled: items.isNotEmpty,
-                                    child: const ListTile(
+                                    child: ListTile(
                                       dense: true,
                                       contentPadding: EdgeInsets.zero,
-                                      leading: Icon(
+                                      leading: const Icon(
                                         LucideIcons.listPlus,
                                         size: 16,
                                       ),
-                                      title: Text('Save queue as playlist'),
+                                      title: Text(
+                                        context.l10n.plrSaveQueueAsPlaylist,
+                                      ),
                                     ),
                                   ),
                                   PopupMenuItem<String>(
                                     value: 'push_server',
                                     enabled: items.isNotEmpty,
-                                    child: const ListTile(
+                                    child: ListTile(
                                       dense: true,
                                       contentPadding: EdgeInsets.zero,
-                                      leading: Icon(
+                                      leading: const Icon(
                                         LucideIcons.cloudUpload,
                                         size: 16,
                                       ),
-                                      title: Text('Save queue to server'),
+                                      title: Text(
+                                        context.l10n.plrSaveQueueToServer,
+                                      ),
                                     ),
                                   ),
-                                  const PopupMenuItem<String>(
+                                  PopupMenuItem<String>(
                                     value: 'pull_server',
                                     child: ListTile(
                                       dense: true,
                                       contentPadding: EdgeInsets.zero,
-                                      leading: Icon(
+                                      leading: const Icon(
                                         LucideIcons.cloudDownload,
                                         size: 16,
                                       ),
-                                      title: Text('Get queue from server'),
+                                      title: Text(
+                                        context.l10n.plrGetQueueFromServer,
+                                      ),
                                     ),
                                   ),
                                   if (hasUpNext)
-                                    const PopupMenuItem<String>(
+                                    PopupMenuItem<String>(
                                       value: 'clear_up_next',
                                       child: ListTile(
                                         dense: true,
                                         contentPadding: EdgeInsets.zero,
-                                        leading: Icon(
+                                        leading: const Icon(
                                           LucideIcons.trash2,
                                           size: 16,
                                         ),
-                                        title: Text('Clear up next'),
+                                        title: Text(
+                                          context.l10n.plrClearUpNext,
+                                        ),
                                       ),
                                     ),
                                 ];
@@ -3895,14 +3936,14 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                           else ...[
                             IconButton(
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Save queue as playlist',
+                              tooltip: context.l10n.plrSaveQueueAsPlaylist,
                               onPressed:
                                   items.isEmpty ? null : saveQueueAsPlaylist,
                               icon: const Icon(LucideIcons.listPlus, size: 16),
                             ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Save queue to server',
+                              tooltip: context.l10n.plrSaveQueueToServer,
                               onPressed:
                                   items.isEmpty ? null : pushQueueToServer,
                               icon: const Icon(
@@ -3912,7 +3953,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                             ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Get queue from server',
+                              tooltip: context.l10n.plrGetQueueFromServer,
                               onPressed: pullQueueFromServer,
                               icon: const Icon(
                                 LucideIcons.cloudDownload,
@@ -3933,12 +3974,12 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                                       ? MaterialTapTargetSize.padded
                                       : MaterialTapTargetSize.shrinkWrap,
                                 ),
-                                child: const Text('Clear up next'),
+                                child: Text(context.l10n.plrClearUpNext),
                               ),
                           ],
                           if (widget.onClose != null)
                             IconButton(
-                              tooltip: 'Close queue',
+                              tooltip: context.l10n.plrCloseQueue,
                               visualDensity: VisualDensity.compact,
                               onPressed: widget.onClose,
                               icon: const Icon(LucideIcons.x, size: 17),
@@ -3966,7 +4007,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         style: TextStyle(fontSize: 13, color: c.text),
                         decoration: InputDecoration(
                           isDense: true,
-                          hintText: 'Filter queue by title, artist, album…',
+                          hintText: context.l10n.plrFilterQueueHint,
                           hintStyle: TextStyle(fontSize: 12.5, color: c.dim),
                           prefixIcon: Icon(
                             LucideIcons.search,
@@ -4031,7 +4072,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                           color: _downloadedOnly ? c.accent : c.dim,
                         ),
                         label: Text(
-                          'Downloaded only',
+                          context.l10n.plrDownloadedOnly,
                           style: TextStyle(
                             fontSize: 12,
                             color: _downloadedOnly ? c.accent : c.text,
@@ -4080,7 +4121,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      'Building mix…',
+                      context.l10n.plrBuildingMix,
                       style: TextStyle(
                         fontSize: 12.5,
                         color: c.text.withValues(alpha: 0.78),
@@ -4110,10 +4151,12 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                     ? Center(
                         child: Text(
                           _downloadedOnly && !hasQuery
-                              ? 'No downloaded tracks in queue'
+                              ? context.l10n.plrNoDownloadedTracksInQueue
                               : (_downloadedOnly
-                                    ? 'No matching downloaded tracks in queue'
-                                    : 'No matching tracks in queue'),
+                                    ? context
+                                          .l10n
+                                          .plrNoMatchingDownloadedTracksInQueue
+                                    : context.l10n.plrNoMatchingTracksInQueue),
                           style: TextStyle(fontSize: 13, color: c.dim),
                         ),
                       )
@@ -4138,7 +4181,9 @@ class _AutoExtendToggleButton extends ConsumerWidget {
     );
     return IconButton(
       visualDensity: VisualDensity.compact,
-      tooltip: autoExtend ? 'Auto-extend queue: ON' : 'Auto-extend queue: OFF',
+      tooltip: autoExtend
+          ? context.l10n.plrAutoExtendQueueOn
+          : context.l10n.plrAutoExtendQueueOff,
       onPressed: () => ref
           .read(settingsProvider.notifier)
           .setAutoExtendEnabled(!autoExtend),
@@ -4235,16 +4280,20 @@ class _ModularBottomDrawerBar extends ConsumerWidget {
         drawerTheme?.pillColor ?? c.elevated.withValues(alpha: 0.55);
     final borderColor =
         drawerTheme?.borderColor ?? c.line.withValues(alpha: 0.45);
-    final nextTitle = ref.watch(
+    final nextInfo = ref.watch(
       playbackProvider.select((s) {
         final q = s.queue;
         final nextIdx = q.currentIndex + 1;
         if (nextIdx >= 0 && nextIdx < q.items.length) {
-          return q.items[nextIdx].track.title;
+          return (title: q.items[nextIdx].track.title, count: q.items.length);
         }
-        return q.items.isEmpty ? null : '${q.items.length} in queue';
+        return (title: null, count: q.items.length);
       }),
     );
+    final nextTitle = nextInfo.title ??
+        (nextInfo.count == 0
+            ? null
+            : context.l10n.plrCountInQueue(nextInfo.count));
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -4283,7 +4332,9 @@ class _ModularBottomDrawerBar extends ConsumerWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    nextTitle == null ? 'Up Next' : 'Up Next · $nextTitle',
+                    nextTitle == null
+                        ? context.l10n.plrUpNextTitle
+                        : context.l10n.plrUpNextTrack(nextTitle),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -4600,7 +4651,7 @@ class _WideDockedSpecsBody extends ConsumerWidget {
                             ),
                             Builder(
                               builder: (btnCtx) => IconButton(
-                                tooltip: 'More track options',
+                                tooltip: context.l10n.plrMoreTrackOptions,
                                 visualDensity: VisualDensity.compact,
                                 onPressed: () {
                                   final box =
@@ -4870,7 +4921,7 @@ class _CompactDockedSpecsBody extends ConsumerWidget {
                   ),
                   Builder(
                     builder: (btnCtx) => IconButton(
-                      tooltip: 'More track options',
+                      tooltip: context.l10n.plrMoreTrackOptions,
                       visualDensity: VisualDensity.compact,
                       onPressed: () {
                         final box = btnCtx.findRenderObject() as RenderBox?;
@@ -5218,7 +5269,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                           ],
                           if (AndroidOutputSwitcher.isSupported) ...[
                             IconButton(
-                              tooltip: 'Output',
+                              tooltip: context.l10n.plrOutput,
                               visualDensity: iconDensity,
                               onPressed: () {
                                 AppHaptics.light();
@@ -5306,7 +5357,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                             children: [
                               if (AndroidOutputSwitcher.isSupported)
                                 IconButton(
-                                  tooltip: 'Output',
+                                  tooltip: context.l10n.plrOutput,
                                   visualDensity: iconDensity,
                                   onPressed: () {
                                     AppHaptics.light();
@@ -5408,14 +5459,14 @@ class _AbLoopPillButton extends StatelessWidget {
       final range =
           '${_formatAbTimestamp(start!)}–${_formatAbTimestamp(end!)}';
       label = compact ? 'A↔B' : 'A↔B $range';
-      tooltip = 'A-B Loop active ($range) · Tap to clear';
+      tooltip = context.l10n.plrAbLoopActiveTooltip(range);
     } else if (hasStart) {
       final aStr = _formatAbTimestamp(start!);
       label = compact ? 'A…' : 'A $aStr…';
-      tooltip = 'Point A set at $aStr · Tap to set B, long-press to clear';
+      tooltip = context.l10n.plrAbLoopPointASetTooltip(aStr);
     } else {
       label = 'A-B';
-      tooltip = 'A-B Loop · Tap to set point A';
+      tooltip = context.l10n.plrAbLoopIdleTooltip;
     }
 
     return Tooltip(
@@ -5487,8 +5538,8 @@ class _SpeedPillButton extends StatelessWidget {
     final isCustom = !lockedBySession && (speed - 1.0).abs() > 0.01;
     return Tooltip(
       message: lockedBySession
-          ? 'Locked to 1.0× during multi-device session'
-          : 'Playback speed (${formatPlaybackSpeed(speed)})',
+          ? context.l10n.plrSpeedLockedSession
+          : context.l10n.plrPlaybackSpeedValue(formatPlaybackSpeed(speed)),
       child: Material(
         color: isCustom
             ? accentColor.withValues(alpha: 0.18)
@@ -5561,7 +5612,7 @@ class _SleepTimerButton extends StatelessWidget {
     final s = AppScale.of(context);
     if (!isActive) {
       return IconButton(
-        tooltip: 'Sleep timer & playback speed',
+        tooltip: context.l10n.plrSleepTimerAndSpeed,
         constraints: compact
             ? const BoxConstraints(minWidth: 36, minHeight: 36)
             : null,
@@ -5693,7 +5744,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
                 Icon(LucideIcons.gauge, size: 18, color: c.accent),
                 const SizedBox(width: 8),
                 Text(
-                  'Playback Speed',
+                  context.l10n.plrPlaybackSpeedHeading,
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
@@ -5751,7 +5802,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'Locked to 1.0× during multi-device session',
+                      context.l10n.plrSpeedLockedSession,
                       style: TextStyle(
                         fontSize: 12,
                         color: c.dim,
@@ -5842,7 +5893,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
                 ),
                 for (final dur in SleepTimer.presets)
                   _SheetOptionChip(
-                    label: '${dur.inMinutes} min',
+                    label: context.l10n.plrMinutesShort(dur.inMinutes),
                     selected:
                         sleepTimer.isTimed && sleepTimer.totalDuration == dur,
                     onTap: () {
@@ -5851,7 +5902,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
                     },
                   ),
                 _SheetOptionChip(
-                  label: 'End of track',
+                  label: context.l10n.plrEndOfTrack,
                   selected: sleepTimer.endOfTrack,
                   onTap: () {
                     AppHaptics.selection();

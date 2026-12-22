@@ -69,7 +69,7 @@ class _PlayerLayoutsSettingsSectionState
     await showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
-      barrierLabel: 'Dismiss layout preview',
+      barrierLabel: context.l10n.setBDismissLayoutPreview,
       barrierColor: Colors.black.withValues(alpha: 0.72),
       transitionDuration: const Duration(milliseconds: 200),
       pageBuilder: (dialogContext, _, _) => _LayoutLivePreviewOverlay(
@@ -111,12 +111,13 @@ class _PlayerLayoutsSettingsSectionState
   }
 
   void _restoreDefaults(BuildContext context) {
+    final l10n = context.l10n;
     final restored = ref
         .read(workspaceLayoutProvider.notifier)
         .restoreDefaultPresets();
     final message = restored > 0
-        ? 'Restored $restored default layout${restored == 1 ? '' : 's'}'
-        : 'All default layouts are already present';
+        ? l10n.setBRestoredDefaultLayouts(restored)
+        : l10n.setBAllDefaultLayoutsPresent;
     ScaffoldMessenger.maybeOf(context)
       ?..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -144,7 +145,7 @@ class _PlayerLayoutsSettingsSectionState
           ScaffoldMessenger.maybeOf(context)
             ?..hideCurrentSnackBar()
             ..showSnackBar(
-              SnackBar(content: Text('Duplicated as "${dup.name}"')),
+              SnackBar(content: Text(context.l10n.setBDuplicatedAs(dup.name))),
             );
         }
       case _LayoutCardAction.exportShare:
@@ -166,14 +167,15 @@ class _PlayerLayoutsSettingsSectionState
           }
         }
         if (context.mounted) {
+          final l10n = context.l10n;
           final messenger = ScaffoldMessenger.maybeOf(context);
           messenger
             ?..hideCurrentSnackBar()
             ..showSnackBar(
               SnackBar(
-                content: Text('Deleted "${preset.name}"'),
+                content: Text(l10n.setBDeletedPreset(preset.name)),
                 action: SnackBarAction(
-                  label: 'Undo',
+                  label: l10n.detailUndo,
                   onPressed: () {
                     final restored = ref
                         .read(workspaceLayoutProvider.notifier)
@@ -247,14 +249,15 @@ class _PlayerLayoutsSettingsSectionState
               const SizedBox(height: AppTokens.spaceMd),
               _SectionHeader(
                 title: l10n.settingsLayoutsTitle,
-                subtitle:
-                    'Tap a layout to activate it, or edit for ${selectedBucket.aspectRatioLabel} (${selectedBucket.label}).',
+                subtitle: l10n.setBLayoutsSectionSubtitle(
+                  selectedBucket.aspectRatioLabel,
+                  selectedBucket.localizedLabel(l10n),
+                ),
               ),
               const SizedBox(height: AppTokens.spaceSm),
               if (primaryLayouts.isEmpty)
                 _EmptyLayoutsCard(
-                  message:
-                      'No layouts yet. Create a new layout or restore the pre-installed defaults.',
+                  message: l10n.setBNoLayoutsEmpty,
                   onRestore: () => _restoreDefaults(context),
                 )
               else
@@ -303,7 +306,7 @@ class _PlayerLayoutsSettingsSectionState
                     ),
                   ),
                   icon: const Icon(LucideIcons.plus, size: 14),
-                  label: const Text('New sub-layout'),
+                  label: Text(l10n.setBNewSubLayoutButton),
                 ),
               ),
               const SizedBox(height: AppTokens.spaceSm),
@@ -314,7 +317,7 @@ class _PlayerLayoutsSettingsSectionState
                     vertical: 8,
                   ),
                   child: Text(
-                    'No sub-layouts yet. Prefix a layout name with "_" to create a helper view for Layout Buttons.',
+                    l10n.setBNoSubLayoutsEmpty,
                     style: TextStyle(color: c.dim, fontSize: 12.5),
                   ),
                 )
@@ -439,7 +442,7 @@ class _PlayerLayoutsSettingsSectionState
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Visualizer style, band count, color mode, and physics are now customized per layout — open any layout in the Layout Editor and select a Visualizer tile.',
+                      l10n.setBVisualizerPerLayoutHint,
                       style: TextStyle(color: c.dim, fontSize: 12, height: 1.35),
                     ),
                   ),
@@ -477,9 +480,14 @@ class _AspectRatioSwitcherBar extends StatelessWidget {
             builder: (context) {
               final selected = bucket == selectedBucket;
               final isDevice = bucket == deviceBucket;
+              final bucketLabel = bucket.localizedLabel(context.l10n);
               return Tooltip(
-                message:
-                    '${bucket.aspectRatioLabel} ${bucket.label}${isDevice ? ' (Current)' : ''}',
+                message: isDevice
+                    ? context.l10n.setBAspectRatioCurrentTooltip(
+                        bucket.aspectRatioLabel,
+                        bucketLabel,
+                      )
+                    : '${bucket.aspectRatioLabel} $bucketLabel',
                 child: Material(
                   key: Key('layout-aspect-pill-${bucket.id}'),
                   color: selected ? c.accentDim : c.card,
@@ -524,7 +532,7 @@ class _AspectRatioSwitcherBar extends StatelessWidget {
                           ),
                           const SizedBox(width: 5),
                           Text(
-                            bucket.label,
+                            bucketLabel,
                             style: TextStyle(
                               color: selected
                                   ? c.accent.withValues(alpha: 0.85)
@@ -559,6 +567,7 @@ class _TopActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final compactStyle = ButtonStyle(
       visualDensity: VisualDensity.compact,
       padding: const WidgetStatePropertyAll(
@@ -574,19 +583,19 @@ class _TopActionBar extends StatelessWidget {
           style: compactStyle,
           onPressed: onNewLayout,
           icon: const Icon(LucideIcons.plus, size: 15),
-          label: const Text('New'),
+          label: Text(l10n.setBLayoutNew),
         ),
         OutlinedButton.icon(
           style: compactStyle,
           onPressed: onImportExport,
           icon: const Icon(LucideIcons.clipboardCopy, size: 14),
-          label: const Text('Import / Export'),
+          label: Text(l10n.setBImportExport),
         ),
         TextButton.icon(
           style: compactStyle,
           onPressed: onRestoreDefaults,
           icon: const Icon(LucideIcons.rotateCcw, size: 14),
-          label: const Text('Restore defaults'),
+          label: Text(l10n.setBRestoreDefaults),
         ),
       ],
     );
@@ -669,7 +678,7 @@ class _EmptyLayoutsCard extends StatelessWidget {
             ),
             onPressed: onRestore,
             icon: const Icon(LucideIcons.rotateCcw, size: 14),
-            label: const Text('Restore defaults'),
+            label: Text(context.l10n.setBRestoreDefaults),
           ),
         ],
       ),
@@ -831,7 +840,7 @@ class _CompactLayoutRow extends StatelessWidget {
                         if (isActive) ...[
                           const SizedBox(width: 6),
                           _StatusBadge(
-                            label: 'Active',
+                            label: l10n.setBActiveBadge,
                             background: c.accentDim,
                             foreground: c.accent,
                             border: c.accentLine,
@@ -863,7 +872,7 @@ class _CompactLayoutRow extends StatelessWidget {
                         ],
                         Expanded(
                           child: Text(
-                            '$tileCount ${tileCount == 1 ? 'tile' : 'tiles'} · ${bucketLayout.aspectLabel(bucket)} · ${preset.style.summaryLabel}',
+                            '${l10n.setBLayoutTileCount(tileCount)} · ${bucketLayout.aspectLabel(bucket)} · ${preset.style.localizedSummaryLabel(l10n)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: c.dim, fontSize: 12),
@@ -900,33 +909,33 @@ class _CompactLayoutRow extends StatelessWidget {
                 color: c.elevated,
                 onSelected: onAction,
                 itemBuilder: (_) => [
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: _LayoutCardAction.rename,
                     child: Row(
                       children: [
-                        Icon(LucideIcons.type, size: 15),
-                        SizedBox(width: 8),
-                        Text('Rename'),
+                        const Icon(LucideIcons.type, size: 15),
+                        const SizedBox(width: 8),
+                        Text(l10n.setBRename),
                       ],
                     ),
                   ),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: _LayoutCardAction.duplicate,
                     child: Row(
                       children: [
-                        Icon(LucideIcons.files, size: 15),
-                        SizedBox(width: 8),
-                        Text('Duplicate'),
+                        const Icon(LucideIcons.files, size: 15),
+                        const SizedBox(width: 8),
+                        Text(l10n.setBDuplicate),
                       ],
                     ),
                   ),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: _LayoutCardAction.exportShare,
                     child: Row(
                       children: [
-                        Icon(LucideIcons.share2, size: 15),
-                        SizedBox(width: 8),
-                        Text('Export / Share'),
+                        const Icon(LucideIcons.share2, size: 15),
+                        const SizedBox(width: 8),
+                        Text(l10n.setBExportShare),
                       ],
                     ),
                   ),
@@ -1029,11 +1038,14 @@ class _NewLayoutDialogState extends State<_NewLayoutDialog> {
   }
 
   void _submit() {
+    final l10n = context.l10n;
     final raw = _ctrl.text.trim();
     final isSub = _isSubLayout || isSubLayoutName(raw);
     Navigator.of(context).pop(
       _NewLayoutResult(
-        name: raw.isEmpty ? (isSub ? '_New Layout' : 'New Layout') : raw,
+        name: raw.isEmpty
+            ? (isSub ? '_${l10n.setBNewLayoutTitle}' : l10n.setBNewLayoutTitle)
+            : raw,
         isSubLayout: isSub,
         copyCurrent: _copyCurrent,
       ),
@@ -1046,7 +1058,9 @@ class _NewLayoutDialogState extends State<_NewLayoutDialog> {
     final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: Text(_isSubLayout ? 'New Sub-layout' : 'New Layout'),
+      title: Text(
+        _isSubLayout ? l10n.setBNewSubLayoutTitle : l10n.setBNewLayoutTitle,
+      ),
       content: SizedBox(
         width: 360,
         child: Column(
@@ -1058,7 +1072,9 @@ class _NewLayoutDialogState extends State<_NewLayoutDialog> {
               autofocus: true,
               decoration: InputDecoration(
                 labelText: l10n.settingsLayoutName,
-                hintText: _isSubLayout ? 'Lyrics View' : 'My Studio',
+                hintText: _isSubLayout
+                    ? l10n.setBLayoutHintLyricsView
+                    : l10n.setBLayoutHintMyStudio,
                 prefixText: _isSubLayout ? '_' : null,
               ),
               onSubmitted: (_) => _submit(),
@@ -1066,14 +1082,14 @@ class _NewLayoutDialogState extends State<_NewLayoutDialog> {
             const SizedBox(height: AppTokens.spaceMd),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Sub-layout (_)'),
+              title: Text(l10n.setBSubLayoutToggleTitle),
               subtitle: Text(l10n.settingsSubLayoutsSubtitle),
               value: _isSubLayout,
               onChanged: (v) => setState(() => _isSubLayout = v),
             ),
             const SizedBox(height: AppTokens.spaceSm),
             Text(
-              'Start from',
+              l10n.setBStartFrom,
               style: TextStyle(
                 color: c.dim,
                 fontSize: 12,
@@ -1083,9 +1099,15 @@ class _NewLayoutDialogState extends State<_NewLayoutDialog> {
             const SizedBox(height: 6),
             SegmentedButton<bool>(
               showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: false, label: Text('Blank')),
-                ButtonSegment(value: true, label: Text('Copy current')),
+              segments: [
+                ButtonSegment(
+                  value: false,
+                  label: Text(l10n.setBLayoutStartBlank),
+                ),
+                ButtonSegment(
+                  value: true,
+                  label: Text(l10n.setBLayoutStartCopyCurrent),
+                ),
               ],
               selected: {_copyCurrent},
               onSelectionChanged: (sel) =>
@@ -1160,7 +1182,7 @@ class _RenameLayoutDialogState extends State<_RenameLayoutDialog> {
     final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: context.colors.elevated,
-      title: const Text('Rename Layout'),
+      title: Text(l10n.setBRenameLayoutTitle),
       content: SizedBox(
         width: 340,
         child: Column(
@@ -1179,10 +1201,8 @@ class _RenameLayoutDialogState extends State<_RenameLayoutDialog> {
             const SizedBox(height: AppTokens.spaceSm),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Sub-layout (_)'),
-              subtitle: const Text(
-                'Group under Sub-layouts for Layout Buttons',
-              ),
+              title: Text(l10n.setBSubLayoutToggleTitle),
+              subtitle: Text(l10n.setBRenameSubLayoutSubtitle),
               value: _isSubLayout,
               onChanged: (v) => setState(() => _isSubLayout = v),
             ),
@@ -1196,7 +1216,7 @@ class _RenameLayoutDialogState extends State<_RenameLayoutDialog> {
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('Rename'),
+          child: Text(l10n.setBRename),
         ),
       ],
     );
@@ -1310,7 +1330,8 @@ class _LayoutLivePreviewOverlayState
 
     final displayName = inSubLayout
         ? (wsState.savedPresetById(effectiveLayoutId)?.name ??
-              WorkspacePreset.tryFromId(effectiveLayoutId)?.label ??
+              WorkspacePreset.tryFromId(effectiveLayoutId)
+                  ?.localizedLabel(l10n) ??
               currentPreset.name)
         : currentPreset.name;
 
@@ -1462,7 +1483,7 @@ class _LayoutLivePreviewOverlayState
                                           horizontal: 4,
                                         ),
                                         child: Text(
-                                          'Preview · $displayName',
+                                          l10n.setBPreviewName(displayName),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -1494,7 +1515,7 @@ class _LayoutLivePreviewOverlayState
                                             ),
                                           ),
                                           child: Text(
-                                            'Active',
+                                            l10n.setBActiveBadge,
                                             style: TextStyle(
                                               color: c.accent,
                                               fontSize: 11.5,
@@ -1519,7 +1540,7 @@ class _LayoutLivePreviewOverlayState
                                             ),
                                           ),
                                           onPressed: _applyCurrentPreset,
-                                          child: const Text('Use Layout'),
+                                          child: Text(l10n.setBUseLayout),
                                         ),
                                       const SizedBox(width: 4),
                                     ],

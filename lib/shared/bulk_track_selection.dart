@@ -14,6 +14,7 @@ import '../core/theme/tokens.dart';
 import '../core/theme/widgets.dart';
 import '../features/player/player_widgets.dart';
 import '../features/playlists/playlist_dialogs.dart';
+import '../l10n/l10n.dart';
 
 typedef TrackKeyBuilder = String Function(Track track, int index);
 
@@ -330,7 +331,7 @@ class BulkSelectToggleButton extends StatelessWidget {
             size: 14,
           ),
           label: Text(
-            active ? 'Done' : 'Select',
+            active ? context.l10n.commonDone : context.l10n.miscSelect,
             style: const TextStyle(fontSize: 12),
           ),
         );
@@ -387,19 +388,20 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
       ref.invalidate(starredProvider);
       ref.invalidate(libraryOverviewProvider);
       if (!mounted) return;
+      final l10n = context.l10n;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             star
-                ? 'Added $updated ${updated == 1 ? 'track' : 'tracks'} to Favorites.'
-                : 'Removed $updated ${updated == 1 ? 'track' : 'tracks'} from Favorites.',
+                ? l10n.miscBulkAddedToFavorites(updated)
+                : l10n.miscBulkRemovedFromFavorites(updated),
           ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not update favorites: $e')),
+        SnackBar(content: Text(context.l10n.miscCouldNotUpdateFavorites('$e'))),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -409,6 +411,7 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hasAccount = ref.watch(subsonicClientProvider) != null;
     final starredIds = ref.watch(
       starredProvider.select(
@@ -469,7 +472,7 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '$count selected',
+                        l10n.miscSelectedCount(count),
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -494,7 +497,9 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
                             : LucideIcons.checkCheck,
                         size: 14,
                       ),
-                      label: Text(allSelected ? 'None' : 'Select All'),
+                      label: Text(
+                        allSelected ? l10n.commonNone : l10n.miscSelectAll,
+                      ),
                     ),
                     FilledButton.tonalIcon(
                       onPressed: count == 0 || _busy
@@ -505,13 +510,13 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    'Playing $count ${count == 1 ? 'track' : 'tracks'} next.',
+                                    context.l10n.miscBulkPlayingNext(count),
                                   ),
                                 ),
                               );
                             },
                       icon: const Icon(LucideIcons.listStart, size: 14),
-                      label: const Text('Play Next'),
+                      label: Text(l10n.miscPlayNextTitle),
                     ),
                     FilledButton.tonalIcon(
                       onPressed: count == 0 || _busy
@@ -522,13 +527,13 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    'Added $count ${count == 1 ? 'track' : 'tracks'} to queue.',
+                                    context.l10n.miscBulkAddedToQueue(count),
                                   ),
                                 ),
                               );
                             },
                       icon: const Icon(LucideIcons.listPlus, size: 14),
-                      label: const Text('Add to Queue'),
+                      label: Text(l10n.miscAddToQueueTitle),
                     ),
                     if (hasAccount)
                       OutlinedButton.icon(
@@ -538,10 +543,10 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
                                 context,
                                 ref,
                                 songIds: [for (final t in selected) t.id],
-                                itemLabel: '$count tracks',
+                                itemLabel: l10n.miscTracksCountRaw(count),
                               ),
                         icon: const Icon(LucideIcons.listMusic, size: 14),
-                        label: const Text('Add to Playlist'),
+                        label: Text(l10n.miscAddToPlaylistTitle),
                       ),
                     if (hasAccount && DownloadStorage.isSupported)
                       OutlinedButton.icon(
@@ -555,13 +560,15 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      'Queued $count ${count == 1 ? 'track' : 'tracks'} for download.',
+                                      context.l10n.miscBulkQueuedForDownload(
+                                        count,
+                                      ),
                                     ),
                                   ),
                                 );
                               },
                         icon: const Icon(LucideIcons.download, size: 14),
-                        label: const Text('Download'),
+                        label: Text(l10n.commonDownload),
                       ),
                     if (hasAccount)
                       OutlinedButton.icon(
@@ -573,7 +580,9 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
                           size: 15,
                           color: allStarred ? c.accent : null,
                         ),
-                        label: Text(allStarred ? 'Unstar' : 'Star'),
+                        label: Text(
+                          allStarred ? l10n.miscUnstar : l10n.miscStar,
+                        ),
                       ),
                     if (hasAccount && widget.onRemoveFromPlaylist != null)
                       OutlinedButton.icon(
@@ -595,10 +604,10 @@ class _BulkTrackActionBarState extends ConsumerState<BulkTrackActionBar> {
                           side: BorderSide(color: c.err.withValues(alpha: 0.45)),
                         ),
                         icon: const Icon(LucideIcons.trash2, size: 14),
-                        label: const Text('Remove'),
+                        label: Text(l10n.commonRemove),
                       ),
                     IconButton(
-                      tooltip: 'Clear selection',
+                      tooltip: l10n.miscClearSelection,
                       onPressed: _busy ? null : widget.controller.clear,
                       icon: const Icon(LucideIcons.x, size: 16),
                     ),

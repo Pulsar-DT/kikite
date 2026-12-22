@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../../l10n/l10n.dart';
 import '../api/subsonic_models.dart';
 
 /// User-selected streaming quality preset.
@@ -48,6 +49,20 @@ enum AudioQualityPreset {
   final String subtitle;
   final int? maxBitRate;
   final String format;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    AudioQualityPreset.max => l10n.miscQualityMaxLabel,
+    AudioQualityPreset.mp3_320 => l10n.miscQualityHighMp3Label,
+    AudioQualityPreset.opus192 => l10n.miscQualityBalancedOpusLabel,
+    AudioQualityPreset.mp3_192 => l10n.miscQualityDataSaverMp3Label,
+  };
+
+  String localizedSubtitle(AppLocalizations l10n) => switch (this) {
+    AudioQualityPreset.max => l10n.miscQualityMaxSubtitle,
+    AudioQualityPreset.mp3_320 => l10n.miscQualityHighMp3Subtitle,
+    AudioQualityPreset.opus192 => l10n.miscQualityBalancedOpusSubtitle,
+    AudioQualityPreset.mp3_192 => l10n.miscQualityDataSaverMp3Subtitle,
+  };
 
   static AudioQualityPreset fromId(String? id) {
     if (id == 'aac_256') return AudioQualityPreset.mp3_320;
@@ -152,6 +167,36 @@ enum DownloadFormatPreset {
   final String? format;
   final int? maxBitRate;
 
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    DownloadFormatPreset.sameAsStreaming =>
+      l10n.miscDownloadFormatSameAsStreaming,
+    DownloadFormatPreset.original => l10n.miscDownloadFormatOriginal,
+    DownloadFormatPreset.flac => l10n.miscDownloadFormatFlac,
+    DownloadFormatPreset.opus256 => l10n.miscDownloadFormatOpus256,
+    DownloadFormatPreset.opus192 => l10n.miscDownloadFormatOpus192,
+    DownloadFormatPreset.opus128 => l10n.miscDownloadFormatOpus128,
+    DownloadFormatPreset.aac256 => l10n.miscDownloadFormatAac256,
+    DownloadFormatPreset.aac192 => l10n.miscDownloadFormatAac192,
+    DownloadFormatPreset.mp3_320 => l10n.miscDownloadFormatMp3Kbps320,
+    DownloadFormatPreset.mp3_192 => l10n.miscDownloadFormatMp3Kbps192,
+    DownloadFormatPreset.mp3_128 => l10n.miscDownloadFormatMp3Kbps128,
+  };
+
+  String localizedSubtitle(AppLocalizations l10n) => switch (this) {
+    DownloadFormatPreset.sameAsStreaming =>
+      l10n.miscDownloadFormatSameAsStreamingSubtitle,
+    DownloadFormatPreset.original => l10n.miscDownloadFormatOriginalSubtitle,
+    DownloadFormatPreset.flac => l10n.miscDownloadFormatFlacSubtitle,
+    DownloadFormatPreset.opus256 => l10n.miscDownloadFormatOpus256Subtitle,
+    DownloadFormatPreset.opus192 => l10n.miscDownloadFormatOpus192Subtitle,
+    DownloadFormatPreset.opus128 => l10n.miscDownloadFormatOpus128Subtitle,
+    DownloadFormatPreset.aac256 => l10n.miscDownloadFormatAac256Subtitle,
+    DownloadFormatPreset.aac192 => l10n.miscDownloadFormatAac192Subtitle,
+    DownloadFormatPreset.mp3_320 => l10n.miscDownloadFormatMp3Kbps320Subtitle,
+    DownloadFormatPreset.mp3_192 => l10n.miscDownloadFormatMp3Kbps192Subtitle,
+    DownloadFormatPreset.mp3_128 => l10n.miscDownloadFormatMp3Kbps128Subtitle,
+  };
+
   /// Converts a non-original transcode preset to a [TranscodeProfileSelection]
   /// so [DownloadManager] encodes and requests the exact format + bitrate.
   /// Returns `null` for [sameAsStreaming] and [original].
@@ -194,6 +239,14 @@ class TranscodeProfileSelection {
       ? 'Server transcode profile ($bitRate kbps ${format.toUpperCase()})'
       : 'Server transcode profile (${format.toUpperCase()})';
 
+  String localizedLabel(AppLocalizations l10n) => bitRate > 0
+      ? l10n.miscTranscodeProfileLabelBitrate(format.toUpperCase(), bitRate)
+      : l10n.miscTranscodeProfileLabelLossless(format.toUpperCase());
+
+  String localizedSubtitle(AppLocalizations l10n) => bitRate > 0
+      ? l10n.miscTranscodeProfileSubtitleBitrate(bitRate, format.toUpperCase())
+      : l10n.miscTranscodeProfileSubtitleLossless(format.toUpperCase());
+
   String encode() => '$id|$format|$bitRate';
 
   static TranscodeProfileSelection? tryDecode(String? raw) {
@@ -235,6 +288,13 @@ enum ReplayGainMode {
 
   final String id;
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    ReplayGainMode.off => l10n.ambienceOff,
+    ReplayGainMode.track => l10n.tagEditorTrack,
+    ReplayGainMode.album => l10n.librarySortAlbum,
+    ReplayGainMode.auto => l10n.commonAuto,
+  };
 
   static ReplayGainMode fromId(String? id) {
     for (final mode in values) {
@@ -373,6 +433,12 @@ enum NetworkCondition {
   const NetworkCondition(this.id, this.label);
   final String id;
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    NetworkCondition.wifi => l10n.miscNetworkWifiEthernet,
+    NetworkCondition.cellular => l10n.miscNetworkMobileData,
+    NetworkCondition.offline => l10n.commonOffline,
+  };
 
   bool get isOffline => this == NetworkCondition.offline;
 

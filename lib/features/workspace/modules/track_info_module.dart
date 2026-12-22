@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -25,12 +26,20 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
   final WorkspaceTile tile;
   final WorkspaceTileColors tileColors;
 
-  String _resolveHeaderSubtitle(String raw, String album, String artist) {
+  String _resolveHeaderSubtitle(
+    AppLocalizations l10n,
+    String raw,
+    String album,
+    String artist,
+  ) {
     switch (raw) {
       case '':
         return '';
       case 'now_playing':
-        return 'NOW PLAYING';
+      case 'NOW PLAYING':
+        return l10n.wsHeaderNowPlaying;
+      case 'PLAYING FROM ALBUM':
+        return l10n.wsHeaderPlayingFromAlbum;
       case 'album':
         return album.toUpperCase();
       case 'artist':
@@ -42,6 +51,7 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final pb = ref.watch(playbackProvider);
     final track = pb.currentTrack;
 
@@ -74,7 +84,7 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: Text(
-                'Nothing playing',
+                l10n.playerNothingPlaying,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: textAlign,
@@ -88,6 +98,7 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
         }
 
         final headerLabel = _resolveHeaderSubtitle(
+          l10n,
           tile.headerSubtitle,
           track.album,
           track.formattedArtist,
@@ -316,8 +327,8 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
                         height: btnSize,
                         child: IconButton(
                           tooltip: isStarred
-                              ? 'Remove favorite'
-                              : 'Favorite track',
+                              ? l10n.wsRemoveFavorite
+                              : l10n.wsFavoriteTrack,
                           padding: EdgeInsets.zero,
                           visualDensity: VisualDensity.compact,
                           onPressed: () => unawaited(
@@ -339,7 +350,7 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
                           width: btnSize,
                           height: btnSize,
                           child: Tooltip(
-                            message: 'More track options',
+                            message: l10n.wsMoreTrackOptions,
                             child: GestureDetector(
                               onTapUp: (details) => unawaited(
                                 showTrackContextMenuAt(

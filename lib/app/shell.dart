@@ -444,8 +444,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   String _mobileTitle(AppLocalizations l10n) {
     if (_path.startsWith('/album/')) return l10n.librarySortAlbum;
     if (_path.startsWith('/artist/')) return l10n.librarySortArtist;
-    if (_path.startsWith('/playlist/')) return 'Playlist';
-    if (_path.startsWith('/quick-pick/')) return 'Quick Pick';
+    if (_path.startsWith('/playlist/')) return l10n.miscPlaylist;
+    if (_path.startsWith('/quick-pick/')) return l10n.miscQuickPick;
     if (_path.startsWith('/share/')) return l10n.commonShare;
     if (_path == '/stats' || _path.startsWith('/stats/')) {
       return l10n.navListeningStats;
@@ -740,8 +740,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                 sessionHighlight: sessionInfo.highlight,
                 sessionTooltip:
                     sessionInfo.isRemote && sessionInfo.remoteName != null
-                        ? 'Controlling ${sessionInfo.remoteName}'
-                        : 'Listening session',
+                        ? l10n.miscControllingRemote(sessionInfo.remoteName!)
+                        : l10n.sessionTitle,
                 castSupported: castInfo.supported,
                 castConnected: castInfo.connected,
                 activeServer: srvInfo.activeServer,
@@ -777,10 +777,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                     final maxWithCollapsedSidebar = width - 82.0 - 420.0 - 6.0;
                     if (maxWithCollapsedSidebar < 280.0) {
                       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Window is too narrow to dock the Queue & Lyrics panel.',
-                          ),
+                        SnackBar(
+                          content: Text(l10n.miscWindowTooNarrowForPanel),
                         ),
                       );
                       return;
@@ -878,7 +876,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                     backgroundColor: c.elevated,
                     side: BorderSide(color: c.line),
                     label: Text(
-                      'Scanning',
+                      l10n.miscScanning,
                       style: TextStyle(fontSize: 11, color: c.warn),
                     ),
                   ),
@@ -898,8 +896,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                 IconButton(
                   tooltip:
                       sessionInfo.isRemote && sessionInfo.remoteName != null
-                      ? 'Controlling ${sessionInfo.remoteName}'
-                      : 'Listening session',
+                      ? l10n.miscControllingRemote(sessionInfo.remoteName!)
+                      : l10n.sessionTitle,
                   onPressed: () => unawaited(showSessionsSheet(context, ref)),
                   icon: Icon(
                     LucideIcons.monitorSpeaker,
@@ -910,8 +908,8 @@ class _AppShellState extends ConsumerState<AppShell> {
               if (castInfo.supported)
                 IconButton(
                   tooltip: castInfo.connected && castInfo.deviceName != null
-                      ? 'Casting to ${castInfo.deviceName}'
-                      : 'Cast to device',
+                      ? l10n.miscCastingToDevice(castInfo.deviceName!)
+                      : l10n.miscCastToDevice,
                   onPressed: () => unawaited(showCastSheet(context, ref)),
                   icon: Icon(
                     LucideIcons.cast,
@@ -922,7 +920,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   ),
                 ),
               PopupMenuButton<String>(
-                tooltip: 'More actions',
+                tooltip: l10n.miscMoreActions,
                 icon: const Icon(LucideIcons.ellipsisVertical, size: 20),
                 onSelected: (value) {
                   switch (value) {
@@ -948,7 +946,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                               size: 18,
                             ),
                           const SizedBox(width: 10),
-                          const Text('Switch server'),
+                          Text(l10n.miscSwitchServer),
                         ],
                       ),
                     ),
@@ -969,8 +967,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                           Text(
                             sessionInfo.isRemote &&
                                     sessionInfo.remoteName != null
-                                ? 'Controlling ${sessionInfo.remoteName}'
-                                : 'Listening session',
+                                ? l10n.miscControllingRemote(
+                                    sessionInfo.remoteName!,
+                                  )
+                                : l10n.sessionTitle,
                           ),
                         ],
                       ),
@@ -990,7 +990,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             ] else ...[
               if (hasAccount && !_isDetailRoute && !serverLocked)
                 IconButton(
-                  tooltip: 'Switch server',
+                  tooltip: l10n.miscSwitchServer,
                   onPressed: () => context.push('/auth'),
                   icon: isLocal
                       ? const Icon(LucideIcons.folderOpen, size: 19)
@@ -1004,8 +1004,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                 IconButton(
                   tooltip:
                       sessionInfo.isRemote && sessionInfo.remoteName != null
-                      ? 'Controlling ${sessionInfo.remoteName}'
-                      : 'Listening session',
+                      ? l10n.miscControllingRemote(sessionInfo.remoteName!)
+                      : l10n.sessionTitle,
                   onPressed: () => unawaited(showSessionsSheet(context, ref)),
                   icon: Icon(
                     LucideIcons.monitorSpeaker,
@@ -1016,8 +1016,8 @@ class _AppShellState extends ConsumerState<AppShell> {
               if (castInfo.supported)
                 IconButton(
                   tooltip: castInfo.connected && castInfo.deviceName != null
-                      ? 'Casting to ${castInfo.deviceName}'
-                      : 'Cast to device',
+                      ? l10n.miscCastingToDevice(castInfo.deviceName!)
+                      : l10n.miscCastToDevice,
                   onPressed: () => unawaited(showCastSheet(context, ref)),
                   icon: Icon(
                     LucideIcons.cast,
@@ -1316,8 +1316,8 @@ class _DesktopTopBar extends StatelessWidget {
               if (castSupported)
                 IconButton(
                   tooltip: castConnected
-                      ? 'Casting active'
-                      : 'Cast to device',
+                      ? l10n.miscCastingActive
+                      : l10n.miscCastToDevice,
                   visualDensity: VisualDensity.compact,
                   onPressed: onOpenCast,
                   icon: Icon(
@@ -1328,8 +1328,8 @@ class _DesktopTopBar extends StatelessWidget {
                 ),
               IconButton(
                 tooltip: rightPanelOpen
-                    ? 'Hide Queue & Lyrics panel (Q)'
-                    : 'Show Queue & Lyrics panel (Q)',
+                    ? l10n.miscHideQueueLyricsPanelShortcut
+                    : l10n.miscShowQueueLyricsPanelShortcut,
                 visualDensity: VisualDensity.compact,
                 onPressed: onToggleRightPanel,
                 icon: Icon(
@@ -1389,7 +1389,9 @@ class _DesktopTopBar extends StatelessWidget {
                                 child: Text(
                                   srv == null
                                       ? l10n.onboardingSignIn
-                                      : 'Scanning (${scanInfo.scanCount})',
+                                      : l10n.miscScanningCount(
+                                          scanInfo.scanCount,
+                                        ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -1603,7 +1605,7 @@ class _DockedRightPanel extends ConsumerWidget {
                 ),
                 const SizedBox(width: 6),
                 IconButton(
-                  tooltip: 'Close panel',
+                  tooltip: l10n.miscClosePanel,
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(
@@ -1725,17 +1727,17 @@ class _OfflineBanner extends StatelessWidget {
           Expanded(
             child: Text(
               isManualOffline
-                  ? 'Offline mode active — playing from local downloads'
+                  ? context.l10n.miscOfflineModeActiveBanner
                   : (isDeviceOffline
-                        ? 'No internet connection — offline mode'
-                        : 'Server unreachable — offline mode'),
+                        ? context.l10n.miscNoInternetOfflineBanner
+                        : context.l10n.miscServerUnreachableOfflineBanner),
               style: TextStyle(color: c.warn, fontSize: 12),
             ),
           ),
           if (onGoOnline != null)
             TextButton(
               onPressed: onGoOnline,
-              child: const Text('Go online'),
+              child: Text(context.l10n.miscGoOnline),
             ),
           TextButton(
             onPressed: onTapDownloads,
@@ -1763,10 +1765,11 @@ class _UpdateBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final isCompact = MediaQuery.sizeOf(context).width < 520;
     final displayActionLabel =
         isCompact && actionLabel.startsWith('Download & ')
-            ? 'Update'
+            ? l10n.miscUpdate
             : actionLabel;
     return Container(
       margin: const EdgeInsets.fromLTRB(
@@ -1790,7 +1793,7 @@ class _UpdateBanner extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Kikite v$version is available',
+              l10n.miscKikiteUpdateAvailable(version),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -1812,7 +1815,7 @@ class _UpdateBanner extends StatelessWidget {
             child: Text(displayActionLabel),
           ),
           IconButton(
-            tooltip: 'Dismiss',
+            tooltip: l10n.miscDismiss,
             visualDensity: VisualDensity.compact,
             onPressed: onDismiss,
             icon: Icon(LucideIcons.x, size: 15, color: c.dim),
@@ -2061,8 +2064,8 @@ class _DesktopSidebar extends ConsumerWidget {
                           ),
                           child: Text(
                             srv == null
-                                ? 'Sign in to view playlists'
-                                : 'No playlists yet',
+                                ? l10n.miscSignInToViewPlaylists
+                                : l10n.miscNoPlaylistsYet,
                             style: TextStyle(color: c.faint, fontSize: 11.5),
                           ),
                         )
@@ -2116,7 +2119,7 @@ class _DesktopSidebar extends ConsumerWidget {
                                     ),
                                   ),
                                   Text(
-                                    'Guest share mode',
+                                    l10n.miscGuestShareMode,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -2172,13 +2175,16 @@ class _DesktopSidebar extends ConsumerWidget {
                     final subtitleText = srv.isLocal
                         ? (localScan.scanning
                               ? (localScan.total > 0
-                                    ? 'Scanning (${localScan.processed}/${localScan.total})'
-                                    : 'Scanning folders…')
+                                    ? l10n.miscScanningProgress(
+                                        localScan.processed,
+                                        localScan.total,
+                                      )
+                                    : l10n.miscScanningFoldersEllipsis)
                               : (localTrackCount > 0
                                     ? '${l10n.settingsLocalFoldersBadge} · ${l10n.trackCountLabel(localTrackCount)}'
                                     : l10n.settingsLocalFoldersBadge))
                         : (scanInfo.scanning
-                              ? 'Scanning (${scanInfo.scanCount})'
+                              ? l10n.miscScanningCount(scanInfo.scanCount)
                               : (srv.serverType.isNotEmpty
                                     ? '${srv.serverType} ${srv.serverVersion}'
                                           .trim()
@@ -2534,7 +2540,7 @@ class _CastingStatusStrip extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Casting to $deviceName',
+                  context.l10n.miscCastingToDevice(deviceName),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

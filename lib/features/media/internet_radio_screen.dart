@@ -25,6 +25,7 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
   List<InternetRadioStation> _stations = const [];
   bool _loading = true;
   String? _error;
+  bool _noActiveServer = false;
 
   @override
   void initState() {
@@ -39,7 +40,8 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'No active server connected.';
+          _error = null;
+          _noActiveServer = true;
         });
       }
       return;
@@ -47,6 +49,7 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _noActiveServer = false;
     });
     try {
       final list = await client.getInternetRadioStations();
@@ -93,12 +96,13 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
         );
       }
       if (!mounted) return;
+      final l10n = context.l10n;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
             existing == null
-                ? 'Added station "$name"'
-                : 'Updated station "$name"',
+                ? l10n.miscRadioAddedStation(name)
+                : l10n.miscRadioUpdatedStation(name),
           ),
         ),
       );
@@ -106,7 +110,9 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not save station: $e')),
+        SnackBar(
+          content: Text(context.l10n.miscRadioCouldNotSaveStation('$e')),
+        ),
       );
     }
   }
@@ -121,9 +127,7 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
         return AlertDialog(
           backgroundColor: dialogCtx.colors.elevated,
           title: Text(l10n.radioDeleteStation),
-          content: Text(
-            'Remove "${station.name}" from your internet radio stations?',
-          ),
+          content: Text(l10n.miscRadioDeleteConfirmBody(station.name)),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogCtx).pop(false),
@@ -147,12 +151,14 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
             .toList(growable: false);
       });
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Deleted "${station.name}"')),
+        SnackBar(content: Text(context.l10n.miscRadioDeletedStation(station.name))),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not delete station: $e')),
+        SnackBar(
+          content: Text(context.l10n.miscRadioCouldNotDeleteStation('$e')),
+        ),
       );
     }
   }
@@ -161,6 +167,8 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final l10n = context.l10n;
+    final effectiveError =
+        _error ?? (_noActiveServer ? l10n.miscNoActiveServerConnected : null);
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final hPad = isWide ? AppTokens.spaceXl : AppTokens.spaceMd;
@@ -224,9 +232,9 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
               padding: EdgeInsets.symmetric(vertical: 64),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_error != null)
+          else if (effectiveError != null)
             NetworkErrorView(
-              message: _error!,
+              message: effectiveError,
               onRetry: () => unawaited(_load()),
               onBrowseDownloads: () => context.go('/downloads'),
             )
@@ -439,7 +447,7 @@ class _RadioStationTile extends StatelessWidget {
               icon: Icon(LucideIcons.pencil, size: 15, color: c.dim),
             ),
             IconButton(
-              tooltip: 'Delete station',
+              tooltip: l10n.miscRadioDeleteStationTooltip,
               onPressed: onDelete,
               icon: Icon(LucideIcons.trash2, size: 15, color: c.dim),
             ),
@@ -496,7 +504,9 @@ class _StationEditorDialogState extends State<_StationEditorDialog> {
     return AlertDialog(
       backgroundColor: c.elevated,
       title: Text(
-        widget.existing == null ? 'Add Radio Station' : 'Edit Radio Station',
+        widget.existing == null
+            ? l10n.miscRadioAddStationTitle
+            : l10n.miscRadioEditStationTitle,
       ),
       content: SizedBox(
         width: 400,
@@ -511,10 +521,11 @@ class _StationEditorDialogState extends State<_StationEditorDialog> {
                   autofocus: true,
                   decoration: InputDecoration(
                     labelText: l10n.radioStationName,
-                    hintText: 'e.g. SomaFM Groove Salad',
+                    hintText: l10n.miscRadioStationNameHint,
                   ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  validator: (v) => (v == null || v.trim().isEmpty)
+                      ? l10n.miscFieldRequired
+                      : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -525,11 +536,11 @@ class _StationEditorDialogState extends State<_StationEditorDialog> {
                   ),
                   validator: (v) {
                     final trimmed = v?.trim() ?? '';
-                    if (trimmed.isEmpty) return 'Required';
+                    if (trimmed.isEmpty) return l10n.miscFieldRequired;
                     final uri = Uri.tryParse(trimmed);
                     if (uri == null ||
                         (!uri.isScheme('http') && !uri.isScheme('https'))) {
-                      return 'Enter a valid http(s) stream URL';
+                      return l10n.miscRadioInvalidStreamUrl;
                     }
                     return null;
                   },

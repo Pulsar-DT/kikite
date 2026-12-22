@@ -16,6 +16,7 @@ import '../downloads/download_storage.dart';
 import '../theme/haptics.dart';
 import '../theme/tokens.dart';
 import '../../app/providers.dart';
+import '../../l10n/l10n.dart';
 import '../../shared/widgets/star_rating.dart';
 
 int quantizeCoverBucketPx(int rawPx) =>
@@ -705,7 +706,7 @@ class _TrackRowTileState extends State<TrackRowTile> {
             if (hasMenu && widget.onMenuPressed != null)
               Builder(
                 builder: (btnCtx) => IconButton(
-                  tooltip: 'Track options',
+                  tooltip: btnCtx.l10n.detailTrackOptions,
                   padding: EdgeInsets.zero,
                   icon: Icon(
                     LucideIcons.ellipsisVertical,
@@ -723,7 +724,7 @@ class _TrackRowTileState extends State<TrackRowTile> {
               )
             else if (hasMenu)
               PopupMenuButton<String>(
-                tooltip: 'Track options',
+                tooltip: context.l10n.detailTrackOptions,
                 padding: EdgeInsets.zero,
                 icon: Icon(
                   LucideIcons.ellipsisVertical,
@@ -742,55 +743,58 @@ class _TrackRowTileState extends State<TrackRowTile> {
                       widget.onOpenAlbum?.call();
                   }
                 },
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                    value: 'play',
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 10,
-                      children: [
-                        Icon(LucideIcons.play, size: 16, color: c.dim),
-                        const Text('Play'),
-                      ],
-                    ),
-                  ),
-                  if (widget.onPlayNext != null)
+                itemBuilder: (menuCtx) {
+                  final l10n = menuCtx.l10n;
+                  return [
                     PopupMenuItem(
-                      value: 'next',
+                      value: 'play',
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         spacing: 10,
                         children: [
-                          Icon(LucideIcons.listStart, size: 16, color: c.dim),
-                          const Text('Play next'),
+                          Icon(LucideIcons.play, size: 16, color: c.dim),
+                          Text(l10n.commonPlay),
                         ],
                       ),
                     ),
-                  if (widget.onAddToQueue != null)
-                    PopupMenuItem(
-                      value: 'queue',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 10,
-                        children: [
-                          Icon(LucideIcons.listPlus, size: 16, color: c.dim),
-                          const Text('Add to queue'),
-                        ],
+                    if (widget.onPlayNext != null)
+                      PopupMenuItem(
+                        value: 'next',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.listStart, size: 16, color: c.dim),
+                            Text(l10n.actionPlayNext),
+                          ],
+                        ),
                       ),
-                    ),
-                  if (widget.onOpenAlbum != null)
-                    PopupMenuItem(
-                      value: 'album',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 10,
-                        children: [
-                          Icon(LucideIcons.disc3, size: 16, color: c.dim),
-                          const Text('Go to album'),
-                        ],
+                    if (widget.onAddToQueue != null)
+                      PopupMenuItem(
+                        value: 'queue',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.listPlus, size: 16, color: c.dim),
+                            Text(l10n.actionAddToQueue),
+                          ],
+                        ),
                       ),
-                    ),
-                ],
+                    if (widget.onOpenAlbum != null)
+                      PopupMenuItem(
+                        value: 'album',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 10,
+                          children: [
+                            Icon(LucideIcons.disc3, size: 16, color: c.dim),
+                            Text(l10n.actionGoToAlbum),
+                          ],
+                        ),
+                      ),
+                  ];
+                },
               ),
           ],
         ),
@@ -891,7 +895,7 @@ class _AlbumCardState extends State<AlbumCard> {
                         duration: AppTokens.uiMotion,
                         curve: Curves.easeOutCubic,
                         child: Tooltip(
-                          message: 'Play',
+                          message: context.l10n.commonPlay,
                           child: Material(
                             color: c.accent,
                             shape: const CircleBorder(),
@@ -1047,6 +1051,7 @@ class NetworkErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
@@ -1058,7 +1063,7 @@ class NetworkErrorView extends StatelessWidget {
               Icon(LucideIcons.wifiOff, size: 36, color: c.warn),
               const SizedBox(height: AppTokens.spaceMd),
               Text(
-                'Could not load from server',
+                l10n.miscCouldNotLoadFromServer,
                 style: Theme.of(context).textTheme.titleMedium,
                 textAlign: TextAlign.center,
               ),
@@ -1077,12 +1082,12 @@ class NetworkErrorView extends StatelessWidget {
                   FilledButton.icon(
                     onPressed: onRetry,
                     icon: const Icon(LucideIcons.refreshCw, size: 16),
-                    label: const Text('Retry now'),
+                    label: Text(l10n.miscRetryNow),
                   ),
                   OutlinedButton.icon(
                     onPressed: onBrowseDownloads,
                     icon: const Icon(LucideIcons.download, size: 16),
-                    label: const Text('Browse downloads'),
+                    label: Text(l10n.miscBrowseDownloads),
                   ),
                 ],
               ),
@@ -1572,9 +1577,10 @@ Future<void> navigateToArtistOrPick(
     useRootNavigator: true,
     builder: (dlgCtx) {
       final c = dlgCtx.colors;
+      final l10n = dlgCtx.l10n;
       return AlertDialog(
         backgroundColor: c.elevated,
-        title: const Text('Select artist'),
+        title: Text(l10n.miscSelectArtist),
         contentPadding: const EdgeInsets.symmetric(vertical: 8),
         content: SizedBox(
           width: 320,
@@ -1602,7 +1608,7 @@ Future<void> navigateToArtistOrPick(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dlgCtx).pop(),
-            child: const Text('Cancel'),
+            child: Text(l10n.commonCancel),
           ),
         ],
       );

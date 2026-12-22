@@ -173,7 +173,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(container.read(settingsProvider).appLocale, 'zh');
-      expect(find.text('连接到服务器'), findsOneWidget);
+      expect(find.text('连接到音乐服务器'), findsOneWidget);
     });
   });
 }

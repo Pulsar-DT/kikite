@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -92,7 +93,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
       if (!mounted) return;
       setState(() {
         _searching = false;
-        _searchError = 'Connect to a server to search tracks.';
+        _searchError = context.l10n.plrSonicConnectToSearch;
       });
       return;
     }
@@ -143,13 +144,13 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
     if (start.id == end.id) {
       setState(() {
         _bridge = const [];
-        _buildError = 'Pick two different tracks to build an acoustic bridge.';
+        _buildError = context.l10n.plrSonicPickTwoDifferent;
       });
       return;
     }
     final client = ref.read(subsonicClientProvider);
     if (client == null) {
-      setState(() => _buildError = 'No active server connection.');
+      setState(() => _buildError = context.l10n.plrSonicNoActiveServer);
       return;
     }
     setState(() {
@@ -168,8 +169,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
         _building = false;
         _bridge = path;
         if (path.isEmpty) {
-          _buildError =
-              'No acoustic bridge found. Make sure Sonic analysis has run for both tracks.';
+          _buildError = context.l10n.plrSonicNoBridgeFound;
         }
       });
     } catch (e) {
@@ -195,7 +195,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Added ${_bridge.length} bridge tracks to queue.'),
+        content: Text(context.l10n.plrSonicAddedBridgeToQueue(_bridge.length)),
       ),
     );
   }
@@ -204,28 +204,29 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
     if (_bridge.isEmpty || _savingPlaylist) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
+    final l10n = context.l10n;
     final startTitle = _startTrack?.title ?? _bridge.first.title;
     final endTitle = _endTrack?.title ?? _bridge.last.title;
-    final defaultName = 'Bridge: $startTitle → $endTitle';
+    final defaultName = l10n.plrSonicBridgeDefaultName(startTitle, endTitle);
     final nameCtrl = TextEditingController(text: defaultName);
     final chosenName = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Save Acoustic Bridge as Playlist'),
+        title: Text(ctx.l10n.plrSonicSaveBridgeTitle),
         content: TextField(
           controller: nameCtrl,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'Playlist name'),
+          decoration: InputDecoration(labelText: ctx.l10n.playlistNameHint),
           onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+            child: Text(ctx.l10n.commonCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
-            child: const Text('Save'),
+            child: Text(ctx.l10n.commonSave),
           ),
         ],
       ),
@@ -243,14 +244,16 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Saved "$chosenName" (${_bridge.length} tracks).',
+            context.l10n.plrSonicSavedPlaylist(chosenName, _bridge.length),
           ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to save playlist: $e')),
+        SnackBar(
+          content: Text(context.l10n.plrSonicFailedSavePlaylist('$e')),
+        ),
       );
     } finally {
       if (mounted) setState(() => _savingPlaylist = false);
@@ -260,6 +263,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       titlePadding: const EdgeInsets.fromLTRB(20, 18, 12, 6),
       contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -267,14 +271,14 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
         children: [
           Icon(LucideIcons.waypoints, size: 19, color: c.accent),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
-              'Acoustic Bridge (Sonic Path)',
+              l10n.plrSonicPathTitle,
               overflow: TextOverflow.ellipsis,
             ),
           ),
           IconButton(
-            tooltip: 'Close',
+            tooltip: l10n.commonClose,
             onPressed: () => Navigator.of(context).pop(),
             icon: const Icon(LucideIcons.x, size: 18),
           ),
@@ -290,19 +294,19 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Generate a smooth sonic transition between two tracks using audio similarity embeddings.',
+                  l10n.plrSonicPathDescription,
                   style: TextStyle(fontSize: 12.5, color: c.dim),
                 ),
                 const SizedBox(height: 12),
                 _EndpointCard(
-                  label: 'Start track',
+                  label: l10n.plrSonicStartTrack,
                   track: _startTrack,
                   active: _pickingStart,
                   onChangeTap: () => setState(() => _pickingStart = true),
                 ),
                 const SizedBox(height: 8),
                 _EndpointCard(
-                  label: 'Destination track',
+                  label: l10n.plrSonicDestinationTrack,
                   track: _endTrack,
                   active: !_pickingStart,
                   onChangeTap: () => setState(() => _pickingStart = false),
@@ -313,13 +317,13 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
                   onChanged: _onSearchChanged,
                   decoration: InputDecoration(
                     labelText: _pickingStart
-                        ? 'Search start track'
-                        : 'Search destination track',
-                    hintText: 'Title, artist, or album…',
+                        ? l10n.plrSonicSearchStartTrack
+                        : l10n.plrSonicSearchDestinationTrack,
+                    hintText: l10n.plrSonicSearchHint,
                     prefixIcon: const Icon(LucideIcons.search, size: 16),
                     suffixIcon: _searchCtrl.text.isNotEmpty
                         ? IconButton(
-                            tooltip: 'Clear search',
+                            tooltip: l10n.plrClearSearch,
                             onPressed: () {
                               _searchCtrl.clear();
                               _onSearchChanged('');
@@ -400,22 +404,28 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          'Bridge length:',
+                          l10n.plrSonicBridgeLength,
                           style: TextStyle(fontSize: 12.5, color: c.dim),
                         ),
                         const SizedBox(width: 8),
                         DropdownButton<int>(
                           value: _maxSteps,
-                          items: const [
-                            DropdownMenuItem(value: 5, child: Text('5 tracks')),
-                            DropdownMenuItem(value: 8, child: Text('8 tracks')),
+                          items: [
+                            DropdownMenuItem(
+                              value: 5,
+                              child: Text(l10n.trackCountLabel(5)),
+                            ),
+                            DropdownMenuItem(
+                              value: 8,
+                              child: Text(l10n.trackCountLabel(8)),
+                            ),
                             DropdownMenuItem(
                               value: 12,
-                              child: Text('12 tracks'),
+                              child: Text(l10n.trackCountLabel(12)),
                             ),
                             DropdownMenuItem(
                               value: 16,
-                              child: Text('16 tracks'),
+                              child: Text(l10n.trackCountLabel(16)),
                             ),
                           ],
                           onChanged: (v) {
@@ -434,7 +444,11 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
                           ? null
                           : _buildBridge,
                       icon: const Icon(LucideIcons.sparkles, size: 15),
-                      label: Text(_building ? 'Building…' : 'Build Bridge'),
+                      label: Text(
+                        _building
+                            ? l10n.plrSonicBuilding
+                            : l10n.plrSonicBuildBridge,
+                      ),
                     ),
                   ],
                 ),
@@ -454,7 +468,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
                 if (_bridge.isNotEmpty) ...[
                   const SizedBox(height: 14),
                   Text(
-                    'Preview (${_bridge.length} tracks)',
+                    l10n.plrSonicPreviewCount(_bridge.length),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -529,22 +543,26 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
           OutlinedButton.icon(
             onPressed: _savingPlaylist ? null : _saveBridgeAsPlaylist,
             icon: const Icon(LucideIcons.listPlus, size: 15),
-            label: Text(_savingPlaylist ? 'Saving…' : 'Save Playlist'),
+            label: Text(
+              _savingPlaylist
+                  ? l10n.plrSavingEllipsis
+                  : l10n.plrSonicSavePlaylist,
+            ),
           ),
           OutlinedButton.icon(
             onPressed: _queueBridge,
             icon: const Icon(LucideIcons.listEnd, size: 15),
-            label: const Text('Add to Queue'),
+            label: Text(l10n.plrSonicAddToQueue),
           ),
           FilledButton.icon(
             onPressed: _playBridge,
             icon: const Icon(LucideIcons.play, size: 15),
-            label: const Text('Play Bridge'),
+            label: Text(l10n.plrSonicPlayBridge),
           ),
         ] else
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
+            child: Text(l10n.commonClose),
           ),
       ],
     );
@@ -615,7 +633,7 @@ class _EndpointCard extends StatelessWidget {
                   Text(
                     track != null
                         ? '${track!.title} — ${track!.formattedArtist}'
-                        : 'Select using search below',
+                        : context.l10n.plrSonicSelectUsingSearch,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -628,7 +646,11 @@ class _EndpointCard extends StatelessWidget {
             ),
             TextButton(
               onPressed: onChangeTap,
-              child: Text(active ? 'Picking' : 'Change'),
+              child: Text(
+                active
+                    ? context.l10n.plrSonicPicking
+                    : context.l10n.plrSonicChange,
+              ),
             ),
           ],
         ),

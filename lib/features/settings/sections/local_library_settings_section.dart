@@ -18,18 +18,18 @@ import '../../../l10n/l10n.dart';
 import '../../playlists/playlist_dialogs.dart' show invalidatePlaylistCaches;
 import '../settings_widgets.dart';
 
-String _formatLastScanned(DateTime? dt) {
-  if (dt == null) return 'Never scanned';
+String _formatLastScanned(AppLocalizations l10n, DateTime? dt) {
+  if (dt == null) return l10n.setBNeverScanned;
   final local = dt.toLocal();
   final diff = DateTime.now().difference(local);
-  if (diff.inSeconds < 60) return 'Scanned just now';
-  if (diff.inMinutes < 60) return 'Scanned ${diff.inMinutes}m ago';
-  if (diff.inHours < 24) return 'Scanned ${diff.inHours}h ago';
-  if (diff.inDays < 7) return 'Scanned ${diff.inDays}d ago';
+  if (diff.inSeconds < 60) return l10n.setBScannedJustNow;
+  if (diff.inMinutes < 60) return l10n.setBScannedMinutesAgo(diff.inMinutes);
+  if (diff.inHours < 24) return l10n.setBScannedHoursAgo(diff.inHours);
+  if (diff.inDays < 7) return l10n.setBScannedDaysAgo(diff.inDays);
   final y = local.year.toString().padLeft(4, '0');
   final m = local.month.toString().padLeft(2, '0');
   final d = local.day.toString().padLeft(2, '0');
-  return 'Scanned $y-$m-$d';
+  return l10n.setBScannedOnDate('$y-$m-$d');
 }
 
 class LocalLibrarySettingsSection extends ConsumerStatefulWidget {
@@ -70,13 +70,15 @@ class _LocalLibrarySettingsSectionState
       unawaited(scanner.scanAll());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Added "${folder.name}" — scanning…')),
+          SnackBar(
+            content: Text(context.l10n.setBAddedFolderScanning(folder.name)),
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not add folder: $e')),
+          SnackBar(content: Text(context.l10n.setBCouldNotAddFolder('$e'))),
         );
       }
     } finally {
@@ -94,15 +96,17 @@ class _LocalLibrarySettingsSectionState
       unawaited(scanner.scanAll());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Added Kikite Documents folder — scanning…'),
+          SnackBar(
+            content: Text(context.l10n.setBAddedIosDocumentsScanning),
           ),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not add Documents folder: $e')),
+          SnackBar(
+            content: Text(context.l10n.setBCouldNotAddIosDocuments('$e')),
+          ),
         );
       }
     } finally {
@@ -126,8 +130,8 @@ class _LocalLibrarySettingsSectionState
     if (!mounted) return;
     if (dirPaths.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Drop one or more folders to add them to Local Music.'),
+        SnackBar(
+          content: Text(context.l10n.setBDropFoldersHint),
         ),
       );
       return;
@@ -142,7 +146,7 @@ class _LocalLibrarySettingsSectionState
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Added $count ${count == 1 ? 'folder' : 'folders'} — scanning…',
+            context.l10n.setBAddedFoldersCountScanning(count),
           ),
         ),
       );
@@ -152,28 +156,33 @@ class _LocalLibrarySettingsSectionState
   Future<void> _importM3uPlaylist() async {
     final client = ref.read(subsonicClientProvider);
     if (client is! LocalLibraryClient || _busyAction) return;
+    final m3uLabel = context.l10n.setBM3uPlaylistsFileType;
     setState(() => _busyAction = true);
     try {
       final file = await openFile(
-        acceptedTypeGroups: const [
-          XTypeGroup(label: 'M3U Playlists', extensions: ['m3u', 'm3u8']),
+        acceptedTypeGroups: [
+          XTypeGroup(label: m3uLabel, extensions: const ['m3u', 'm3u8']),
         ],
       );
       if (file == null || file.path.trim().isEmpty || !mounted) return;
       final playlist = await client.importM3uFile(file.path);
       if (!mounted) return;
       invalidatePlaylistCaches(ref, playlistId: playlist.id);
+      final l10n = context.l10n;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Imported "${playlist.name}" (${playlist.songCount} ${playlist.songCount == 1 ? 'track' : 'tracks'})',
+            l10n.setBImportedM3uPlaylist(
+              playlist.name,
+              l10n.trackCountLabel(playlist.songCount),
+            ),
           ),
         ),
       );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to import M3U playlist: $e')),
+          SnackBar(content: Text(context.l10n.setBFailedImportM3u('$e'))),
         );
       }
     } finally {
@@ -187,10 +196,9 @@ class _LocalLibrarySettingsSectionState
       context: context,
       builder: (dialogCtx) => AlertDialog(
         backgroundColor: c.elevated,
-        title: const Text('Remove local folder?'),
+        title: Text(dialogCtx.l10n.setBRemoveLocalFolderTitle),
         content: Text(
-          'Remove "${folder.name}" from Kikite\'s local library index?\n\n'
-          'Your audio files on disk will not be deleted.',
+          dialogCtx.l10n.setBRemoveLocalFolderBody(folder.name),
         ),
         actions: [
           TextButton(
@@ -212,7 +220,9 @@ class _LocalLibrarySettingsSectionState
     await ref.read(localLibraryScannerProvider).removeFolder(folder.id);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Removed "${folder.name}" from Local Music')),
+        SnackBar(
+          content: Text(context.l10n.setBRemovedFolderFromLocal(folder.name)),
+        ),
       );
     }
   }
@@ -291,7 +301,7 @@ class _LocalLibrarySettingsSectionState
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
-                                    'Active',
+                                    l10n.setBActiveBadge,
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w700,
@@ -304,9 +314,20 @@ class _LocalLibrarySettingsSectionState
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${l10n.trackCountLabel(index.trackCount)} · '
-                            '${l10n.folderCountLabel(index.enabledFolderCount)} enabled'
-                            '${index.folderCount > index.enabledFolderCount ? ' (${index.folderCount} total)' : ''}',
+                            index.folderCount > index.enabledFolderCount
+                                ? l10n.setBLocalFoldersEnabledTotalSummary(
+                                    l10n.trackCountLabel(index.trackCount),
+                                    l10n.folderCountLabel(
+                                      index.enabledFolderCount,
+                                    ),
+                                    index.folderCount,
+                                  )
+                                : l10n.setBLocalFoldersEnabledSummary(
+                                    l10n.trackCountLabel(index.trackCount),
+                                    l10n.folderCountLabel(
+                                      index.enabledFolderCount,
+                                    ),
+                                  ),
                             style: TextStyle(color: c.dim, fontSize: 12.5),
                           ),
                         ],
@@ -321,14 +342,16 @@ class _LocalLibrarySettingsSectionState
                               .enableLocalLibraryMode();
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Switched to Local Music'),
+                              SnackBar(
+                                content: Text(
+                                  context.l10n.setBSwitchedToLocalMusic,
+                                ),
                               ),
                             );
                           }
                         },
                         icon: const Icon(LucideIcons.folderOpen, size: 15),
-                        label: const Text('Switch to Local Music'),
+                        label: Text(l10n.setBSwitchToLocalMusic),
                       ),
                   ],
                 ),
@@ -349,8 +372,10 @@ class _LocalLibrarySettingsSectionState
                       Expanded(
                         child: Text(
                           scanProgress.currentFolder.isNotEmpty
-                              ? 'Scanning "${scanProgress.currentFolder}"…'
-                              : 'Discovering audio files…',
+                              ? l10n.setBScanningFolderNamed(
+                                  scanProgress.currentFolder,
+                                )
+                              : l10n.setBDiscoveringAudioFiles,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(color: c.dim, fontSize: 12),
@@ -401,7 +426,9 @@ class _LocalLibrarySettingsSectionState
                           : () => unawaited(scanner.scanAll()),
                       icon: const Icon(LucideIcons.refreshCw, size: 15),
                       label: Text(
-                        scanProgress.scanning ? 'Scanning…' : 'Rescan',
+                        scanProgress.scanning
+                            ? l10n.setBScanning
+                            : l10n.setBRescan,
                       ),
                     ),
                     OutlinedButton.icon(
@@ -413,7 +440,7 @@ class _LocalLibrarySettingsSectionState
                           : () =>
                                 unawaited(scanner.scanAll(forceRescan: true)),
                       icon: const Icon(LucideIcons.rotateCw, size: 15),
-                      label: const Text('Full Rescan'),
+                      label: Text(l10n.setBFullRescan),
                     ),
                     if (canImportM3u)
                       OutlinedButton.icon(
@@ -478,8 +505,8 @@ class _LocalLibrarySettingsSectionState
                     Flexible(
                       child: Text(
                         _isDragging
-                            ? 'Drop music folders to add and scan'
-                            : 'Drag and drop music folders here to add them',
+                            ? l10n.setBDropMusicFoldersActive
+                            : l10n.setBDragDropMusicFolders,
                         style: TextStyle(
                           color: _isDragging ? c.accent : c.dim,
                           fontSize: 13,
@@ -512,7 +539,7 @@ class _LocalLibrarySettingsSectionState
                       Icon(LucideIcons.smartphone, size: 16, color: c.accent),
                       const SizedBox(width: 8),
                       Text(
-                        'iOS Files App Folder',
+                        l10n.setBIosFilesAppFolderTitle,
                         style: TextStyle(
                           color: c.text,
                           fontSize: 13.5,
@@ -523,7 +550,7 @@ class _LocalLibrarySettingsSectionState
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Copy or move music into "On My iPhone / iPad → Kikite" in the Apple Files app, then add Kikite\'s Documents folder below.',
+                    l10n.setBIosFilesAppFolderBody,
                     style: TextStyle(color: c.dim, fontSize: 12.5),
                   ),
                   const SizedBox(height: 10),
@@ -532,7 +559,7 @@ class _LocalLibrarySettingsSectionState
                         ? null
                         : () => unawaited(_addIosDocumentsFolder()),
                     icon: const Icon(LucideIcons.folderPlus, size: 15),
-                    label: const Text('Add Kikite Documents Folder'),
+                    label: Text(l10n.setBAddIosDocumentsFolder),
                   ),
                 ],
               ),
@@ -558,7 +585,7 @@ class _LocalLibrarySettingsSectionState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Add one or more folders containing FLAC, MP3, Opus, M4A, or WAV files to browse and play them offline.',
+                      l10n.setBNoLocalFoldersDescription,
                       style: TextStyle(color: c.dim, fontSize: 12.5),
                     ),
                   ],
@@ -636,7 +663,7 @@ class _LocalFolderRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${l10n.trackCountLabel(folder.trackCount)} · ${_formatLastScanned(folder.lastScannedAt)}',
+                  '${l10n.trackCountLabel(folder.trackCount)} · ${_formatLastScanned(l10n, folder.lastScannedAt)}',
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
               ],

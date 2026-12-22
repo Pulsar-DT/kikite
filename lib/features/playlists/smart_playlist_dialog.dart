@@ -319,8 +319,8 @@ Future<SmartPlaylist?> showSmartPlaylistDialog(
         SnackBar(
           content: Text(
             existing == null
-                ? 'Created smart playlist "${saved.name}"'
-                : 'Updated smart playlist "${saved.name}"',
+                ? context.l10n.brwCreatedSmartPlaylist(saved.name)
+                : context.l10n.brwUpdatedSmartPlaylist(saved.name),
           ),
         ),
       );
@@ -329,14 +329,16 @@ Future<SmartPlaylist?> showSmartPlaylistDialog(
   } on SubsonicException catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to save smart playlist: ${e.message}')),
+        SnackBar(
+          content: Text(context.l10n.brwFailedSaveSmartPlaylist(e.message)),
+        ),
       );
     }
     return null;
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to save smart playlist: $e')),
+        SnackBar(content: Text(context.l10n.brwFailedSaveSmartPlaylist('$e'))),
       );
     }
     return null;
@@ -430,9 +432,11 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
         final parsed = num.tryParse(raw);
         if (parsed == null) {
           if (setErrors) {
+            final l10n = context.l10n;
             setState(
-              () => _validationError =
-                  'Enter a valid number for "${spec.label}".',
+              () => _validationError = l10n.brwEnterValidNumberFor(
+                _ruleFieldLabel(l10n, spec),
+              ),
             );
           }
           return null;
@@ -448,8 +452,11 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
         final raw = row.controller.text.trim();
         if (raw.isEmpty) {
           if (setErrors) {
+            final l10n = context.l10n;
             setState(
-              () => _validationError = 'Enter a value for "${spec.label}".',
+              () => _validationError = l10n.brwEnterValueFor(
+                _ruleFieldLabel(l10n, spec),
+              ),
             );
           }
           return null;
@@ -533,11 +540,15 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
   }
 
   void _applyTemplate(_StarterTemplate tpl) {
+    final l10n = context.l10n;
     final oldRoot = _rootGroup;
+    final currentName = _nameCtrl.text.trim();
+    final isDefaultTemplateName = _kStarterTemplates.any(
+      (t) => t.name == currentName || _templateLabel(l10n, t) == currentName,
+    );
     setState(() {
-      if (_nameCtrl.text.trim().isEmpty ||
-          _kStarterTemplates.any((t) => t.name == _nameCtrl.text.trim())) {
-        _nameCtrl.text = tpl.name;
+      if (currentName.isEmpty || isDefaultTemplateName) {
+        _nameCtrl.text = _templateLabel(l10n, tpl);
       }
       _sortBy = tpl.sortBy;
       _maxItemsCtrl.text = tpl.maxItems.toString();
@@ -602,7 +613,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
   void _submit() {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
-      setState(() => _validationError = 'Please enter a playlist name.');
+      setState(() => _validationError = context.l10n.brwPleaseEnterPlaylistName);
       return;
     }
 
@@ -631,11 +642,57 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
     String key,
     String fallback,
   ) => switch (key) {
+    'random' => l10n.brwSortRandom,
     'recently_added' => l10n.homeRecentlyAdded,
     'most_played' => l10n.homeMostPlayed,
     'recently_played' => l10n.homeRecentlyPlayed,
+    'title' => l10n.brwSortTitleAz,
+    'artist' => l10n.brwSortArtistAz,
+    'year_desc' => l10n.brwSortYearNewest,
+    'year_asc' => l10n.brwSortYearOldest,
+    'bpm_asc' => l10n.brwSortBpmSlowest,
+    'bpm_desc' => l10n.brwSortBpmFastest,
+    'energy_desc' => l10n.brwSortEnergyHighest,
+    'duration_asc' => l10n.brwSortDurationShortest,
+    'duration_desc' => l10n.brwSortDurationLongest,
     _ => fallback,
   };
+
+  String _operatorLabel(
+    AppLocalizations l10n,
+    String key,
+    String fallback,
+  ) => switch (key) {
+    'contains' => l10n.brwOpContains,
+    'notContains' => l10n.brwOpNotContains,
+    'is' => fallback == '=' ? '=' : l10n.brwOpIs,
+    'isNot' => fallback == '!=' ? '!=' : l10n.brwOpIsNot,
+    'startsWith' => l10n.brwOpStartsWith,
+    'endsWith' => l10n.brwOpEndsWith,
+    _ => fallback,
+  };
+
+  String _templateLabel(AppLocalizations l10n, _StarterTemplate tpl) =>
+      switch (tpl.name) {
+        'Unplayed Favorites' => l10n.brwTemplateUnplayedFavorites,
+        'Recently Added' => l10n.brwTemplateRecentlyAdded,
+        'Lossless Only' => l10n.brwTemplateLosslessOnly,
+        'High Energy' => l10n.brwTemplateHighEnergy,
+        'Forgotten Gems' => l10n.brwTemplateForgottenGems,
+        _ => tpl.label,
+      };
+
+  String _ruleFieldHint(AppLocalizations l10n, _RuleFieldSpec spec) {
+    if (spec.hint.isEmpty) return '';
+    if (spec.hint.startsWith('e.g. ')) {
+      return l10n.brwHintExample(spec.hint.substring(5));
+    }
+    return switch (spec.hint) {
+      'explicit / clean' => l10n.brwHintExplicitClean,
+      'Playlist ID' => l10n.brwHintPlaylistId,
+      _ => spec.hint,
+    };
+  }
 
   String _ruleFieldLabel(AppLocalizations l10n, _RuleFieldSpec spec) =>
       switch (spec.key) {
@@ -645,7 +702,27 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
         'title' => l10n.librarySortTitle,
         'year' => l10n.librarySortYear,
         'playCount' => l10n.trackInfoPlayCount,
+        'rating' => l10n.brwRuleFieldRating,
+        'starred' => l10n.brwRuleFieldStarred,
+        'neverPlayed' => l10n.brwRuleFieldNeverPlayed,
+        'addedWithinDays' => l10n.brwRuleFieldAddedWithinDays,
+        'playedWithinDays' => l10n.brwRuleFieldPlayedWithinDays,
         'bpm' => l10n.trackInfoBpm,
+        'energy' => l10n.brwRuleFieldEnergy,
+        'brightness' => l10n.brwRuleFieldBrightness,
+        'duration' => l10n.brwRuleFieldDuration,
+        'mood' => l10n.brwRuleFieldMood,
+        'label' => l10n.brwRuleFieldRecordLabel,
+        'format' => l10n.brwRuleFieldAudioFormat,
+        'bitrate' => l10n.brwRuleFieldBitrate,
+        'sampleRate' => l10n.brwRuleFieldSampleRate,
+        'bitDepth' => l10n.brwRuleFieldBitDepth,
+        'lossless' => l10n.brwRuleFieldLossless,
+        'hasLyrics' => l10n.brwRuleFieldHasLyrics,
+        'explicitStatus' => l10n.brwRuleFieldExplicitStatus,
+        'inPlaylist' => l10n.brwRuleFieldInPlaylist,
+        'notInPlaylist' => l10n.brwRuleFieldNotInPlaylist,
+        'libraryId' => l10n.brwRuleFieldLibraryId,
         _ => spec.label,
       };
 
@@ -669,8 +746,8 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
           Expanded(
             child: Text(
               widget.existing == null
-                  ? 'New Smart Playlist'
-                  : 'Edit Smart Playlist',
+                  ? l10n.brwNewSmartPlaylist
+                  : l10n.brwEditSmartPlaylist,
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -704,7 +781,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                             padding: const EdgeInsets.only(right: 6),
                             child: ActionChip(
                               label: Text(
-                                tpl.label,
+                                _templateLabel(l10n, tpl),
                                 style: const TextStyle(fontSize: 11.5),
                               ),
                               visualDensity: VisualDensity.compact,
@@ -722,9 +799,9 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
               TextField(
                 controller: _nameCtrl,
                 autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Name',
-                  hintText: 'e.g. Late Night Favorites',
+                decoration: InputDecoration(
+                  labelText: l10n.brwNameLabel,
+                  hintText: l10n.brwHintSmartPlaylistName,
                 ),
               ),
               const SizedBox(height: AppTokens.spaceSm),
@@ -838,6 +915,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
   }
 
   Widget _buildPreviewCard(AppColors c) {
+    final l10n = context.l10n;
     final preview = _preview;
     if (!_previewLoading && preview == null && _previewError == null) {
       return const SizedBox.shrink();
@@ -860,10 +938,10 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
               Expanded(
                 child: Text(
                   _previewLoading
-                      ? 'Previewing matching tracks…'
+                      ? l10n.brwPreviewingMatchingTracks
                       : preview != null
-                      ? 'Live preview: ${preview.totalCount} matching ${preview.totalCount == 1 ? 'track' : 'tracks'}'
-                      : 'Preview unavailable',
+                      ? l10n.brwLivePreviewMatchingTracks(preview.totalCount)
+                      : l10n.brwPreviewUnavailable,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -924,7 +1002,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    isRoot ? 'Match' : 'Nested group — match',
+                    isRoot ? l10n.brwMatch : l10n.brwNestedGroupMatch,
                     style: TextStyle(
                       color: isRoot ? c.text : c.accent,
                       fontSize: isRoot ? 13.5 : 12.5,
@@ -954,7 +1032,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
             ),
             if (onRemoveGroup != null)
               IconButton(
-                tooltip: 'Remove group',
+                tooltip: l10n.brwRemoveGroup,
                 visualDensity: VisualDensity.compact,
                 onPressed: onRemoveGroup,
                 icon: Icon(LucideIcons.trash2, size: 15, color: c.err),
@@ -1097,9 +1175,9 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
             valueWidget = SizedBox(
               width: valWidth,
               child: InputDecorator(
-                decoration: const InputDecoration(
-                  labelText: 'Playlist',
-                  contentPadding: EdgeInsets.symmetric(
+                decoration: InputDecoration(
+                  labelText: l10n.brwPlaylistLabel,
+                  contentPadding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 4,
                   ),
@@ -1137,7 +1215,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                 onChanged: (_) => _schedulePreview(),
                 decoration: InputDecoration(
                   labelText: l10n.smartPlaylistValue,
-                  hintText: spec.hint,
+                  hintText: _ruleFieldHint(l10n, spec),
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 10,
@@ -1222,7 +1300,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                           DropdownMenuItem(
                             value: e.key,
                             child: Text(
-                              e.value,
+                              _operatorLabel(l10n, e.key, e.value),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -1239,7 +1317,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
               ),
               valueWidget,
               IconButton(
-                tooltip: 'Remove rule',
+                tooltip: l10n.brwRemoveRule,
                 onPressed: canRemove ? () => _removeRow(group, index) : null,
                 icon: Icon(
                   LucideIcons.trash2,

@@ -17,6 +17,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/web/web_settings.dart';
+import '../../l10n/l10n.dart';
 import '../detail/detail_screens.dart';
 import '../player/player_widgets.dart';
 import '../upload/upload_sheet.dart';
@@ -66,6 +67,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
   bool _needsPassword = false;
   bool _wrongPassword = false;
   bool _appPromptDismissed = false;
+  bool _missingServerUrl = false;
   String? _errorMessage;
   ShareInfo? _share;
   String _activePassword = '';
@@ -154,6 +156,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
     final baseUrl = _resolveBaseUrl();
     setState(() {
       _loading = true;
+      _missingServerUrl = false;
       _errorMessage = null;
       if (passwordOverride != null) {
         _wrongPassword = false;
@@ -164,7 +167,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
       if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
-        _errorMessage = 'No server URL provided for this share link.';
+        _missingServerUrl = true;
       });
       return;
     }
@@ -235,20 +238,22 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
     );
   }
 
-  String _formatExpiry(String raw) {
+  String _formatExpiry(String raw, AppLocalizations l10n) {
     final parsed = DateTime.tryParse(raw);
     if (parsed == null) return '';
     final local = parsed.toLocal();
     final y = local.year.toString().padLeft(4, '0');
     final m = local.month.toString().padLeft(2, '0');
     final d = local.day.toString().padLeft(2, '0');
-    return 'Expires $y-$m-$d';
+    return l10n.miscExpiresDate('$y-$m-$d');
   }
 
-  String _shareAttribution(ShareInfo share) {
+  String _shareAttribution(ShareInfo share, AppLocalizations l10n) {
     final parts = <String>[
-      if (share.username.trim().isNotEmpty) 'Shared by ${share.username.trim()}',
-      if (share.expires.trim().isNotEmpty) _formatExpiry(share.expires.trim()),
+      if (share.username.trim().isNotEmpty)
+        l10n.miscSharedBy(share.username.trim()),
+      if (share.expires.trim().isNotEmpty)
+        _formatExpiry(share.expires.trim(), l10n),
     ].where((p) => p.isNotEmpty).toList();
     return parts.join(' · ');
   }
@@ -308,11 +313,14 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
         ),
       );
     }
+    final l10n = context.l10n;
     final share = _share;
-    if (_errorMessage != null || share == null) {
+    if (_missingServerUrl || _errorMessage != null || share == null) {
       return wrapWithBanner(
         _ShareErrorState(
-          message: _errorMessage ?? 'This share could not be loaded.',
+          message: _missingServerUrl
+              ? l10n.miscShareNoServerUrl
+              : (_errorMessage ?? l10n.miscShareLoadFailed),
           onRetry: () => unawaited(_loadShare()),
           onSignIn: () => context.go('/onboarding'),
         ),
@@ -321,7 +329,7 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
     if (share.entries.isEmpty) {
       return wrapWithBanner(
         _ShareErrorState(
-          message: 'This share does not contain any playable tracks.',
+          message: l10n.miscShareNoPlayableTracks,
           onRetry: () => unawaited(_loadShare()),
           onSignIn: () => context.go('/onboarding'),
         ),
@@ -359,24 +367,25 @@ class _PublicShareScreenState extends ConsumerState<PublicShareScreen> {
           )
         : null;
 
+    final attribution = _shareAttribution(share, l10n);
     return wrapWithBanner(switch (kind) {
       ShareKind.track => _SharedTrackView(
           share: share,
           track: share.entries.first,
-          attribution: _shareAttribution(share),
+          attribution: attribution,
           uploadTargetName: uploadTargetName,
           onUploadToServer: onUploadToServer,
         ),
       ShareKind.album => _SharedAlbumView(
           share: share,
-          attribution: _shareAttribution(share),
+          attribution: attribution,
           uploadTargetName: uploadTargetName,
           onUploadToServer: onUploadToServer,
         ),
       ShareKind.playlist => _SharedPlaylistView(
           share: share,
           heroCover: heroCover,
-          attribution: _shareAttribution(share),
+          attribution: attribution,
           uploadTargetName: uploadTargetName,
           onUploadToServer: onUploadToServer,
         ),
@@ -393,6 +402,7 @@ class _OpenInAppBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Container(
       margin: const EdgeInsets.fromLTRB(
         AppTokens.spaceMd,
@@ -416,7 +426,7 @@ class _OpenInAppBanner extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Open in Kikite',
+                  l10n.miscOpenInKikite,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -424,7 +434,7 @@ class _OpenInAppBanner extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'Play in the installed app',
+                  l10n.miscPlayInInstalledApp,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 11, color: c.dim),
@@ -440,10 +450,10 @@ class _OpenInAppBanner extends StatelessWidget {
               minimumSize: const Size(0, 34),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            child: const Text('Open app', style: TextStyle(fontSize: 12.5)),
+            child: Text(l10n.miscOpenApp, style: const TextStyle(fontSize: 12.5)),
           ),
           IconButton(
-            tooltip: 'Dismiss',
+            tooltip: l10n.miscDismiss,
             visualDensity: VisualDensity.compact,
             onPressed: onDismiss,
             icon: Icon(LucideIcons.x, size: 15, color: c.dim),
@@ -470,6 +480,7 @@ class _SharePasswordGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
@@ -489,15 +500,15 @@ class _SharePasswordGate extends StatelessWidget {
                 Icon(LucideIcons.lock, size: 32, color: c.accent),
                 const SizedBox(height: AppTokens.spaceMd),
                 Text(
-                  'Protected Share',
+                  l10n.miscProtectedShare,
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 6),
                 Text(
                   wrongPassword
-                      ? 'Incorrect password. Please try again.'
-                      : 'Enter the share password to listen.',
+                      ? l10n.miscIncorrectPasswordRetry
+                      : l10n.miscEnterSharePassword,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: wrongPassword ? c.err : c.dim,
@@ -510,20 +521,20 @@ class _SharePasswordGate extends StatelessWidget {
                   obscureText: true,
                   autofocus: true,
                   onSubmitted: (_) => onUnlock(),
-                  decoration: const InputDecoration(
-                    labelText: 'Share password',
-                    prefixIcon: Icon(LucideIcons.keyRound, size: 17),
+                  decoration: InputDecoration(
+                    labelText: l10n.miscSharePassword,
+                    prefixIcon: const Icon(LucideIcons.keyRound, size: 17),
                   ),
                 ),
                 const SizedBox(height: AppTokens.spaceMd),
                 FilledButton(
                   onPressed: onUnlock,
-                  child: const Text('Unlock'),
+                  child: Text(l10n.miscUnlock),
                 ),
                 const SizedBox(height: AppTokens.spaceSm),
                 TextButton(
                   onPressed: onSignIn,
-                  child: const Text('Sign in to server'),
+                  child: Text(l10n.miscSignInToServerGeneric),
                 ),
               ],
             ),
@@ -548,6 +559,7 @@ class _ShareErrorState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
@@ -559,7 +571,7 @@ class _ShareErrorState extends StatelessWidget {
               Icon(LucideIcons.link2Off, size: 36, color: c.dim),
               const SizedBox(height: AppTokens.spaceMd),
               Text(
-                'Share unavailable',
+                l10n.miscShareUnavailable,
                 style: Theme.of(context).textTheme.titleLarge,
                 textAlign: TextAlign.center,
               ),
@@ -578,11 +590,11 @@ class _ShareErrorState extends StatelessWidget {
                   FilledButton.icon(
                     onPressed: onRetry,
                     icon: const Icon(LucideIcons.refreshCw, size: 15),
-                    label: const Text('Retry'),
+                    label: Text(l10n.commonRetry),
                   ),
                   OutlinedButton(
                     onPressed: onSignIn,
-                    child: const Text('Sign in'),
+                    child: Text(l10n.onboardingSignIn),
                   ),
                 ],
               ),
@@ -612,6 +624,7 @@ class _SharedPlaylistView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final entries = share.entries;
@@ -619,7 +632,7 @@ class _SharedPlaylistView extends ConsumerWidget {
     final durLabel = formatTotalDuration(totalSecs);
     final title = share.description.trim().isNotEmpty
         ? share.description.trim()
-        : 'Shared Playlist';
+        : l10n.miscSharedPlaylist;
 
     return SingleChildScrollView(
       padding: EdgeInsets.all(isWide ? AppTokens.spaceXl : AppTokens.spaceMd),
@@ -649,7 +662,7 @@ class _SharedPlaylistView extends ConsumerWidget {
                     const SizedBox(height: 4),
                     Text(
                       [
-                        '${entries.length} tracks',
+                        l10n.miscTracksCountRaw(entries.length),
                         if (durLabel.isNotEmpty) durLabel,
                         if (attribution.isNotEmpty) attribution,
                       ].join(' · '),
@@ -720,6 +733,7 @@ class _SharedAlbumView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final entries = share.entries;
@@ -732,14 +746,14 @@ class _SharedAlbumView extends ConsumerWidget {
         ? first.album.trim()
         : (share.description.trim().isNotEmpty
               ? share.description.trim()
-              : 'Shared Album');
+              : l10n.miscSharedAlbum);
     final artistName = first.formattedArtist.trim();
     final totalSecs = entries.fold<int>(0, (acc, t) => acc + t.duration);
     final durLabel = formatTotalDuration(totalSecs);
     final metaParts = <String>[
       if (first.year > 0) '${first.year}',
       if (first.genre.trim().isNotEmpty) first.genre.trim(),
-      '${entries.length} tracks',
+      l10n.miscTracksCountRaw(entries.length),
       if (durLabel.isNotEmpty) durLabel,
     ];
 
@@ -764,7 +778,7 @@ class _SharedAlbumView extends ConsumerWidget {
               4,
             ),
             child: Text(
-              'DISC ${t.discNumber}',
+              l10n.miscDiscNumberUpper(t.discNumber),
               style: Theme.of(context).textTheme.labelSmall,
             ),
           ),
@@ -1073,7 +1087,11 @@ class _SharedTrackViewState extends ConsumerState<_SharedTrackView> {
                             : Icons.play_arrow_rounded,
                         size: 21,
                       ),
-                      label: Text(isPlaying ? 'Pause' : 'Play'),
+                      label: Text(
+                        isPlaying
+                            ? context.l10n.commonPause
+                            : context.l10n.commonPlay,
+                      ),
                     ),
                   ),
                   SizedBox(
@@ -1087,7 +1105,7 @@ class _SharedTrackViewState extends ConsumerState<_SharedTrackView> {
                         padding: const EdgeInsets.symmetric(horizontal: 18),
                       ),
                       icon: const Icon(LucideIcons.maximize2, size: 16),
-                      label: const Text('Full player'),
+                      label: Text(context.l10n.miscFullPlayer),
                     ),
                   ),
                   if (uploadTargetName != null && onUploadToServer != null)
@@ -1136,7 +1154,7 @@ class _UploadToServerButton extends StatelessWidget {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
         icon: const Icon(LucideIcons.uploadCloud, size: 16),
-        label: Text('Upload to $serverName'),
+        label: Text(context.l10n.miscUploadToServer(serverName)),
       ),
     );
   }

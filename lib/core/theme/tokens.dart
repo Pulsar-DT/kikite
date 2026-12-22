@@ -3,6 +3,8 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/l10n.dart';
+
 /// Supported visual themes — includes neutral modes, curated multi-tone
 /// palettes, and a live system Material You dynamic theme.
 enum AppThemeMode {
@@ -29,6 +31,25 @@ enum AppThemeMode {
   final String id;
   final String label;
   final String? subtitle;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    AppThemeMode.dark => l10n.finThemeDark,
+    AppThemeMode.light => l10n.finThemeLight,
+    AppThemeMode.amoled => l10n.finThemeAmoled,
+    AppThemeMode.midnight => l10n.finThemeMidnight,
+    AppThemeMode.nordic => l10n.finThemeNordic,
+    AppThemeMode.espresso => l10n.finThemeEspresso,
+    AppThemeMode.sakura => l10n.finThemeSakura,
+    AppThemeMode.forest => l10n.finThemeForest,
+    AppThemeMode.materialYou => l10n.finThemeMaterialYou,
+    AppThemeMode.materialYouAmoled => l10n.finThemeMaterialYouAmoled,
+  };
+
+  String? localizedSubtitle(AppLocalizations l10n) => switch (this) {
+    AppThemeMode.materialYou => l10n.finThemeMaterialYouSubtitle,
+    AppThemeMode.materialYouAmoled => l10n.finThemeMaterialYouAmoledSubtitle,
+    _ => null,
+  };
 
   bool get isMaterialYou =>
       this == AppThemeMode.materialYou ||
@@ -62,6 +83,15 @@ enum AppAccent {
   final String label;
   final Color color;
   final Color lightColor;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    AppAccent.teal => l10n.finAccentTeal,
+    AppAccent.green => l10n.finAccentGreen,
+    AppAccent.blue => l10n.finAccentBlue,
+    AppAccent.purple => l10n.finAccentPurple,
+    AppAccent.orange => l10n.finAccentOrange,
+    AppAccent.pink => l10n.finAccentPink,
+  };
 
   Color colorFor(AppThemeMode mode, {Brightness? brightnessOverride}) {
     final useLight =
@@ -98,6 +128,14 @@ enum AmbienceStyle {
   const AmbienceStyle(this.id, this.label);
   final String id;
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    AmbienceStyle.blur => l10n.ambienceBlur,
+    AmbienceStyle.coverBlur => l10n.setBAmbienceCoverBlur,
+    AmbienceStyle.gradient => l10n.ambienceGradient,
+    AmbienceStyle.solid => l10n.ambienceSolid,
+    AmbienceStyle.none => l10n.commonNone,
+  };
 
   static AmbienceStyle fromId(String? id) => values.firstWhere(
     (e) => e.id == id,

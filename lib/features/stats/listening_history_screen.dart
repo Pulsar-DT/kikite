@@ -10,11 +10,16 @@ import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../player/player_widgets.dart';
 
 /// Formats a timestamp into a human-friendly relative label such as
 /// `"Just now"`, `"5m ago"`, `"2h ago"`, `"Yesterday 14:20"`, or `"Mar 12, 14:20"`.
-String formatRelativeTimestamp(DateTime? timestamp, {DateTime? now}) {
+String formatRelativeTimestamp(
+  DateTime? timestamp, {
+  DateTime? now,
+  AppLocalizations? l10n,
+}) {
   if (timestamp == null) return '';
   final local = timestamp.toLocal();
   final refNow = (now ?? DateTime.now()).toLocal();
@@ -24,21 +29,22 @@ String formatRelativeTimestamp(DateTime? timestamp, {DateTime? now}) {
     return _formatDateTimeShort(local, refNow);
   }
   if (diff.inSeconds < 45) {
-    return 'Just now';
+    return l10n?.miscTimeJustNow ?? 'Just now';
   }
   if (diff.inMinutes < 60) {
-    return '${diff.inMinutes}m ago';
+    return l10n?.miscTimeMinutesAgo(diff.inMinutes) ?? '${diff.inMinutes}m ago';
   }
   if (diff.inHours < 24 &&
       local.year == refNow.year &&
       local.month == refNow.month &&
       local.day == refNow.day) {
-    return '${diff.inHours}h ago';
+    return l10n?.miscTimeHoursAgo(diff.inHours) ?? '${diff.inHours}h ago';
   }
   final todayStart = DateTime(refNow.year, refNow.month, refNow.day);
   final yesterdayStart = todayStart.subtract(const Duration(days: 1));
   if (!local.isBefore(yesterdayStart) && local.isBefore(todayStart)) {
-    return 'Yesterday ${_pad2(local.hour)}:${_pad2(local.minute)}';
+    final time = '${_pad2(local.hour)}:${_pad2(local.minute)}';
+    return l10n?.miscTimeYesterdayAt(time) ?? 'Yesterday $time';
   }
   return _formatDateTimeShort(local, refNow);
 }
@@ -107,6 +113,7 @@ class _ListeningHistoryViewState extends ConsumerState<ListeningHistoryView> {
   bool _loadingMore = false;
   bool _hasMore = true;
   String? _error;
+  bool _noActiveServer = false;
   bool _unsupported = false;
   int _epoch = 0;
 
@@ -124,7 +131,8 @@ class _ListeningHistoryViewState extends ConsumerState<ListeningHistoryView> {
         setState(() {
           _loading = false;
           _loadingMore = false;
-          _error = 'No active server connected.';
+          _error = null;
+          _noActiveServer = true;
           _unsupported = false;
         });
       }
@@ -139,6 +147,7 @@ class _ListeningHistoryViewState extends ConsumerState<ListeningHistoryView> {
       if (reset) {
         _loading = _entries.isEmpty;
         _error = null;
+        _noActiveServer = false;
         _unsupported = false;
       } else {
         _loadingMore = true;
@@ -219,7 +228,7 @@ class _ListeningHistoryViewState extends ConsumerState<ListeningHistoryView> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not play track: $e')),
+        SnackBar(content: Text(context.l10n.miscCouldNotPlayTrack('$e'))),
       );
     }
   }
@@ -245,6 +254,9 @@ class _ListeningHistoryViewState extends ConsumerState<ListeningHistoryView> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
+    final effectiveError =
+        _error ?? (_noActiveServer ? l10n.miscNoActiveServerConnected : null);
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final hPad = widget.embedded
@@ -257,7 +269,7 @@ class _ListeningHistoryViewState extends ConsumerState<ListeningHistoryView> {
           children: [
             if (GoRouter.maybeOf(context)?.canPop() ?? false) ...[
               IconButton(
-                tooltip: 'Back',
+                tooltip: l10n.commonBack,
                 onPressed: () => context.pop(),
                 icon: const Icon(LucideIcons.chevronLeft, size: 22),
               ),
@@ -268,21 +280,21 @@ class _ListeningHistoryViewState extends ConsumerState<ListeningHistoryView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Listening History',
+                    l10n.miscListeningHistoryTitle,
                     style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Your recently played tracks in chronological order',
+                    l10n.miscListeningHistorySubtitle,
                     style: TextStyle(color: c.dim, fontSize: 13),
                   ),
                 ],
               ),
             ),
             IconButton(
-              tooltip: 'Refresh history',
+              tooltip: l10n.miscRefreshHistoryTooltip,
               onPressed: _loading ? null : () => unawaited(_load(reset: true)),
               icon: const Icon(LucideIcons.refreshCw, size: 18),
             ),
@@ -298,23 +310,22 @@ class _ListeningHistoryViewState extends ConsumerState<ListeningHistoryView> {
       else if (_unsupported)
         _InfoEmptyCard(
           icon: LucideIcons.history,
-          title: 'Listening History unavailable',
-          subtitle:
-              'Your server does not expose getScrobbles.view. Connect to a server with scrobble history enabled.',
-          actionLabel: 'Retry',
+          title: l10n.miscHistoryUnavailableTitle,
+          subtitle: l10n.miscHistoryUnavailableSubtitle,
+          actionLabel: l10n.commonRetry,
           onAction: () => unawaited(_load(reset: true)),
         )
-      else if (_error != null)
+      else if (effectiveError != null)
         NetworkErrorView(
-          message: _error!,
+          message: effectiveError,
           onRetry: () => unawaited(_load(reset: true)),
           onBrowseDownloads: () => context.go('/downloads'),
         )
       else if (_entries.isEmpty)
-        const _InfoEmptyCard(
+        _InfoEmptyCard(
           icon: LucideIcons.history,
-          title: 'No listening history yet',
-          subtitle: 'Tracks you listen to will appear here with timestamps.',
+          title: l10n.miscNoListeningHistoryYet,
+          subtitle: l10n.miscNoListeningHistoryHint,
         )
       else ...[
         Container(
@@ -353,7 +364,9 @@ class _ListeningHistoryViewState extends ConsumerState<ListeningHistoryView> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(LucideIcons.chevronDown, size: 16),
-              label: Text(_loadingMore ? 'Loading…' : 'Load More'),
+              label: Text(
+                _loadingMore ? l10n.commonLoading : l10n.miscLoadMore,
+              ),
             ),
           ),
         ],
@@ -395,10 +408,13 @@ class _ScrobbleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final track = entry.entry;
     final title = (track?.title.isNotEmpty ?? false)
         ? track!.title
-        : (entry.mediaFileId.isNotEmpty ? entry.mediaFileId : 'Unknown track');
+        : (entry.mediaFileId.isNotEmpty
+            ? entry.mediaFileId
+            : l10n.miscUnknownTrack);
     final artist = track?.formattedArtist ?? '';
     final album = track?.album ?? '';
     final subtitle = artist.isNotEmpty && album.isNotEmpty
@@ -407,7 +423,7 @@ class _ScrobbleRow extends StatelessWidget {
     final coverArt = track != null
         ? (track.coverArt.isNotEmpty ? track.coverArt : track.id)
         : '';
-    final relTime = formatRelativeTimestamp(entry.playedAt);
+    final relTime = formatRelativeTimestamp(entry.playedAt, l10n: l10n);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -473,7 +489,7 @@ class _ScrobbleRow extends StatelessWidget {
               if (onContextMenu != null)
                 Builder(
                   builder: (btnCtx) => IconButton(
-                    tooltip: 'More options',
+                    tooltip: btnCtx.l10n.miscMoreOptions,
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(
@@ -516,6 +532,7 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
   List<NowPlayingEntry> _entries = const [];
   bool _loading = true;
   String? _error;
+  bool _noActiveServer = false;
 
   @override
   void initState() {
@@ -530,7 +547,8 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'No active server connected.';
+          _error = null;
+          _noActiveServer = true;
         });
       }
       return;
@@ -538,6 +556,7 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
     setState(() {
       _loading = true;
       _error = null;
+      _noActiveServer = false;
     });
     try {
       final list = await client.getNowPlaying();
@@ -555,17 +574,22 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
     }
   }
 
-  String _minutesAgoLabel(int minutesAgo) {
-    if (minutesAgo <= 0) return 'Just now';
-    if (minutesAgo < 60) return '${minutesAgo}m ago';
+  String _minutesAgoLabel(AppLocalizations l10n, int minutesAgo) {
+    if (minutesAgo <= 0) return l10n.miscTimeJustNow;
+    if (minutesAgo < 60) return l10n.miscTimeMinutesAgo(minutesAgo);
     final h = minutesAgo ~/ 60;
     final m = minutesAgo % 60;
-    return m == 0 ? '${h}h ago' : '${h}h ${m}m ago';
+    return m == 0
+        ? l10n.miscTimeHoursAgo(h)
+        : l10n.miscTimeHoursMinutesAgo(h, m);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
+    final effectiveError =
+        _error ?? (_noActiveServer ? l10n.miscNoActiveServerConnected : null);
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final hPad = widget.embedded
@@ -578,7 +602,7 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
           children: [
             if (GoRouter.maybeOf(context)?.canPop() ?? false) ...[
               IconButton(
-                tooltip: 'Back',
+                tooltip: l10n.commonBack,
                 onPressed: () => context.pop(),
                 icon: const Icon(LucideIcons.chevronLeft, size: 22),
               ),
@@ -589,21 +613,21 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Live Server Activity',
+                    l10n.miscLiveActivityTitle,
                     style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Active listeners across this server right now',
+                    l10n.miscLiveActivitySubtitle,
                     style: TextStyle(color: c.dim, fontSize: 13),
                   ),
                 ],
               ),
             ),
             IconButton(
-              tooltip: 'Refresh live activity',
+              tooltip: l10n.miscRefreshLiveActivityTooltip,
               onPressed: _loading ? null : () => unawaited(_load()),
               icon: const Icon(LucideIcons.refreshCw, size: 18),
             ),
@@ -615,7 +639,7 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
           children: [
             Expanded(
               child: Text(
-                '${_entries.length} active ${_entries.length == 1 ? 'listener' : 'listeners'}',
+                l10n.miscActiveListenersCount(_entries.length),
                 style: TextStyle(
                   color: c.dim,
                   fontSize: 13,
@@ -626,7 +650,7 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
             OutlinedButton.icon(
               onPressed: _loading ? null : () => unawaited(_load()),
               icon: const Icon(LucideIcons.refreshCw, size: 14),
-              label: const Text('Refresh'),
+              label: Text(l10n.commonRefresh),
             ),
           ],
         ),
@@ -637,19 +661,18 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
           padding: EdgeInsets.symmetric(vertical: 64),
           child: Center(child: CircularProgressIndicator()),
         )
-      else if (_error != null)
+      else if (effectiveError != null)
         NetworkErrorView(
-          message: _error!,
+          message: effectiveError,
           onRetry: () => unawaited(_load()),
           onBrowseDownloads: () => context.go('/downloads'),
         )
       else if (_entries.isEmpty)
         _InfoEmptyCard(
           icon: LucideIcons.radio,
-          title: 'No active listeners right now',
-          subtitle:
-              'When someone on this server starts playing music, they will show up here.',
-          actionLabel: 'Refresh',
+          title: l10n.miscNoActiveListenersTitle,
+          subtitle: l10n.miscNoActiveListenersSubtitle,
+          actionLabel: l10n.commonRefresh,
           onAction: () => unawaited(_load()),
         )
       else ...[
@@ -666,7 +689,7 @@ class _LiveActivityViewState extends ConsumerState<LiveActivityView> {
                 if (i > 0) Divider(height: 1, color: c.line),
                 _NowPlayingRow(
                   entry: _entries[i],
-                  minutesAgoText: _minutesAgoLabel(_entries[i].minutesAgo),
+                  minutesAgoText: _minutesAgoLabel(l10n, _entries[i].minutesAgo),
                   onTap: () => unawaited(
                     ref
                         .read(playbackControllerProvider)
@@ -759,7 +782,9 @@ class _NowPlayingRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      track.title.isNotEmpty ? track.title : 'Unknown track',
+                      track.title.isNotEmpty
+                          ? track.title
+                          : context.l10n.miscUnknownTrack,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

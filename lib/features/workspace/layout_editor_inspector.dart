@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,6 +41,12 @@ String editorBucketShortLabel(WorkspaceAspectBucket bucket) => switch (bucket) {
   WorkspaceAspectBucket.portrait => 'Portrait',
   WorkspaceAspectBucket.landscape => 'Landscape',
 };
+
+/// Localized short name for each [WorkspaceAspectBucket] in the editor.
+String editorBucketShortLocalizedLabel(
+  AppLocalizations l10n,
+  WorkspaceAspectBucket bucket,
+) => bucket.localizedLabel(l10n);
 
 /// Icon representing each [WorkspaceAspectBucket] in the editor.
 IconData editorBucketIcon(WorkspaceAspectBucket bucket) => switch (bucket) {
@@ -114,6 +121,7 @@ class LayoutEditorSidePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final c = context.colors;
     return Container(
       width: 300,
@@ -144,21 +152,21 @@ class LayoutEditorSidePanel extends StatelessWidget {
                     child: Row(
                       children: [
                         _PanelTabPill(
-                          label: 'Tile',
+                          label: l10n.wsTileTab,
                           icon: LucideIcons.slidersHorizontal,
                           selected: activeTab == LayoutEditorPanelTab.inspector,
                           onTap: () =>
                               onSelectTab(LayoutEditorPanelTab.inspector),
                         ),
                         _PanelTabPill(
-                          label: 'Add',
+                          label: l10n.commonAdd,
                           icon: LucideIcons.plus,
                           selected: activeTab == LayoutEditorPanelTab.modules,
                           onTap: () =>
                               onSelectTab(LayoutEditorPanelTab.modules),
                         ),
                         _PanelTabPill(
-                          label: 'Canvas',
+                          label: l10n.wsCanvasTab,
                           icon: LucideIcons.layoutGrid,
                           selected: activeTab == LayoutEditorPanelTab.colors,
                           onTap: () => onSelectTab(LayoutEditorPanelTab.colors),
@@ -169,7 +177,7 @@ class LayoutEditorSidePanel extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 IconButton(
-                  tooltip: 'Hide panel',
+                  tooltip: l10n.wsHidePanel,
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(
                     minWidth: 28,
@@ -295,6 +303,7 @@ class _EmptyInspectorPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final c = context.colors;
     return Center(
       child: Padding(
@@ -305,7 +314,7 @@ class _EmptyInspectorPlaceholder extends StatelessWidget {
             Icon(LucideIcons.mousePointerClick, size: 28, color: c.faint),
             const SizedBox(height: 10),
             Text(
-              'No tile selected',
+              l10n.wsNoTileSelected,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -314,7 +323,7 @@ class _EmptyInspectorPlaceholder extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Tap any tile on the canvas to adjust its size, background, and module options.',
+              l10n.wsNoTileSelectedHint,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: c.dim),
             ),
@@ -327,7 +336,7 @@ class _EmptyInspectorPlaceholder extends StatelessWidget {
                 foregroundColor: c.text,
               ),
               icon: const Icon(LucideIcons.plus, size: 14),
-              label: const Text('Add module', style: TextStyle(fontSize: 12)),
+              label: Text(l10n.wsAddModule, style: const TextStyle(fontSize: 12)),
             ),
             if (onPasteTile != null)
               ValueListenableBuilder<WorkspaceTileClipboardEntry?>(
@@ -344,7 +353,9 @@ class _EmptyInspectorPlaceholder extends StatelessWidget {
                       ),
                       icon: const Icon(LucideIcons.clipboardPaste, size: 14),
                       label: Text(
-                        'Paste ${clipEntry.tile.type.label}',
+                        l10n.wsPasteTileNamed(
+                          clipEntry.tile.type.localizedLabel(l10n),
+                        ),
                         style: const TextStyle(fontSize: 12),
                       ),
                     ),
@@ -379,14 +390,16 @@ class _LayoutModulePaletteContentState
     extends State<LayoutModulePaletteContent> {
   final Set<WorkspaceModuleCategory> _collapsed = <WorkspaceModuleCategory>{};
 
-  static String _categoryTitle(WorkspaceModuleCategory category) =>
-      switch (category) {
-        WorkspaceModuleCategory.media => 'Media & Visuals',
-        WorkspaceModuleCategory.info => 'Track Info & Specs',
-        WorkspaceModuleCategory.controls => 'Playback Controls',
-        WorkspaceModuleCategory.actions => 'Actions & Buttons',
-        WorkspaceModuleCategory.panels => 'Panels',
-      };
+  static String _categoryTitle(
+    AppLocalizations l10n,
+    WorkspaceModuleCategory category,
+  ) => switch (category) {
+    WorkspaceModuleCategory.media => l10n.wsPaletteMediaVisuals,
+    WorkspaceModuleCategory.info => l10n.wsPaletteTrackInfoSpecs,
+    WorkspaceModuleCategory.controls => l10n.wsPalettePlaybackControls,
+    WorkspaceModuleCategory.actions => l10n.wsPaletteActionsButtons,
+    WorkspaceModuleCategory.panels => l10n.wsCategoryPanels,
+  };
 
   static IconData _categoryIcon(WorkspaceModuleCategory category) =>
       switch (category) {
@@ -399,6 +412,7 @@ class _LayoutModulePaletteContentState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final c = context.colors;
     return ListView(
       controller: widget.scrollController,
@@ -443,7 +457,7 @@ class _LayoutModulePaletteContentState
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              _categoryTitle(category).toUpperCase(),
+                              _categoryTitle(l10n, category).toUpperCase(),
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
@@ -536,7 +550,7 @@ class _LayoutModulePaletteContentState
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
-                                        type.label,
+                                        type.localizedLabel(l10n),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -547,7 +561,12 @@ class _LayoutModulePaletteContentState
                                       ),
                                       const SizedBox(height: 1),
                                       Text(
-                                        'Default ${type.defaultColSpan}×${type.defaultRowSpan} · Min ${type.minColSpan}×${type.minRowSpan}',
+                                        l10n.wsModuleSizeSpec(
+                                          type.defaultColSpan,
+                                          type.defaultRowSpan,
+                                          type.minColSpan,
+                                          type.minRowSpan,
+                                        ),
                                         style: TextStyle(
                                           fontSize: 10,
                                           color: c.dim,
@@ -758,6 +777,7 @@ class _LayoutTileInspectorContentState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final c = context.colors;
     final tile = widget.tile;
     final bucket = widget.bucket;
@@ -817,7 +837,7 @@ class _LayoutTileInspectorContentState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    tile.type.label,
+                    tile.type.localizedLabel(l10n),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -827,7 +847,12 @@ class _LayoutTileInspectorContentState
                     ),
                   ),
                   Text(
-                    '${tile.colSpan}×${tile.rowSpan} at (${tile.col}, ${tile.row})',
+                    l10n.wsTileCoordsSummary(
+                      tile.colSpan,
+                      tile.rowSpan,
+                      tile.col,
+                      tile.row,
+                    ),
                     style: TextStyle(
                       fontSize: 10,
                       fontFeatures: const [FontFeature.tabularFigures()],
@@ -842,13 +867,13 @@ class _LayoutTileInspectorContentState
         const SizedBox(height: 12),
 
         // Position & Size steppers
-        _SectionLabel('Position & Size'),
+        _SectionLabel(l10n.wsPositionAndSize),
         const SizedBox(height: 6),
         Row(
           children: [
             Expanded(
               child: _GridStepper(
-                label: 'W',
+                label: l10n.wsDimWidthShort,
                 value: tile.colSpan,
                 min: tile.type.minColSpan,
                 max: bucket.cols - tile.col,
@@ -858,7 +883,7 @@ class _LayoutTileInspectorContentState
             const SizedBox(width: 6),
             Expanded(
               child: _GridStepper(
-                label: 'H',
+                label: l10n.wsDimHeightShort,
                 value: tile.rowSpan,
                 min: tile.type.minRowSpan,
                 max: bucket.rows - tile.row,
@@ -872,7 +897,7 @@ class _LayoutTileInspectorContentState
           children: [
             Expanded(
               child: _GridStepper(
-                label: 'Col',
+                label: l10n.wsDimColShort,
                 value: tile.col,
                 min: 0,
                 max: bucket.cols - tile.colSpan,
@@ -882,7 +907,7 @@ class _LayoutTileInspectorContentState
             const SizedBox(width: 6),
             Expanded(
               child: _GridStepper(
-                label: 'Row',
+                label: l10n.wsDimRowShort,
                 value: tile.row,
                 min: 0,
                 max: bucket.rows - tile.rowSpan,
@@ -894,7 +919,7 @@ class _LayoutTileInspectorContentState
         const SizedBox(height: 14),
 
         // Layer & Framing (Z-order, Full bleed, Opacity, Corner radius)
-        const _SectionLabel('Layer & Framing'),
+        _SectionLabel(l10n.wsLayerAndFraming),
         const SizedBox(height: 6),
         Container(
           height: 34,
@@ -907,7 +932,7 @@ class _LayoutTileInspectorContentState
           child: Row(
             children: [
               Text(
-                'Layer',
+                l10n.wsLayerLabel,
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -923,7 +948,7 @@ class _LayoutTileInspectorContentState
                   border: Border.all(color: c.line),
                 ),
                 child: Text(
-                  'z: ${tile.zIndex}',
+                  l10n.wsZIndexValue(tile.zIndex),
                   key: const Key('tile-z-index-readout'),
                   style: TextStyle(
                     fontSize: 10.5,
@@ -937,25 +962,25 @@ class _LayoutTileInspectorContentState
               _LayerIconButton(
                 key: const Key('tile-layer-back'),
                 icon: LucideIcons.arrowDownToLine,
-                tooltip: 'Send to Back',
+                tooltip: l10n.wsSendToBack,
                 onTap: () => widget.onUpdateLayer?.call(toBack: true),
               ),
               _LayerIconButton(
                 key: const Key('tile-layer-down'),
                 icon: LucideIcons.arrowDown,
-                tooltip: 'Backward',
+                tooltip: l10n.wsBackward,
                 onTap: () => widget.onUpdateLayer?.call(delta: -1),
               ),
               _LayerIconButton(
                 key: const Key('tile-layer-up'),
                 icon: LucideIcons.arrowUp,
-                tooltip: 'Forward',
+                tooltip: l10n.navForward,
                 onTap: () => widget.onUpdateLayer?.call(delta: 1),
               ),
               _LayerIconButton(
                 key: const Key('tile-layer-front'),
                 icon: LucideIcons.arrowUpToLine,
-                tooltip: 'Bring to Front',
+                tooltip: l10n.wsBringToFront,
                 onTap: () => widget.onUpdateLayer?.call(toFront: true),
               ),
             ],
@@ -964,8 +989,8 @@ class _LayoutTileInspectorContentState
         const SizedBox(height: 6),
         _CompactSwitchRow(
           key: const Key('tile-bleed-switch'),
-          label: 'Full bleed (edge-to-edge)',
-          subtitle: 'Ignore canvas padding & tile gap on outer edges',
+          label: l10n.wsFullBleed,
+          subtitle: l10n.wsFullBleedSubtitle,
           value: tile.bleed,
           onChanged: (v) =>
               _patchConfig(<String, dynamic>{'bleed': v ? true : null}),
@@ -973,7 +998,7 @@ class _LayoutTileInspectorContentState
         const SizedBox(height: 4),
         _CompactSliderRow(
           sliderKey: const Key('tile-opacity-slider'),
-          label: 'Tile opacity',
+          label: l10n.wsTileOpacity,
           valueLabel: '${(tile.tileOpacity * 100).round()}%',
           value: tile.tileOpacity.clamp(0.1, 1.0),
           min: 0.1,
@@ -989,10 +1014,10 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 2),
           _CompactSliderRow(
             sliderKey: const Key('tile-radius-slider'),
-            label: 'Corner radius',
+            label: l10n.wsCornerRadius,
             valueLabel: tile.tileRadiusOverride == null
-                ? 'Preset'
-                : '${tile.tileRadiusOverride!.round()} px',
+                ? l10n.eqPreset
+                : l10n.wsPxValue('${tile.tileRadiusOverride!.round()}'),
             value: (tile.tileRadiusOverride ?? 0.0).clamp(0.0, 24.0),
             min: 0.0,
             max: 24.0,
@@ -1011,7 +1036,7 @@ class _LayoutTileInspectorContentState
                         vertical: 1,
                       ),
                       child: Text(
-                        'Auto',
+                        l10n.commonAuto,
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w600,
@@ -1029,17 +1054,17 @@ class _LayoutTileInspectorContentState
         const SizedBox(height: 14),
 
         // Background style & border
-        _SectionLabel('Appearance'),
+        _SectionLabel(l10n.settingsCategoryAppearance),
         const SizedBox(height: 6),
         Wrap(
           spacing: 6,
           runSpacing: 6,
           children: [
-            for (final opt in const [
-              ('default', 'Theme'),
-              ('transparent', 'Transparent'),
-              ('blur', 'Blur'),
-              ('custom', 'Custom'),
+            for (final opt in [
+              ('default', l10n.settingsTheme),
+              ('transparent', l10n.wsStyleTransparent),
+              ('blur', l10n.ambienceBlur),
+              ('custom', l10n.wsPresetCustom),
             ])
               ChoiceChip(
                 label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -1119,7 +1144,7 @@ class _LayoutTileInspectorContentState
               color: c.text,
             ),
             decoration: InputDecoration(
-              labelText: 'Hex color (#RRGGBB)',
+              labelText: l10n.wsHexColorHint,
               isDense: true,
               filled: true,
               fillColor: c.bg,
@@ -1139,7 +1164,7 @@ class _LayoutTileInspectorContentState
         ],
         const SizedBox(height: 6),
         _CompactSwitchRow(
-          label: 'Show border',
+          label: l10n.wsShowBorder,
           value: tile.showBorder,
           onChanged: (v) =>
               _patchConfig(<String, dynamic>{'showBorder': v ? null : false}),
@@ -1173,7 +1198,7 @@ class _LayoutTileInspectorContentState
                       Icon(LucideIcons.palette, size: 12, color: c.accent),
                       const SizedBox(width: 6),
                       Text(
-                        'Colors',
+                        l10n.wsColorsSection,
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
@@ -1219,7 +1244,7 @@ class _LayoutTileInspectorContentState
                       const SizedBox(height: 8),
                       _TileColorOverrideEditor(
                         fieldKey: const Key('tile-color-fg'),
-                        label: 'Foreground / Text',
+                        label: l10n.wsColorForegroundText,
                         currentHex: tile.fgColorHex,
                         swatches: _fgSwatchHexes,
                         onChanged: (hex) =>
@@ -1228,7 +1253,7 @@ class _LayoutTileInspectorContentState
                       const SizedBox(height: 10),
                       _TileColorOverrideEditor(
                         fieldKey: const Key('tile-color-accent'),
-                        label: 'Accent',
+                        label: l10n.wsColorAccent,
                         currentHex: tile.accentColorHex,
                         swatches: _accentSwatchHexes,
                         onChanged: (hex) =>
@@ -1237,7 +1262,7 @@ class _LayoutTileInspectorContentState
                       const SizedBox(height: 10),
                       _TileColorOverrideEditor(
                         fieldKey: const Key('tile-color-icon'),
-                        label: 'Icon',
+                        label: l10n.wsColorIcon,
                         currentHex: tile.iconColorHex,
                         swatches: _fgSwatchHexes,
                         onChanged: (hex) =>
@@ -1246,7 +1271,7 @@ class _LayoutTileInspectorContentState
                       const SizedBox(height: 10),
                       _TileColorOverrideEditor(
                         fieldKey: const Key('tile-color-border'),
-                        label: 'Border',
+                        label: l10n.wsColorBorder,
                         currentHex: tile.borderColorHex,
                         swatches: _borderSwatchHexes,
                         onChanged: (hex) =>
@@ -1266,13 +1291,13 @@ class _LayoutTileInspectorContentState
             tile.type == WorkspaceModuleType.queue ||
             tile.type == WorkspaceModuleType.upNextPreview) ...[
           const SizedBox(height: 10),
-          const _SectionLabel('Display'),
+          _SectionLabel(l10n.wsDisplaySection),
           const SizedBox(height: 2),
           if (tile.type == WorkspaceModuleType.upNextPreview) ...[
             _CompactSwitchRow(
               key: const Key('tile-upnext-near-end-switch'),
-              label: 'Only show near end of track',
-              subtitle: 'Fade in as the current track is about to finish',
+              label: l10n.wsNearEndOnly,
+              subtitle: l10n.wsNearEndOnlySubtitle,
               value: tile.onlyShowNearEnd,
               onChanged: (v) => _patchConfig(<String, dynamic>{
                 'onlyShowNearEnd': v ? true : null,
@@ -1284,11 +1309,11 @@ class _LayoutTileInspectorContentState
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Show in last',
+                    l10n.wsShowInLast,
                     style: TextStyle(fontSize: 11, color: c.dim),
                   ),
                   Text(
-                    '${tile.nearEndSeconds}s',
+                    l10n.wsSecondsShort(tile.nearEndSeconds),
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -1323,7 +1348,7 @@ class _LayoutTileInspectorContentState
           if (_headerModules.contains(tile.type))
             _CompactSwitchRow(
               key: const Key('tile-show-header-switch'),
-              label: 'Show header',
+              label: l10n.wsShowHeader,
               value: tile.showHeader,
               onChanged: (v) => _patchConfig(<String, dynamic>{
                 'showHeader': v ? null : false,
@@ -1332,7 +1357,7 @@ class _LayoutTileInspectorContentState
           if (_compactControlModules.contains(tile.type))
             _CompactSwitchRow(
               key: const Key('tile-compact-controls-switch'),
-              label: 'Compact controls',
+              label: l10n.wsCompactControls,
               value: tile.compactControls,
               onChanged: (v) => _patchConfig(<String, dynamic>{
                 'compactControls': v ? true : null,
@@ -1341,7 +1366,7 @@ class _LayoutTileInspectorContentState
           if (_compactRowModules.contains(tile.type))
             _CompactSwitchRow(
               key: const Key('tile-compact-rows-switch'),
-              label: 'Compact rows',
+              label: l10n.wsCompactRows,
               value: tile.compactRows,
               onChanged: (v) => _patchConfig(<String, dynamic>{
                 'compactRows': v ? true : null,
@@ -1350,7 +1375,7 @@ class _LayoutTileInspectorContentState
           if (tile.type == WorkspaceModuleType.queue) ...[
             const SizedBox(height: 6),
             Text(
-              'Row layout',
+              l10n.wsRowLayout,
               style: TextStyle(fontSize: 11, color: c.dim),
             ),
             const SizedBox(height: 5),
@@ -1364,18 +1389,18 @@ class _LayoutTileInspectorContentState
                 ),
                 textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
               ),
-              segments: const [
+              segments: [
                 ButtonSegment<String>(
                   value: 'expanded',
-                  label: Text('Expanded'),
+                  label: Text(l10n.wsRowLayoutExpanded),
                 ),
                 ButtonSegment<String>(
                   value: 'compact',
-                  label: Text('Compact'),
+                  label: Text(l10n.wsRowLayoutCompact),
                 ),
                 ButtonSegment<String>(
                   value: 'minimal',
-                  label: Text('Minimal'),
+                  label: Text(l10n.wsPresetMinimal),
                 ),
               ],
               selected: <String>{tile.queueDensity},
@@ -1393,9 +1418,8 @@ class _LayoutTileInspectorContentState
             const SizedBox(height: 6),
             _CompactSwitchRow(
               key: const Key('tile-collapsible-panel-switch'),
-              label: 'Collapsible side panel',
-              subtitle:
-                  'Allow player header to hide this panel and center remaining tiles',
+              label: l10n.wsCollapsibleSidePanel,
+              subtitle: l10n.wsCollapsibleSidePanelSubtitle,
               value: tile.collapsiblePanel,
               onChanged: (v) => _patchConfig(<String, dynamic>{
                 'collapsiblePanel': v ? true : null,
@@ -1407,17 +1431,17 @@ class _LayoutTileInspectorContentState
         // Module-specific options
         if (tile.type == WorkspaceModuleType.artwork) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Artwork'),
+          _SectionLabel(l10n.wsArtworkSection),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('below', 'Cover + Title'),
-                ('overlay', 'Title Overlay'),
-                ('hidden', 'Cover Only'),
-                ('title_only', 'Title Only'),
+              for (final opt in [
+                ('below', l10n.wsArtworkCoverTitle),
+                ('overlay', l10n.wsArtworkTitleOverlay),
+                ('hidden', l10n.wsArtworkCoverOnly),
+                ('title_only', l10n.wsArtworkTitleOnly),
               ])
                 ChoiceChip(
                   label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -1433,15 +1457,15 @@ class _LayoutTileInspectorContentState
             ],
           ),
           const SizedBox(height: 8),
-          const _SectionLabel('Artwork Fit'),
+          _SectionLabel(l10n.wsArtworkFit),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('contain', 'Fit'),
-                ('cover', 'Fill Tile'),
+              for (final opt in [
+                ('contain', l10n.wsArtworkFitContain),
+                ('cover', l10n.wsArtworkFitFill),
               ])
                 ChoiceChip(
                   label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -1457,17 +1481,17 @@ class _LayoutTileInspectorContentState
             ],
           ),
           const SizedBox(height: 8),
-          const _SectionLabel('Artwork Shape'),
+          _SectionLabel(l10n.wsArtworkShape),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('rounded', 'Rounded'),
-                ('square', 'Square'),
-                ('circle', 'Circle'),
-                ('vinyl', 'Vinyl'),
+              for (final opt in [
+                ('rounded', l10n.wsShapeRounded),
+                ('square', l10n.wsShapeSquare),
+                ('circle', l10n.wsShapeCircle),
+                ('vinyl', l10n.wsShapeVinyl),
               ])
                 ChoiceChip(
                   key: Key('tile-art-shape-${opt.$1}'),
@@ -1484,16 +1508,16 @@ class _LayoutTileInspectorContentState
             ],
           ),
           const SizedBox(height: 8),
-          const _SectionLabel('Edge Fade'),
+          _SectionLabel(l10n.wsEdgeFadeTitle),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('none', 'None'),
-                ('bottom', 'Bottom'),
-                ('radial', 'Radial'),
+              for (final opt in [
+                ('none', l10n.commonNone),
+                ('bottom', l10n.wsEdgeFadeBottom),
+                ('radial', l10n.wsEdgeFadeRadial),
               ])
                 ChoiceChip(
                   key: Key('tile-art-fade-${opt.$1}'),
@@ -1512,8 +1536,8 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 6),
           _CompactSwitchRow(
             key: const Key('tile-art-shadow-switch'),
-            label: 'Elevated shadow',
-            subtitle: 'Soft drop shadow behind cover art',
+            label: l10n.wsElevatedShadow,
+            subtitle: l10n.wsElevatedShadowSubtitle,
             value: tile.elevatedShadow,
             onChanged: (v) =>
                 _patchConfig(<String, dynamic>{'shadow': v ? true : null}),
@@ -1522,18 +1546,18 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.trackInfo) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Track Info'),
+          _SectionLabel(l10n.wsModuleTrackInfo),
           const SizedBox(height: 6),
-          Text('Alignment', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsAlignment, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('left', 'Left'),
-                ('center', 'Center'),
-                ('right', 'Right'),
+              for (final opt in [
+                ('left', l10n.wsAlignLeft),
+                ('center', l10n.wsAlignCenter),
+                ('right', l10n.wsAlignRight),
               ])
                 ChoiceChip(
                   key: Key('tile-info-align-${opt.$1}'),
@@ -1552,7 +1576,7 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 6),
           _CompactSliderRow(
             sliderKey: const Key('tile-info-scale-slider'),
-            label: 'Text scale',
+            label: l10n.wsTextScale,
             valueLabel: '${tile.infoScale.toStringAsFixed(2)}×',
             value: tile.infoScale.clamp(0.7, 1.6),
             min: 0.7,
@@ -1565,58 +1589,58 @@ class _LayoutTileInspectorContentState
             }),
           ),
           _CompactSwitchRow(
-            label: 'Show artist',
+            label: l10n.wsShowArtist,
             value: tile.showArtist,
             onChanged: (v) =>
                 _patchConfig(<String, dynamic>{'showArtist': v ? null : false}),
           ),
           _CompactSwitchRow(
-            label: 'Show album',
+            label: l10n.wsShowAlbum,
             value: tile.showAlbum,
             onChanged: (v) =>
                 _patchConfig(<String, dynamic>{'showAlbum': v ? null : false}),
           ),
           _CompactSwitchRow(
-            label: 'Combine artist & album',
-            subtitle: 'Display on one line separated by a dot',
+            label: l10n.wsCombineArtistAlbum,
+            subtitle: l10n.wsCombineArtistAlbumSubtitle,
             value: tile.combineArtistAlbum,
             onChanged: (v) => _patchConfig(<String, dynamic>{
               'combineArtistAlbum': v ? true : null,
             }),
           ),
           _CompactSwitchRow(
-            label: 'Accent artist name',
+            label: l10n.wsAccentArtistName,
             value: tile.accentArtist,
             onChanged: (v) => _patchConfig(<String, dynamic>{
               'accentArtist': v ? true : null,
             }),
           ),
           _CompactSwitchRow(
-            label: 'Show inline audio specs',
+            label: l10n.settingsShowInlineAudioSpecs,
             value: tile.showInlineSpecs,
             onChanged: (v) => _patchConfig(<String, dynamic>{
               'showInlineSpecs': v ? true : null,
             }),
           ),
           _CompactSwitchRow(
-            label: 'Show trailing actions',
-            subtitle: 'Favorite & menu buttons alongside title',
+            label: l10n.wsShowTrailingActions,
+            subtitle: l10n.wsShowTrailingActionsSubtitle,
             value: tile.showTrailingActions,
             onChanged: (v) => _patchConfig(<String, dynamic>{
               'showTrailingActions': v ? true : null,
             }),
           ),
           const SizedBox(height: 8),
-          Text('Header subtitle', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsHeaderSubtitle, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final preset in const [
-                ('', 'None'),
-                ('NOW PLAYING', 'Now Playing'),
-                ('PLAYING FROM ALBUM', 'From Album'),
+              for (final preset in [
+                ('', l10n.commonNone),
+                ('NOW PLAYING', l10n.navNowPlaying),
+                ('PLAYING FROM ALBUM', l10n.wsFromAlbum),
               ])
                 ChoiceChip(
                   label: Text(preset.$2, style: const TextStyle(fontSize: 11)),
@@ -1637,8 +1661,8 @@ class _LayoutTileInspectorContentState
             controller: _headerSubtitleController,
             style: TextStyle(fontSize: 12, color: c.text),
             decoration: InputDecoration(
-              labelText: 'Custom subtitle (optional)',
-              hintText: 'e.g. NOW PLAYING',
+              labelText: l10n.wsCustomSubtitleHint,
+              hintText: l10n.wsCustomSubtitleExample,
               isDense: true,
               filled: true,
               fillColor: c.bg,
@@ -1655,19 +1679,19 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.seekbar) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Seekbar'),
+          _SectionLabel(l10n.wsModuleSeekbar),
           const SizedBox(height: 6),
-          Text('Style', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsStyleLabel, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('slider', 'Slider'),
-                ('thick_pill', 'Thick Pill'),
-                ('waveform', 'Waveform'),
-                ('minimal_line', 'Minimal Line'),
+              for (final opt in [
+                ('slider', l10n.wsSeekbarSlider),
+                ('thick_pill', l10n.wsSeekbarThickPill),
+                ('waveform', l10n.wsSeekbarWaveform),
+                ('minimal_line', l10n.wsSeekbarMinimalLine),
               ])
                 ChoiceChip(
                   key: Key('tile-seekbar-style-${opt.$1}'),
@@ -1685,7 +1709,7 @@ class _LayoutTileInspectorContentState
           ),
           const SizedBox(height: 8),
           Text(
-            'Timestamp position',
+            l10n.wsTimestampPosition,
             style: TextStyle(fontSize: 11, color: c.dim),
           ),
           const SizedBox(height: 5),
@@ -1693,11 +1717,11 @@ class _LayoutTileInspectorContentState
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('below', 'Below'),
-                ('inline', 'Inline'),
-                ('above', 'Above'),
-                ('hidden', 'Hidden'),
+              for (final opt in [
+                ('below', l10n.wsPosBelow),
+                ('inline', l10n.wsPosInline),
+                ('above', l10n.wsPosAbove),
+                ('hidden', l10n.wsStyleHidden),
               ])
                 ChoiceChip(
                   key: Key('tile-seekbar-ts-${opt.$1}'),
@@ -1715,8 +1739,8 @@ class _LayoutTileInspectorContentState
           ),
           const SizedBox(height: 4),
           _CompactSwitchRow(
-            label: 'Show remaining time',
-            subtitle: 'Display countdown (-mm:ss) instead of total duration',
+            label: l10n.wsShowRemainingTime,
+            subtitle: l10n.wsShowRemainingTimeSubtitle,
             value: tile.showRemainingTime,
             onChanged: (v) => _patchConfig(<String, dynamic>{
               'showRemainingTime': v ? true : null,
@@ -1726,19 +1750,19 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.playbackButtons) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Playback Buttons'),
+          _SectionLabel(l10n.wsModulePlaybackButtons),
           const SizedBox(height: 6),
-          Text('Button set', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsButtonSet, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('play_only', 'Play Only'),
-                ('prev_play_next', 'Prev / Play / Next'),
-                ('full_5', 'Full 5'),
-                ('with_skip15', 'Skip 15s'),
+              for (final opt in [
+                ('play_only', l10n.wsButtonSetPlayOnly),
+                ('prev_play_next', l10n.wsButtonSetTransport3),
+                ('full_5', l10n.wsButtonSetFull5),
+                ('with_skip15', l10n.wsButtonSetSkip15),
               ])
                 ChoiceChip(
                   key: Key('tile-pb-set-${opt.$1}'),
@@ -1756,7 +1780,7 @@ class _LayoutTileInspectorContentState
           ),
           const SizedBox(height: 8),
           Text(
-            'Play button style',
+            l10n.wsPlayButtonStyle,
             style: TextStyle(fontSize: 11, color: c.dim),
           ),
           const SizedBox(height: 5),
@@ -1764,12 +1788,12 @@ class _LayoutTileInspectorContentState
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('filled_circle', 'Filled Circle'),
-                ('white_circle', 'White Circle'),
-                ('squircle', 'Squircle'),
-                ('plain_icon', 'Plain Icon'),
-                ('outlined', 'Outlined'),
+              for (final opt in [
+                ('filled_circle', l10n.wsBtnStyleFilledCircle),
+                ('white_circle', l10n.wsBtnStyleWhiteCircle),
+                ('squircle', l10n.wsBtnStyleSquircle),
+                ('plain_icon', l10n.wsBtnStylePlainIcon),
+                ('outlined', l10n.wsBtnStyleOutlined),
               ])
                 ChoiceChip(
                   key: Key('tile-pb-style-${opt.$1}'),
@@ -1787,15 +1811,15 @@ class _LayoutTileInspectorContentState
             ],
           ),
           const SizedBox(height: 8),
-          Text('Spacing', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsSpacing, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('spread', 'Spread'),
-                ('clustered', 'Clustered'),
+              for (final opt in [
+                ('spread', l10n.wsSpacingSpread),
+                ('clustered', l10n.wsSpacingClustered),
               ])
                 ChoiceChip(
                   label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -1813,7 +1837,7 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 6),
           _CompactSliderRow(
             sliderKey: const Key('tile-pb-scale-slider'),
-            label: 'Button scale',
+            label: l10n.wsButtonScale,
             valueLabel: '${tile.buttonScale.toStringAsFixed(2)}×',
             value: tile.buttonScale.clamp(0.7, 1.5),
             min: 0.7,
@@ -1829,17 +1853,17 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.volumeSlider) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Volume Slider'),
+          _SectionLabel(l10n.wsModuleVolumeSlider),
           const SizedBox(height: 6),
-          Text('Orientation', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsOrientation, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('horizontal', 'Horizontal'),
-                ('vertical', 'Vertical'),
+              for (final opt in [
+                ('horizontal', l10n.wsHorizontal),
+                ('vertical', l10n.wsVertical),
               ])
                 ChoiceChip(
                   label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -1856,16 +1880,16 @@ class _LayoutTileInspectorContentState
             ],
           ),
           const SizedBox(height: 8),
-          Text('Style', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsStyleLabel, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('slider', 'Slider'),
-                ('thick_pill', 'Thick Pill'),
-                ('compact', 'Compact'),
+              for (final opt in [
+                ('slider', l10n.wsSeekbarSlider),
+                ('thick_pill', l10n.wsSeekbarThickPill),
+                ('compact', l10n.wsRowLayoutCompact),
               ])
                 ChoiceChip(
                   label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -1882,7 +1906,7 @@ class _LayoutTileInspectorContentState
           ),
           const SizedBox(height: 4),
           _CompactSwitchRow(
-            label: 'Show volume icons',
+            label: l10n.wsShowVolumeIcons,
             value: tile.showVolumeIcons,
             onChanged: (v) => _patchConfig(<String, dynamic>{
               'showVolumeIcons': v ? null : false,
@@ -1892,30 +1916,30 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.transport) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Transport Overrides'),
+          _SectionLabel(l10n.wsTransportOverrides),
           const SizedBox(height: 6),
           _TriStateChips(
-            label: 'Show Seekbar',
+            label: l10n.wsShowSeekbar,
             value: tile.transportShowScrubber,
             onChanged: (v) =>
                 _patchConfig(<String, dynamic>{'showScrubber': v}),
           ),
           const SizedBox(height: 8),
           _TriStateChips(
-            label: 'Show Volume',
+            label: l10n.wsShowVolume,
             value: tile.transportShowVolume,
             onChanged: (v) => _patchConfig(<String, dynamic>{'showVolume': v}),
           ),
           const SizedBox(height: 8),
           _TriStateChips(
-            label: 'Show Shuffle / Repeat',
+            label: l10n.wsShowShuffleRepeat,
             value: tile.transportShowShuffleRepeat,
             onChanged: (v) =>
                 _patchConfig(<String, dynamic>{'showShuffleRepeat': v}),
           ),
           const SizedBox(height: 8),
           Text(
-            'Timestamp position',
+            l10n.wsTimestampPosition,
             style: TextStyle(fontSize: 11, color: c.dim),
           ),
           const SizedBox(height: 5),
@@ -1923,11 +1947,11 @@ class _LayoutTileInspectorContentState
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('below', 'Below'),
-                ('inline', 'Inline'),
-                ('above', 'Above'),
-                ('hidden', 'Hidden'),
+              for (final opt in [
+                ('below', l10n.wsPosBelow),
+                ('inline', l10n.wsPosInline),
+                ('above', l10n.wsPosAbove),
+                ('hidden', l10n.wsStyleHidden),
               ])
                 ChoiceChip(
                   label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -1944,7 +1968,7 @@ class _LayoutTileInspectorContentState
           ),
           const SizedBox(height: 8),
           Text(
-            'Play button style',
+            l10n.wsPlayButtonStyle,
             style: TextStyle(fontSize: 11, color: c.dim),
           ),
           const SizedBox(height: 5),
@@ -1952,12 +1976,12 @@ class _LayoutTileInspectorContentState
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('filled_circle', 'Filled Circle'),
-                ('white_circle', 'White Circle'),
-                ('squircle', 'Squircle'),
-                ('plain_icon', 'Plain Icon'),
-                ('outlined', 'Outlined'),
+              for (final opt in [
+                ('filled_circle', l10n.wsBtnStyleFilledCircle),
+                ('white_circle', l10n.wsBtnStyleWhiteCircle),
+                ('squircle', l10n.wsBtnStyleSquircle),
+                ('plain_icon', l10n.wsBtnStylePlainIcon),
+                ('outlined', l10n.wsBtnStyleOutlined),
               ])
                 ChoiceChip(
                   label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -1977,19 +2001,19 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.actionBar) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Action Bar'),
+          _SectionLabel(l10n.wsModuleActionBar),
           const SizedBox(height: 6),
-          Text('Style', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsStyleLabel, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('icon_only', 'Icons'),
-                ('icon_with_label', 'Icon + Label'),
-                ('pills', 'Pills'),
-                ('segmented', 'Segmented'),
+              for (final opt in [
+                ('icon_only', l10n.wsActionBarIcons),
+                ('icon_with_label', l10n.wsActionBarIconLabel),
+                ('pills', l10n.wsActionBarPills),
+                ('segmented', l10n.wsActionBarSegmented),
               ])
                 ChoiceChip(
                   key: Key('tile-actionbar-style-${opt.$1}'),
@@ -2006,15 +2030,15 @@ class _LayoutTileInspectorContentState
             ],
           ),
           const SizedBox(height: 8),
-          Text('Direction', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsDirection, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('horizontal', 'Horizontal'),
-                ('vertical', 'Vertical'),
+              for (final opt in [
+                ('horizontal', l10n.wsHorizontal),
+                ('vertical', l10n.wsVertical),
               ])
                 ChoiceChip(
                   label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -2048,12 +2072,13 @@ class _LayoutTileInspectorContentState
               String describeTarget(String? targetId, int? steps) {
                 if (targetId == kLayoutSwitchBackTarget) {
                   final s = steps ?? 1;
-                  return s <= 0 ? 'Primary' : 'Back $s';
+                  return s <= 0 ? l10n.wsPrimaryLayout : l10n.wsBackSteps(s);
                 }
                 if (targetId == null || targetId.isEmpty) {
-                  return 'Select layout';
+                  return l10n.wsSelectLayout;
                 }
-                return playerLayoutLabel(
+                return localizedPlayerLayoutLabel(
+                  l10n,
                   targetId,
                   savedPresets: widget.savedPresets,
                 );
@@ -2064,7 +2089,7 @@ class _LayoutTileInspectorContentState
                 children: [
                   Row(
                     children: [
-                      const _SectionLabel('Action Items'),
+                      _SectionLabel(l10n.wsActionItems),
                       const Spacer(),
                       Text(
                         '${items.length}',
@@ -2104,19 +2129,19 @@ class _LayoutTileInspectorContentState
                             ? item.label!
                             : (item.isLayoutSwitch
                                   ? (itemIsBack
-                                        ? 'Back Layout'
+                                        ? l10n.wsActionBackLayout
                                         : describeTarget(
                                             itemTarget,
                                             item.backSteps,
                                           ))
                                   : (WorkspaceActionId.fromId(
                                           item.actionId,
-                                        )?.label ??
+                                        )?.localizedLabel(l10n) ??
                                         item.actionId));
                         final subtitleText = item.isLayoutSwitch
                             ? '→ ${describeTarget(itemTarget, item.backSteps)}'
                             : item.actionId == 'layoutBack'
-                            ? '→ ${(item.backSteps ?? 1) <= 0 ? 'Primary' : 'Back ${item.backSteps ?? 1}'}'
+                            ? '→ ${(item.backSteps ?? 1) <= 0 ? l10n.wsPrimaryLayout : l10n.wsBackSteps(item.backSteps ?? 1)}'
                             : null;
                         final customColor = parseWorkspaceHexColor(item.color);
 
@@ -2152,7 +2177,7 @@ class _LayoutTileInspectorContentState
                                       });
                                     },
                                     child: Tooltip(
-                                      message: 'Configure action',
+                                      message: l10n.wsConfigureAction,
                                       child: Container(
                                         width: 24,
                                         height: 24,
@@ -2224,7 +2249,7 @@ class _LayoutTileInspectorContentState
                                   ),
                                   _LayerIconButton(
                                     icon: LucideIcons.chevronUp,
-                                    tooltip: 'Move up',
+                                    tooltip: l10n.wsMoveUp,
                                     onTap: () {
                                       if (i == 0) return;
                                       final next =
@@ -2239,7 +2264,7 @@ class _LayoutTileInspectorContentState
                                   ),
                                   _LayerIconButton(
                                     icon: LucideIcons.chevronDown,
-                                    tooltip: 'Move down',
+                                    tooltip: l10n.wsMoveDown,
                                     onTap: () {
                                       if (i >= items.length - 1) return;
                                       final next =
@@ -2255,7 +2280,7 @@ class _LayoutTileInspectorContentState
                                   if (items.length > 1)
                                     _LayerIconButton(
                                       icon: LucideIcons.x,
-                                      tooltip: 'Remove action',
+                                      tooltip: l10n.wsRemoveAction,
                                       onTap: () {
                                         final next =
                                             List<WorkspaceActionItem>.of(items)
@@ -2288,7 +2313,7 @@ class _LayoutTileInspectorContentState
                                       color: c.text,
                                     ),
                                     decoration: InputDecoration(
-                                      labelText: 'Target layout',
+                                      labelText: l10n.wsTargetLayout,
                                       isDense: true,
                                       filled: true,
                                       fillColor: c.elevated,
@@ -2307,9 +2332,9 @@ class _LayoutTileInspectorContentState
                                               color: c.dim,
                                             ),
                                             const SizedBox(width: 6),
-                                            const Expanded(
+                                            Expanded(
                                               child: Text(
-                                                'Go Back (previous layout)',
+                                                l10n.wsGoBackPreviousLayout,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                               ),
@@ -2354,7 +2379,7 @@ class _LayoutTileInspectorContentState
                                                     ),
                                                   ),
                                                   child: Text(
-                                                    'SUB',
+                                                    l10n.wsSubBadge,
                                                     style: TextStyle(
                                                       fontSize: 9,
                                                       color: c.dim,
@@ -2383,7 +2408,7 @@ class _LayoutTileInspectorContentState
                                 ],
                                 if (itemIsBack) ...[
                                   Text(
-                                    'Back steps',
+                                    l10n.wsBackStepsLabel,
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       color: c.dim,
@@ -2394,11 +2419,11 @@ class _LayoutTileInspectorContentState
                                     spacing: 5,
                                     runSpacing: 5,
                                     children: [
-                                      for (final opt in const [
-                                        (1, 'Back 1'),
-                                        (2, 'Back 2'),
-                                        (3, 'Back 3'),
-                                        (0, 'Primary'),
+                                      for (final opt in [
+                                        (1, l10n.wsBackSteps(1)),
+                                        (2, l10n.wsBackSteps(2)),
+                                        (3, l10n.wsBackSteps(3)),
+                                        (0, l10n.wsPrimaryLayout),
                                       ])
                                         ChoiceChip(
                                           label: Text(
@@ -2438,7 +2463,7 @@ class _LayoutTileInspectorContentState
                                     color: c.text,
                                   ),
                                   decoration: InputDecoration(
-                                    labelText: 'Label (optional)',
+                                    labelText: l10n.wsLabelOptional,
                                     hintText: item.isLayoutSwitch
                                         ? describeTarget(
                                             itemTarget,
@@ -2446,7 +2471,7 @@ class _LayoutTileInspectorContentState
                                           )
                                         : (WorkspaceActionId.fromId(
                                                 item.actionId,
-                                              )?.label ??
+                                              )?.localizedLabel(l10n) ??
                                               item.actionId),
                                     isDense: true,
                                     filled: true,
@@ -2468,7 +2493,7 @@ class _LayoutTileInspectorContentState
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  'Icon',
+                                  l10n.wsColorIcon,
                                   style: TextStyle(
                                     fontSize: 10.5,
                                     color: c.dim,
@@ -2491,7 +2516,7 @@ class _LayoutTileInspectorContentState
                                   fieldKey: Key(
                                     'tile-actionbar-item-color-$i',
                                   ),
-                                  label: 'Item Color',
+                                  label: l10n.wsItemColor,
                                   currentHex: item.color,
                                   swatches: _accentSwatchHexes,
                                   onChanged: (hex) {
@@ -2528,7 +2553,9 @@ class _LayoutTileInspectorContentState
                       size: 13,
                     ),
                     label: Text(
-                      _showAddActionPicker ? 'Close picker' : 'Add Action',
+                      _showAddActionPicker
+                          ? l10n.wsClosePicker
+                          : l10n.wsAddAction,
                       style: const TextStyle(fontSize: 11.5),
                     ),
                   ),
@@ -2554,7 +2581,10 @@ class _LayoutTileInspectorContentState
                                 color: c.accent,
                               ),
                               label: Text(
-                                WorkspaceActionId.fromId(id)?.label ?? id,
+                                WorkspaceActionId.fromId(
+                                      id,
+                                    )?.localizedLabel(l10n) ??
+                                    id,
                                 style: const TextStyle(fontSize: 10.5),
                               ),
                               visualDensity: VisualDensity.compact,
@@ -2597,7 +2627,7 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.actionButton) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Single Button'),
+          _SectionLabel(l10n.wsModuleActionButton),
           const SizedBox(height: 6),
           Builder(
             builder: (context) {
@@ -2629,7 +2659,7 @@ class _LayoutTileInspectorContentState
                     dropdownColor: c.elevated,
                     style: TextStyle(fontSize: 12, color: c.text),
                     decoration: InputDecoration(
-                      labelText: 'Action',
+                      labelText: l10n.wsActionLabel,
                       isDense: true,
                       filled: true,
                       fillColor: c.bg,
@@ -2651,7 +2681,10 @@ class _LayoutTileInspectorContentState
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  WorkspaceActionId.fromId(id)?.label ?? id,
+                                  WorkspaceActionId.fromId(
+                                        id,
+                                      )?.localizedLabel(l10n) ??
+                                      id,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -2683,7 +2716,7 @@ class _LayoutTileInspectorContentState
                       dropdownColor: c.elevated,
                       style: TextStyle(fontSize: 12, color: c.text),
                       decoration: InputDecoration(
-                        labelText: 'Target layout',
+                        labelText: l10n.wsTargetLayout,
                         isDense: true,
                         filled: true,
                         fillColor: c.bg,
@@ -2702,9 +2735,9 @@ class _LayoutTileInspectorContentState
                                 color: c.dim,
                               ),
                               const SizedBox(width: 6),
-                              const Expanded(
+                              Expanded(
                                 child: Text(
-                                  'Go Back (previous layout)',
+                                  l10n.wsGoBackPreviousLayout,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -2739,7 +2772,7 @@ class _LayoutTileInspectorContentState
                                       border: Border.all(color: c.line),
                                     ),
                                     child: Text(
-                                      'SUB',
+                                      l10n.wsSubBadge,
                                       style: TextStyle(
                                         fontSize: 9,
                                         color: c.dim,
@@ -2763,17 +2796,17 @@ class _LayoutTileInspectorContentState
                   ],
                   if (effectiveIsBack) ...[
                     const SizedBox(height: 8),
-                    const _SectionLabel('Back Steps'),
+                    _SectionLabel(l10n.wsBackStepsTitle),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final opt in const [
-                          (1, 'Back 1'),
-                          (2, 'Back 2'),
-                          (3, 'Back 3'),
-                          (0, 'Primary'),
+                        for (final opt in [
+                          (1, l10n.wsBackSteps(1)),
+                          (2, l10n.wsBackSteps(2)),
+                          (3, l10n.wsBackSteps(3)),
+                          (0, l10n.wsPrimaryLayout),
                         ])
                           ChoiceChip(
                             label: Text(
@@ -2797,19 +2830,19 @@ class _LayoutTileInspectorContentState
             },
           ),
           const SizedBox(height: 8),
-          Text('Button style', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsButtonStyleLabel, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('icon_only', 'Icon Only'),
-                ('filled_circle', 'Filled Circle'),
-                ('white_circle', 'White Circle'),
-                ('squircle', 'Squircle'),
-                ('pill', 'Pill'),
-                ('outlined', 'Outlined'),
+              for (final opt in [
+                ('icon_only', l10n.wsBtnStyleIconOnly),
+                ('filled_circle', l10n.wsBtnStyleFilledCircle),
+                ('white_circle', l10n.wsBtnStyleWhiteCircle),
+                ('squircle', l10n.wsBtnStyleSquircle),
+                ('pill', l10n.wsBtnStylePill),
+                ('outlined', l10n.wsBtnStyleOutlined),
               ])
                 ChoiceChip(
                   key: Key('tile-actionbtn-style-${opt.$1}'),
@@ -2827,7 +2860,7 @@ class _LayoutTileInspectorContentState
             ],
           ),
           const SizedBox(height: 10),
-          const _SectionLabel('Custom Icon'),
+          _SectionLabel(l10n.wsCustomIcon),
           const SizedBox(height: 6),
           _CustomIconPickerGrid(
             selectedKey: tile.resolvedActionIconKey,
@@ -2842,10 +2875,12 @@ class _LayoutTileInspectorContentState
             controller: _buttonLabelController,
             style: TextStyle(fontSize: 12, color: c.text),
             decoration: InputDecoration(
-              labelText: 'Button label (optional)',
+              labelText: l10n.wsButtonLabelOptional,
               hintText:
                   tile.resolvedActionLabel ??
-                  WorkspaceActionId.fromId(tile.resolvedActionId)?.label ??
+                  WorkspaceActionId.fromId(
+                    tile.resolvedActionId,
+                  )?.localizedLabel(l10n) ??
                   tile.resolvedActionId,
               isDense: true,
               filled: true,
@@ -2863,20 +2898,20 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.audioSpecs) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Audio Specs'),
+          _SectionLabel(l10n.wsAudioSpecsSection),
           const SizedBox(height: 6),
-          Text('Display style', style: TextStyle(fontSize: 11, color: c.dim)),
+          Text(l10n.wsDisplayStyle, style: TextStyle(fontSize: 11, color: c.dim)),
           const SizedBox(height: 5),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('auto', 'Auto'),
-                ('inline_line', 'Inline Line'),
-                ('badge_pill', 'Badge Pill'),
-                ('pills', 'Pills'),
-                ('table', 'Table'),
+              for (final opt in [
+                ('auto', l10n.commonAuto),
+                ('inline_line', l10n.wsSpecsInlineLine),
+                ('badge_pill', l10n.wsSpecsBadgePill),
+                ('pills', l10n.wsActionBarPills),
+                ('table', l10n.wsSpecsTable),
               ])
                 ChoiceChip(
                   key: Key('tile-specs-style-${opt.$1}'),
@@ -2896,17 +2931,17 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.spacer) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Spacer / Backdrop'),
+          _SectionLabel(l10n.wsModuleSpacer),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('empty', 'Empty'),
-                ('divider_h', 'Horizontal Divider'),
-                ('divider_v', 'Vertical Divider'),
-                ('glass_card', 'Glass Card'),
+              for (final opt in [
+                ('empty', l10n.wsSpacerEmpty),
+                ('divider_h', l10n.wsSpacerHorizontalDivider),
+                ('divider_v', l10n.wsSpacerVerticalDivider),
+                ('glass_card', l10n.wsSpacerGlassCard),
               ])
                 ChoiceChip(
                   key: Key('tile-spacer-style-${opt.$1}'),
@@ -2926,18 +2961,18 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.clock) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Ambient Clock'),
+          _SectionLabel(l10n.wsModuleAmbientClock),
           const SizedBox(height: 4),
           _CompactSwitchRow(
             key: const Key('tile-clock-24h-switch'),
-            label: '24-hour format',
+            label: l10n.wsClock24Hour,
             value: tile.clock24h,
             onChanged: (v) =>
                 _patchConfig(<String, dynamic>{'clock24h': v ? true : null}),
           ),
           _CompactSwitchRow(
             key: const Key('tile-clock-date-switch'),
-            label: 'Show date',
+            label: l10n.wsClockShowDate,
             value: tile.clockShowDate,
             onChanged: (v) => _patchConfig(<String, dynamic>{
               'clockShowDate': v ? true : null,
@@ -2947,10 +2982,10 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.lyrics) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Lyrics'),
+          _SectionLabel(l10n.playerLyrics),
           const SizedBox(height: 6),
           Text(
-            'Display style',
+            l10n.wsDisplayStyle,
             style: TextStyle(fontSize: 11, color: c.dim),
           ),
           const SizedBox(height: 5),
@@ -2964,18 +2999,18 @@ class _LayoutTileInspectorContentState
               ),
               textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11)),
             ),
-            segments: const [
+            segments: [
               ButtonSegment<String>(
                 value: 'scrolling',
-                label: Text('Scrolling'),
+                label: Text(l10n.wsLyricsScrolling),
               ),
               ButtonSegment<String>(
                 value: 'spotlight',
-                label: Text('Spotlight'),
+                label: Text(l10n.wsLyricsSpotlight),
               ),
               ButtonSegment<String>(
                 value: 'caption',
-                label: Text('Caption'),
+                label: Text(l10n.wsLyricsCaption),
               ),
             ],
             selected: <String>{lyricsStyle},
@@ -2990,16 +3025,16 @@ class _LayoutTileInspectorContentState
             },
           ),
           const SizedBox(height: 8),
-          const _SectionLabel('Alignment'),
+          _SectionLabel(l10n.wsAlignment),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('left', 'Left'),
-                ('center', 'Center'),
-                ('right', 'Right'),
+              for (final opt in [
+                ('left', l10n.wsAlignLeft),
+                ('center', l10n.wsAlignCenter),
+                ('right', l10n.wsAlignRight),
               ])
                 ChoiceChip(
                   label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -3017,7 +3052,7 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 6),
           _CompactSliderRow(
             sliderKey: const Key('tile-lyrics-scale-slider'),
-            label: 'Text size',
+            label: l10n.wsTextSize,
             valueLabel: '${lyricsScale.toStringAsFixed(2)}×',
             value: lyricsScale.clamp(0.7, 1.5),
             min: 0.7,
@@ -3031,8 +3066,8 @@ class _LayoutTileInspectorContentState
           ),
           _CompactSwitchRow(
             key: const Key('tile-lyrics-karaoke-switch'),
-            label: 'Karaoke word highlight',
-            subtitle: 'Sweep active words in time with playback',
+            label: l10n.wsKaraokeWordHighlight,
+            subtitle: l10n.wsKaraokeWordHighlightSubtitle,
             value: karaokeEnabled,
             onChanged: (v) =>
                 _patchConfig(<String, dynamic>{'karaoke': v ? null : false}),
@@ -3040,25 +3075,24 @@ class _LayoutTileInspectorContentState
           if (lyricsStyle == 'scrolling')
             _CompactSwitchRow(
               key: const Key('tile-lyrics-edge-fade-switch'),
-              label: 'Edge fade',
-              subtitle: 'Fade lines softly at top and bottom edges',
+              label: l10n.wsEdgeFadeLabel,
+              subtitle: l10n.wsEdgeFadeSubtitle,
               value: lyricsEdgeFade,
               onChanged: (v) => _patchConfig(<String, dynamic>{
                 'lyricsEdgeFade': v ? null : false,
               }),
             ),
           _CompactSwitchRow(
-            label: 'Lyrics-only mode',
-            subtitle: 'Hide provider toolbar',
+            label: l10n.wsLyricsOnlyMode,
+            subtitle: l10n.wsHideProviderToolbar,
             value: tile.lyricsOnly,
             onChanged: (v) =>
                 _patchConfig(<String, dynamic>{'lyricsOnly': v ? true : null}),
           ),
           _CompactSwitchRow(
             key: const Key('tile-lyrics-hide-bg-fullscreen-switch'),
-            label: 'Hide background in fullscreen',
-            subtitle:
-                'Float lyrics directly over the player backdrop in fullscreen',
+            label: l10n.wsHideBgInFullscreen,
+            subtitle: l10n.wsHideBgInFullscreenSubtitle,
             value: tile.hideBgInFullscreen,
             onChanged: (v) => _patchConfig(<String, dynamic>{
               'hideBgInFullscreen': v ? null : false,
@@ -3066,20 +3100,20 @@ class _LayoutTileInspectorContentState
           ),
           if (tile.showQueueTab) ...[
             const SizedBox(height: 8),
-            const _SectionLabel('Lyrics tab background'),
+            _SectionLabel(l10n.wsLyricsTabBackground),
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final opt in const [
-                  ('inherit', 'Inherit'),
-                  ('transparent', 'Transparent'),
-                  ('blur', 'Frosted Blur'),
-                  ('panel', 'Panel'),
-                  ('solid', 'Solid'),
-                  ('accent', 'Accent'),
-                  ('custom', 'Custom'),
+                for (final opt in [
+                  ('inherit', l10n.wsLyricsBgInherit),
+                  ('transparent', l10n.wsStyleTransparent),
+                  ('blur', l10n.wsLyricsBgFrostedBlur),
+                  ('panel', l10n.wsLyricsBgPanel),
+                  ('solid', l10n.ambienceSolid),
+                  ('accent', l10n.wsColorAccent),
+                  ('custom', l10n.wsPresetCustom),
                 ])
                   ChoiceChip(
                     key: Key('tile-lyrics-bg-${opt.$1}'),
@@ -3163,7 +3197,7 @@ class _LayoutTileInspectorContentState
                   color: c.text,
                 ),
                 decoration: InputDecoration(
-                  labelText: 'Lyrics tab hex (#RRGGBB)',
+                  labelText: l10n.wsLyricsTabHexHint,
                   isDense: true,
                   filled: true,
                   fillColor: c.bg,
@@ -3183,15 +3217,15 @@ class _LayoutTileInspectorContentState
             ],
           ],
           const SizedBox(height: 6),
-          const _SectionLabel('On tap'),
+          _SectionLabel(l10n.wsOnTap),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('seek', 'Seek line'),
-                ('open_lyrics', 'Open full lyrics'),
+              for (final opt in [
+                ('seek', l10n.wsSeekLine),
+                ('open_lyrics', l10n.wsOpenFullLyrics),
               ])
                 ChoiceChip(
                   key: Key('tile-lyrics-tap-${opt.$1}'),
@@ -3223,7 +3257,7 @@ class _LayoutTileInspectorContentState
               dropdownColor: c.elevated,
               style: TextStyle(fontSize: 12, color: c.text),
               decoration: InputDecoration(
-                labelText: 'Full lyrics layout target',
+                labelText: l10n.wsFullLyricsLayoutTarget,
                 isDense: true,
                 filled: true,
                 fillColor: c.bg,
@@ -3232,9 +3266,9 @@ class _LayoutTileInspectorContentState
                 ),
               ),
               items: [
-                const DropdownMenuItem<String>(
+                DropdownMenuItem<String>(
                   value: '',
-                  child: Text('Auto (Default _Lyrics)'),
+                  child: Text(l10n.wsAutoDefaultLyrics),
                 ),
                 for (final saved in matchingSaved)
                   DropdownMenuItem<String>(
@@ -3259,9 +3293,8 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 6),
           _CompactSwitchRow(
             key: const Key('tile-collapsible-panel-switch'),
-            label: 'Collapsible side panel',
-            subtitle:
-                'Allow player header to hide this panel and center remaining tiles',
+            label: l10n.wsCollapsibleSidePanel,
+            subtitle: l10n.wsCollapsibleSidePanelSubtitle,
             value: tile.collapsiblePanel,
             onChanged: (v) => _patchConfig(<String, dynamic>{
               'collapsiblePanel': v ? true : null,
@@ -3269,7 +3302,7 @@ class _LayoutTileInspectorContentState
           ),
           const SizedBox(height: 6),
           Text(
-            'Auto-hide when no lyrics',
+            l10n.wsAutoHideNoLyrics,
             style: TextStyle(fontSize: 11, color: c.dim),
           ),
           const SizedBox(height: 5),
@@ -3283,13 +3316,16 @@ class _LayoutTileInspectorContentState
               ),
               textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
             ),
-            segments: const [
-              ButtonSegment<String>(value: 'off', label: Text('Off')),
+            segments: [
+              ButtonSegment<String>(value: 'off', label: Text(l10n.ambienceOff)),
               ButtonSegment<String>(
                 value: 'fullscreen',
-                label: Text('Fullscreen'),
+                label: Text(l10n.wsFullscreen),
               ),
-              ButtonSegment<String>(value: 'always', label: Text('Always')),
+              ButtonSegment<String>(
+                value: 'always',
+                label: Text(l10n.wsStyleAlways),
+              ),
             ],
             selected: <String>{tile.autoHideWhenNoLyrics},
             onSelectionChanged: (sel) {
@@ -3306,7 +3342,7 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.visualizer) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Visualizer'),
+          _SectionLabel(l10n.wsVisualizerSection),
           const SizedBox(height: 6),
           Builder(
             builder: (context) {
@@ -3323,14 +3359,17 @@ class _LayoutTileInspectorContentState
                   activeVisStyle == kVisualizerStyleLed ||
                   activeVisStyle == kVisualizerStyleMirrored;
               final gapVal = vis.barGap;
-              final gapLabel =
-                  '${gapVal.toStringAsFixed((gapVal - gapVal.roundToDouble()).abs() < 0.05 ? 0 : 1)} px';
+              final gapLabel = l10n.wsPxValue(
+                gapVal.toStringAsFixed(
+                  (gapVal - gapVal.roundToDouble()).abs() < 0.05 ? 0 : 1,
+                ),
+              );
 
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Style',
+                    l10n.wsStyleLabel,
                     style: TextStyle(fontSize: 11, color: c.dim),
                   ),
                   const SizedBox(height: 5),
@@ -3338,14 +3377,14 @@ class _LayoutTileInspectorContentState
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      for (final opt in const [
-                        (kVisualizerStyleBars, 'Bars'),
-                        (kVisualizerStyleArea, 'Area'),
-                        (kVisualizerStyleLed, 'LED'),
-                        (kVisualizerStyleMirrored, 'Mirrored'),
-                        (kVisualizerStyleLine, 'Line'),
-                        ('radial', 'Radial'),
-                        ('waveform', 'Waveform'),
+                      for (final opt in [
+                        (kVisualizerStyleBars, l10n.wsVisBars),
+                        (kVisualizerStyleArea, l10n.wsVisArea),
+                        (kVisualizerStyleLed, l10n.wsVisLed),
+                        (kVisualizerStyleMirrored, l10n.wsVisMirrored),
+                        (kVisualizerStyleLine, l10n.wsVisLine),
+                        ('radial', l10n.wsVisRadial),
+                        ('waveform', l10n.wsSeekbarWaveform),
                       ])
                         ChoiceChip(
                           key: Key('tile-vis-style-${opt.$1}'),
@@ -3364,7 +3403,7 @@ class _LayoutTileInspectorContentState
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Color mode',
+                    l10n.wsColorMode,
                     style: TextStyle(fontSize: 11, color: c.dim),
                   ),
                   const SizedBox(height: 5),
@@ -3372,10 +3411,13 @@ class _LayoutTileInspectorContentState
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      for (final opt in const [
-                        (kVisualizerColorModeAccent, 'Ambience'),
-                        (kVisualizerColorModeSpectrum, 'Spectrum'),
-                        (kVisualizerColorModeHeat, 'Heat'),
+                      for (final opt in [
+                        (kVisualizerColorModeAccent, l10n.wsColorModeAmbience),
+                        (
+                          kVisualizerColorModeSpectrum,
+                          l10n.wsColorModeSpectrum,
+                        ),
+                        (kVisualizerColorModeHeat, l10n.wsColorModeHeat),
                       ])
                         ChoiceChip(
                           key: Key('tile-vis-color-${opt.$1}'),
@@ -3397,7 +3439,7 @@ class _LayoutTileInspectorContentState
                   const SizedBox(height: 8),
                   _CompactSliderRow(
                     sliderKey: const Key('tile-vis-bands-slider'),
-                    label: 'Bands',
+                    label: l10n.wsVisBands,
                     valueLabel: '${vis.barCount}',
                     value: barStopIndex.toDouble(),
                     min: 0,
@@ -3415,7 +3457,7 @@ class _LayoutTileInspectorContentState
                   ),
                   _CompactSliderRow(
                     sliderKey: const Key('tile-vis-sensitivity-slider'),
-                    label: 'Sensitivity',
+                    label: l10n.wsVisSensitivity,
                     valueLabel: '${vis.sensitivity.toStringAsFixed(2)}×',
                     value: vis.sensitivity.clamp(
                       kMinVisualizerSensitivity,
@@ -3430,7 +3472,7 @@ class _LayoutTileInspectorContentState
                   ),
                   _CompactSliderRow(
                     sliderKey: const Key('tile-vis-smoothing-slider'),
-                    label: 'Smoothing',
+                    label: l10n.wsVisSmoothing,
                     valueLabel: '$smoothingPct%',
                     value: vis.smoothing.clamp(
                       kMinVisualizerSmoothing,
@@ -3446,7 +3488,7 @@ class _LayoutTileInspectorContentState
                   if (isBarStyle)
                     _CompactSliderRow(
                       sliderKey: const Key('tile-vis-gap-slider'),
-                      label: 'Bar gap',
+                      label: l10n.wsVisBarGap,
                       valueLabel: gapLabel,
                       value: vis.barGap.clamp(
                         kMinVisualizerBarGap,
@@ -3461,14 +3503,14 @@ class _LayoutTileInspectorContentState
                     ),
                   _CompactSwitchRow(
                     key: const Key('tile-vis-peak-hold-switch'),
-                    label: 'Peak hold',
+                    label: l10n.wsVisPeakHold,
                     value: vis.peakHold,
                     onChanged: (v) =>
                         _patchConfig(<String, dynamic>{'peakHold': v}),
                   ),
                   _CompactSwitchRow(
                     key: const Key('tile-vis-reflection-switch'),
-                    label: 'Reflection',
+                    label: l10n.wsVisReflection,
                     value: vis.reflection,
                     onChanged: (v) =>
                         _patchConfig(<String, dynamic>{'reflection': v}),
@@ -3481,16 +3523,16 @@ class _LayoutTileInspectorContentState
 
         if (tile.type == WorkspaceModuleType.layoutSwitch) ...[
           const SizedBox(height: 12),
-          const _SectionLabel('Button Action'),
+          _SectionLabel(l10n.wsButtonAction),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
               ChoiceChip(
-                label: const Text(
-                  'Switch Layout',
-                  style: TextStyle(fontSize: 11),
+                label: Text(
+                  l10n.wsActionSwitchLayout,
+                  style: const TextStyle(fontSize: 11),
                 ),
                 visualDensity: VisualDensity.compact,
                 selected: !isBackAction,
@@ -3508,7 +3550,7 @@ class _LayoutTileInspectorContentState
                 },
               ),
               ChoiceChip(
-                label: const Text('Go Back', style: TextStyle(fontSize: 11)),
+                label: Text(l10n.wsGoBack, style: const TextStyle(fontSize: 11)),
                 visualDensity: VisualDensity.compact,
                 selected: isBackAction,
                 onSelected: (_) {
@@ -3535,7 +3577,7 @@ class _LayoutTileInspectorContentState
                 dropdownColor: c.elevated,
                 style: TextStyle(fontSize: 12, color: c.text),
                 decoration: InputDecoration(
-                  labelText: 'Target layout',
+                  labelText: l10n.wsTargetLayout,
                   isDense: true,
                   filled: true,
                   fillColor: c.bg,
@@ -3571,7 +3613,7 @@ class _LayoutTileInspectorContentState
                                 border: Border.all(color: c.line),
                               ),
                               child: Text(
-                                'SUB',
+                                l10n.wsSubBadge,
                                 style: TextStyle(fontSize: 9, color: c.dim),
                               ),
                             ),
@@ -3590,21 +3632,23 @@ class _LayoutTileInspectorContentState
               ),
             const SizedBox(height: 6),
             Text(
-              'Only layouts matching ${currentBucketLayout.aspectLabel(bucket)} can be linked.',
+              l10n.wsOnlyMatchingAspectHint(
+                currentBucketLayout.aspectLabel(bucket),
+              ),
               style: TextStyle(fontSize: 10.5, color: c.dim),
             ),
           ] else ...[
-            const _SectionLabel('Back Steps'),
+            _SectionLabel(l10n.wsBackStepsTitle),
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final opt in const [
-                  (1, 'Back 1'),
-                  (2, 'Back 2'),
-                  (3, 'Back 3'),
-                  (0, 'Primary'),
+                for (final opt in [
+                  (1, l10n.wsBackSteps(1)),
+                  (2, l10n.wsBackSteps(2)),
+                  (3, l10n.wsBackSteps(3)),
+                  (0, l10n.wsPrimaryLayout),
                 ])
                   ChoiceChip(
                     label: Text(opt.$2, style: const TextStyle(fontSize: 11)),
@@ -3622,17 +3666,17 @@ class _LayoutTileInspectorContentState
             ),
           ],
           const SizedBox(height: 10),
-          const _SectionLabel('Button Style'),
+          _SectionLabel(l10n.wsButtonStyleTitle),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final opt in const [
-                ('pill', 'Pill'),
-                ('icon_only', 'Icon Only'),
-                ('text_tab', 'Text Tab'),
-                ('fab', 'FAB'),
+              for (final opt in [
+                ('pill', l10n.wsBtnStylePill),
+                ('icon_only', l10n.wsBtnStyleIconOnly),
+                ('text_tab', l10n.wsBtnStyleTextTab),
+                ('fab', l10n.wsBtnStyleFab),
               ])
                 ChoiceChip(
                   key: Key('tile-switch-style-${opt.$1}'),
@@ -3649,7 +3693,7 @@ class _LayoutTileInspectorContentState
             ],
           ),
           const SizedBox(height: 10),
-          const _SectionLabel('Button Icon'),
+          _SectionLabel(l10n.wsButtonIcon),
           const SizedBox(height: 6),
           _CustomIconPickerGrid(
             selectedKey: tile.customIcon ?? tile.buttonIcon,
@@ -3667,14 +3711,18 @@ class _LayoutTileInspectorContentState
             controller: _buttonLabelController,
             style: TextStyle(fontSize: 12, color: c.text),
             decoration: InputDecoration(
-              labelText: 'Button label (optional)',
+              labelText: l10n.wsButtonLabelOptional,
               hintText: isBackAction
                   ? (tile.backSteps <= 0
-                        ? 'Home'
+                        ? l10n.navHome
                         : tile.backSteps == 1
-                        ? 'Back'
-                        : 'Back ${tile.backSteps}')
-                  : playerLayoutLabel(currentTarget, savedPresets: sortedSaved),
+                        ? l10n.commonBack
+                        : l10n.wsBackSteps(tile.backSteps))
+                  : localizedPlayerLayoutLabel(
+                      l10n,
+                      currentTarget,
+                      savedPresets: sortedSaved,
+                    ),
               isDense: true,
               filled: true,
               fillColor: c.bg,
@@ -3693,10 +3741,10 @@ class _LayoutTileInspectorContentState
 
         // Universal bidirectional stack group & panel-hide expansion
         const SizedBox(height: 12),
-        const _SectionLabel('Stack Group'),
+        _SectionLabel(l10n.wsStackGroup),
         const SizedBox(height: 6),
         Text(
-          'Group tiles into a responsive vertical or horizontal flex stack in live mode',
+          l10n.wsStackGroupSubtitle,
           style: TextStyle(fontSize: 11, color: c.dim),
         ),
         const SizedBox(height: 6),
@@ -3710,15 +3758,19 @@ class _LayoutTileInspectorContentState
             ),
             textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 10.5)),
           ),
-          segments: const [
+          segments: [
             ButtonSegment<String>(
               value: 'none',
-              label: Text('None', maxLines: 1, overflow: TextOverflow.ellipsis),
+              label: Text(
+                l10n.commonNone,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
             ButtonSegment<String>(
               value: 'a',
               label: Text(
-                'Group A',
+                l10n.wsGroupA,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -3726,7 +3778,7 @@ class _LayoutTileInspectorContentState
             ButtonSegment<String>(
               value: 'b',
               label: Text(
-                'Group B',
+                l10n.wsGroupB,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -3734,7 +3786,7 @@ class _LayoutTileInspectorContentState
             ButtonSegment<String>(
               value: 'c',
               label: Text(
-                'Group C',
+                l10n.wsGroupC,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -3758,7 +3810,7 @@ class _LayoutTileInspectorContentState
         if (tile.stackGroup != null) ...[
           const SizedBox(height: 8),
           Text(
-            'Direction',
+            l10n.wsDirection,
             style: TextStyle(fontSize: 11, color: c.dim),
           ),
           const SizedBox(height: 5),
@@ -3772,14 +3824,14 @@ class _LayoutTileInspectorContentState
               ),
               textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
             ),
-            segments: const [
+            segments: [
               ButtonSegment<String>(
                 value: 'vertical',
-                label: Text('Vertical'),
+                label: Text(l10n.wsVertical),
               ),
               ButtonSegment<String>(
                 value: 'horizontal',
-                label: Text('Horizontal'),
+                label: Text(l10n.wsHorizontal),
               ),
             ],
             selected: <String>{tile.stackDirection},
@@ -3793,8 +3845,8 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 6),
           _CompactSliderRow(
             sliderKey: const Key('tile-stack-gap-slider'),
-            label: 'Stack gap',
-            valueLabel: '${tile.stackGap.round()}px',
+            label: l10n.wsStackGap,
+            valueLabel: l10n.wsPxCompact(tile.stackGap.round()),
             value: tile.stackGap.clamp(0.0, 32.0),
             min: 0,
             max: 32,
@@ -3807,9 +3859,8 @@ class _LayoutTileInspectorContentState
         const SizedBox(height: 6),
         _CompactSwitchRow(
           key: const Key('tile-expand-when-panel-hidden-switch'),
-          label: 'Expand when side panel hides',
-          subtitle:
-              'Grow to fill the canvas when a collapsible side panel is hidden',
+          label: l10n.wsExpandWhenSidePanelHides,
+          subtitle: l10n.wsExpandWhenSidePanelHidesSubtitle,
           value: tile.expandWhenPanelHidden,
           onChanged: (v) => _patchConfig(<String, dynamic>{
             'expandWhenPanelHidden': v ? true : null,
@@ -3818,10 +3869,10 @@ class _LayoutTileInspectorContentState
 
         // Universal auto-hide on pointer inactivity
         const SizedBox(height: 12),
-        const _SectionLabel('Visibility'),
+        _SectionLabel(l10n.wsVisibilitySection),
         const SizedBox(height: 6),
         Text(
-          'Auto-hide on inactivity',
+          l10n.wsAutoHideInactivity,
           style: TextStyle(fontSize: 11, color: c.dim),
         ),
         const SizedBox(height: 5),
@@ -3835,13 +3886,16 @@ class _LayoutTileInspectorContentState
             ),
             textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11)),
           ),
-          segments: const [
-            ButtonSegment<String>(value: 'off', label: Text('Off')),
+          segments: [
+            ButtonSegment<String>(value: 'off', label: Text(l10n.ambienceOff)),
             ButtonSegment<String>(
               value: 'fullscreen',
-              label: Text('Fullscreen'),
+              label: Text(l10n.wsFullscreen),
             ),
-            ButtonSegment<String>(value: 'always', label: Text('Always')),
+            ButtonSegment<String>(
+              value: 'always',
+              label: Text(l10n.wsStyleAlways),
+            ),
           ],
           selected: <String>{tile.autoHideInactivity},
           onSelectionChanged: (sel) {
@@ -3858,8 +3912,8 @@ class _LayoutTileInspectorContentState
           const SizedBox(height: 6),
           _CompactSliderRow(
             sliderKey: const Key('tile-auto-hide-delay-slider'),
-            label: 'Hide after',
-            valueLabel: '${tile.autoHideDelaySec}s',
+            label: l10n.wsHideAfter,
+            valueLabel: l10n.wsSecondsShort(tile.autoHideDelaySec),
             value: tile.autoHideDelaySec.clamp(1, 15).toDouble(),
             min: 1,
             max: 15,
@@ -3895,7 +3949,7 @@ class _LayoutTileInspectorContentState
                       if (widget.onCopyTile != null)
                         Expanded(
                           child: Tooltip(
-                            message: 'Copy tile (Ctrl+C)',
+                            message: l10n.wsCopyTileTooltip,
                             child: OutlinedButton.icon(
                               key: const Key('tile-action-copy'),
                               style: OutlinedButton.styleFrom(
@@ -3908,9 +3962,9 @@ class _LayoutTileInspectorContentState
                               ),
                               onPressed: widget.onCopyTile,
                               icon: const Icon(LucideIcons.copy, size: 12),
-                              label: const Text(
-                                'Copy',
-                                style: TextStyle(fontSize: 11.5),
+                              label: Text(
+                                l10n.commonCopy,
+                                style: const TextStyle(fontSize: 11.5),
                               ),
                             ),
                           ),
@@ -3919,7 +3973,7 @@ class _LayoutTileInspectorContentState
                         const SizedBox(width: 6),
                         Expanded(
                           child: Tooltip(
-                            message: 'Cut tile (Ctrl+X)',
+                            message: l10n.wsCutTileTooltip,
                             child: OutlinedButton.icon(
                               key: const Key('tile-action-cut'),
                               style: OutlinedButton.styleFrom(
@@ -3932,9 +3986,9 @@ class _LayoutTileInspectorContentState
                               ),
                               onPressed: widget.onCutTile,
                               icon: const Icon(LucideIcons.scissors, size: 12),
-                              label: const Text(
-                                'Cut',
-                                style: TextStyle(fontSize: 11.5),
+                              label: Text(
+                                l10n.wsCut,
+                                style: const TextStyle(fontSize: 11.5),
                               ),
                             ),
                           ),
@@ -3945,8 +3999,10 @@ class _LayoutTileInspectorContentState
                         Expanded(
                           child: Tooltip(
                             message: clipEntry != null
-                                ? 'Paste "${clipEntry.tile.type.label}" (Ctrl+V)'
-                                : 'Paste tile (Ctrl+V)',
+                                ? l10n.wsPasteTileWithShortcut(
+                                    clipEntry.tile.type.localizedLabel(l10n),
+                                  )
+                                : l10n.wsPasteTileTooltip,
                             child: OutlinedButton.icon(
                               key: const Key('tile-action-paste'),
                               style: OutlinedButton.styleFrom(
@@ -3964,9 +4020,9 @@ class _LayoutTileInspectorContentState
                                 LucideIcons.clipboardPaste,
                                 size: 12,
                               ),
-                              label: const Text(
-                                'Paste',
-                                style: TextStyle(fontSize: 11.5),
+                              label: Text(
+                                l10n.wsPaste,
+                                style: const TextStyle(fontSize: 11.5),
                               ),
                             ),
                           ),
@@ -3978,8 +4034,10 @@ class _LayoutTileInspectorContentState
                     const SizedBox(height: 6),
                     Tooltip(
                       message: clipEntry != null
-                          ? 'Paste style from "${clipEntry.tile.type.label}" (Ctrl+Shift+V)'
-                          : 'Copy a tile first to paste its style (Ctrl+Shift+V)',
+                          ? l10n.wsPasteStyleFromTooltip(
+                              clipEntry.tile.type.localizedLabel(l10n),
+                            )
+                          : l10n.wsPasteStyleEmptyTooltip,
                       child: OutlinedButton.icon(
                         key: const Key('tile-action-paste-style'),
                         style: OutlinedButton.styleFrom(
@@ -3993,8 +4051,10 @@ class _LayoutTileInspectorContentState
                         icon: const Icon(LucideIcons.paintbrush, size: 12.5),
                         label: Text(
                           clipEntry != null
-                              ? 'Paste Style (${clipEntry.tile.type.label})'
-                              : 'Paste Style',
+                              ? l10n.wsPasteStyleNamed(
+                                  clipEntry.tile.type.localizedLabel(l10n),
+                                )
+                              : l10n.wsPasteStyle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 11.5),
@@ -4019,7 +4079,10 @@ class _LayoutTileInspectorContentState
                 ),
                 onPressed: widget.onDuplicateTile,
                 icon: const Icon(LucideIcons.copyPlus, size: 13),
-                label: const Text('Duplicate', style: TextStyle(fontSize: 12)),
+                label: Text(
+                  l10n.wsDuplicate,
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -4032,7 +4095,10 @@ class _LayoutTileInspectorContentState
                 ),
                 onPressed: widget.onDeleteTile,
                 icon: const Icon(LucideIcons.trash2, size: 13),
-                label: const Text('Delete', style: TextStyle(fontSize: 12)),
+                label: Text(
+                  l10n.commonDelete,
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
             ),
           ],
@@ -4085,7 +4151,7 @@ Future<void> showMobileTileInspectorSheet({
                 height: 120,
                 child: Center(
                   child: Text(
-                    'Tile removed',
+                    ctx.l10n.wsTileRemoved,
                     style: TextStyle(fontSize: 13, color: c.dim),
                   ),
                 ),
@@ -4176,7 +4242,7 @@ Future<void> showMobileModulePaletteSheet({
                   Icon(LucideIcons.layoutGrid, size: 15, color: c.accent),
                   const SizedBox(width: 8),
                   Text(
-                    'Add Module',
+                    ctx.l10n.wsAddModuleTitle,
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
@@ -4371,6 +4437,7 @@ class _LayoutStyleInspectorContentState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final c = context.colors;
     final style = widget.style;
     final bucket = widget.bucket;
@@ -4392,7 +4459,7 @@ class _LayoutStyleInspectorContentState
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                'Canvas & Theme',
+                l10n.wsCanvasAndTheme,
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -4412,14 +4479,14 @@ class _LayoutStyleInspectorContentState
                   AppHaptics.selection();
                   widget.onUpdateStyle(const WorkspaceStyleConfig());
                 },
-                child: const Text('Reset', style: TextStyle(fontSize: 11)),
+                child: Text(l10n.commonReset, style: const TextStyle(fontSize: 11)),
               ),
           ],
         ),
         const SizedBox(height: 10),
 
         // 1. Background
-        const _SectionLabel('Background'),
+        _SectionLabel(l10n.wsBackgroundSection),
         const SizedBox(height: 6),
         Wrap(
           spacing: 6,
@@ -4427,7 +4494,10 @@ class _LayoutStyleInspectorContentState
           children: [
             for (final mode in WorkspaceBgMode.values)
               ChoiceChip(
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                label: Text(
+                  mode.localizedLabel(l10n),
+                  style: const TextStyle(fontSize: 11),
+                ),
                 visualDensity: VisualDensity.compact,
                 selected: style.bgMode == mode,
                 onSelected: (_) {
@@ -4463,7 +4533,7 @@ class _LayoutStyleInspectorContentState
           Row(
             children: [
               Text(
-                'Blur strength',
+                l10n.wsBlurStrength,
                 style: TextStyle(fontSize: 11, color: c.dim),
               ),
               const Spacer(),
@@ -4500,7 +4570,7 @@ class _LayoutStyleInspectorContentState
           Row(
             children: [
               Text(
-                'Scrim / Intensity',
+                l10n.wsScrimIntensity,
                 style: TextStyle(fontSize: 11, color: c.dim),
               ),
               const Spacer(),
@@ -4537,7 +4607,7 @@ class _LayoutStyleInspectorContentState
         // 2. Canvas & Grid (Aspect Ratio, Overlap, Grid Density, Padding, Gap, Radius)
         Row(
           children: [
-            const _SectionLabel('Canvas & Grid'),
+            _SectionLabel(l10n.wsCanvasAndGrid),
             const Spacer(),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -4560,7 +4630,11 @@ class _LayoutStyleInspectorContentState
         ),
         const SizedBox(height: 4),
         Text(
-          '${editorBucketShortLabel(bucket)} default: ${bucket.aspectRatioLabel} (${bucket.gridBadge} grid)',
+          l10n.wsBucketDefaultGrid(
+            editorBucketShortLocalizedLabel(l10n, bucket),
+            bucket.aspectRatioLabel,
+            bucket.gridBadge,
+          ),
           style: TextStyle(fontSize: 10.5, color: c.dim),
         ),
         const SizedBox(height: 8),
@@ -4582,7 +4656,7 @@ class _LayoutStyleInspectorContentState
                   color: c.text,
                 ),
                 decoration: InputDecoration(
-                  labelText: 'W',
+                  labelText: l10n.wsDimWidthShort,
                   isDense: true,
                   filled: true,
                   fillColor: c.bg,
@@ -4625,7 +4699,7 @@ class _LayoutStyleInspectorContentState
                   color: c.text,
                 ),
                 decoration: InputDecoration(
-                  labelText: 'H',
+                  labelText: l10n.wsDimHeightShort,
                   isDense: true,
                   filled: true,
                   fillColor: c.bg,
@@ -4655,15 +4729,15 @@ class _LayoutStyleInspectorContentState
                       widget.onUpdateBucketAspectRatio(null, null);
                     }
                   : null,
-              child: const Text('Reset', style: TextStyle(fontSize: 11)),
+              child: Text(l10n.commonReset, style: const TextStyle(fontSize: 11)),
             ),
           ],
         ),
         const SizedBox(height: 10),
         _CompactSwitchRow(
           key: const Key('layout-allow-overlap-switch'),
-          label: 'Allow overlapping tiles',
-          subtitle: 'Layer tiles freely using Z-order and full bleed',
+          label: l10n.wsAllowOverlappingTiles,
+          subtitle: l10n.wsAllowOverlappingTilesSubtitle,
           value: bucketLayout.allowOverlap,
           onChanged: (v) => widget.onUpdateAllowOverlap?.call(v),
         ),
@@ -4671,7 +4745,7 @@ class _LayoutStyleInspectorContentState
         Row(
           children: [
             Text(
-              'Snap grid density',
+              l10n.wsSnapGridDensity,
               style: TextStyle(fontSize: 11, color: c.dim),
             ),
             const Spacer(),
@@ -4714,8 +4788,8 @@ class _LayoutStyleInspectorContentState
         const SizedBox(height: 8),
         _CompactSliderRow(
           sliderKey: const Key('layout-canvas-padding-slider'),
-          label: 'Canvas padding',
-          valueLabel: '${style.clampedCanvasPadding.round()} px',
+          label: l10n.wsCanvasPadding,
+          valueLabel: l10n.wsPxValue('${style.clampedCanvasPadding.round()}'),
           value: style.clampedCanvasPadding.clamp(0.0, 36.0),
           min: 0.0,
           max: 36.0,
@@ -4725,8 +4799,8 @@ class _LayoutStyleInspectorContentState
         ),
         _CompactSliderRow(
           sliderKey: const Key('layout-tile-gap-slider'),
-          label: 'Tile gap',
-          valueLabel: '${style.clampedTileGap.round()} px',
+          label: l10n.wsTileGap,
+          valueLabel: l10n.wsPxValue('${style.clampedTileGap.round()}'),
           value: style.clampedTileGap.clamp(0.0, 24.0),
           min: 0.0,
           max: 24.0,
@@ -4735,8 +4809,8 @@ class _LayoutStyleInspectorContentState
         ),
         _CompactSliderRow(
           sliderKey: const Key('layout-tile-radius-slider'),
-          label: 'Corner radius',
-          valueLabel: '${style.clampedTileRadius.round()} px',
+          label: l10n.wsCornerRadius,
+          valueLabel: l10n.wsPxValue('${style.clampedTileRadius.round()}'),
           value: style.clampedTileRadius.clamp(0.0, 24.0),
           min: 0.0,
           max: 24.0,
@@ -4748,7 +4822,7 @@ class _LayoutStyleInspectorContentState
         const SizedBox(height: 16),
         Divider(height: 1, color: c.line),
         const SizedBox(height: 12),
-        const _SectionLabel('Surfaces & Panels'),
+        _SectionLabel(l10n.wsSurfacesAndPanels),
         const SizedBox(height: 6),
         Wrap(
           spacing: 6,
@@ -4756,7 +4830,10 @@ class _LayoutStyleInspectorContentState
           children: [
             for (final mode in WorkspaceSurfaceMode.values)
               ChoiceChip(
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                label: Text(
+                  mode.localizedLabel(l10n),
+                  style: const TextStyle(fontSize: 11),
+                ),
                 visualDensity: VisualDensity.compact,
                 selected: style.surfaceMode == mode,
                 onSelected: (_) {
@@ -4793,7 +4870,7 @@ class _LayoutStyleInspectorContentState
         const SizedBox(height: 14),
 
         // Accent & Buttons
-        const _SectionLabel('Accent & Buttons'),
+        _SectionLabel(l10n.wsAccentAndButtons),
         const SizedBox(height: 6),
         Wrap(
           spacing: 6,
@@ -4801,7 +4878,10 @@ class _LayoutStyleInspectorContentState
           children: [
             for (final mode in WorkspaceAccentMode.values)
               ChoiceChip(
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                label: Text(
+                  mode.localizedLabel(l10n),
+                  style: const TextStyle(fontSize: 11),
+                ),
                 visualDensity: VisualDensity.compact,
                 selected: style.accentMode == mode,
                 onSelected: (_) {
@@ -4838,7 +4918,7 @@ class _LayoutStyleInspectorContentState
         const SizedBox(height: 14),
 
         // Text & Icons
-        const _SectionLabel('Text & Icons'),
+        _SectionLabel(l10n.wsTextAndIcons),
         const SizedBox(height: 6),
         Wrap(
           spacing: 6,
@@ -4846,7 +4926,10 @@ class _LayoutStyleInspectorContentState
           children: [
             for (final mode in WorkspaceForegroundMode.values)
               ChoiceChip(
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                label: Text(
+                  mode.localizedLabel(l10n),
+                  style: const TextStyle(fontSize: 11),
+                ),
                 visualDensity: VisualDensity.compact,
                 selected: style.foregroundMode == mode,
                 onSelected: (_) {
@@ -4885,9 +4968,9 @@ class _LayoutStyleInspectorContentState
         const SizedBox(height: 16),
         Divider(height: 1, color: c.line),
         const SizedBox(height: 12),
-        const _SectionLabel('Player Chrome'),
+        _SectionLabel(l10n.wsPlayerChrome),
         const SizedBox(height: 6),
-        Text('Header Style', style: TextStyle(fontSize: 11, color: c.dim)),
+        Text(l10n.wsHeaderStyle, style: TextStyle(fontSize: 11, color: c.dim)),
         const SizedBox(height: 5),
         Wrap(
           spacing: 6,
@@ -4896,7 +4979,10 @@ class _LayoutStyleInspectorContentState
             for (final mode in WorkspaceHeaderStyle.values)
               ChoiceChip(
                 key: Key('layout-header-style-${mode.id}'),
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                label: Text(
+                  mode.localizedLabel(l10n),
+                  style: const TextStyle(fontSize: 11),
+                ),
                 visualDensity: VisualDensity.compact,
                 selected: style.headerStyle == mode,
                 onSelected: (_) {
@@ -4907,7 +4993,7 @@ class _LayoutStyleInspectorContentState
           ],
         ),
         const SizedBox(height: 8),
-        Text('Bottom Queue Bar', style: TextStyle(fontSize: 11, color: c.dim)),
+        Text(l10n.wsBottomQueueBar, style: TextStyle(fontSize: 11, color: c.dim)),
         const SizedBox(height: 5),
         Wrap(
           spacing: 6,
@@ -4916,7 +5002,10 @@ class _LayoutStyleInspectorContentState
             for (final mode in WorkspaceBottomDrawerMode.values)
               ChoiceChip(
                 key: Key('layout-bottom-drawer-${mode.id}'),
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                label: Text(
+                  mode.localizedLabel(l10n),
+                  style: const TextStyle(fontSize: 11),
+                ),
                 visualDensity: VisualDensity.compact,
                 selected: style.bottomDrawerMode == mode,
                 onSelected: (_) {
@@ -4931,9 +5020,12 @@ class _LayoutStyleInspectorContentState
         const SizedBox(height: 16),
         Divider(height: 1, color: c.line),
         const SizedBox(height: 12),
-        const _SectionLabel('Pullout Drawer & Bar Styling'),
+        _SectionLabel(l10n.wsPulloutDrawerStyling),
         const SizedBox(height: 6),
-        Text('Drawer Background', style: TextStyle(fontSize: 11, color: c.dim)),
+        Text(
+          l10n.wsDrawerBackground,
+          style: TextStyle(fontSize: 11, color: c.dim),
+        ),
         const SizedBox(height: 5),
         Wrap(
           spacing: 6,
@@ -4942,7 +5034,10 @@ class _LayoutStyleInspectorContentState
             for (final mode in WorkspaceDrawerBgMode.values)
               ChoiceChip(
                 key: Key('layout-drawer-bg-${mode.id}'),
-                label: Text(mode.label, style: const TextStyle(fontSize: 11)),
+                label: Text(
+                  mode.localizedLabel(l10n),
+                  style: const TextStyle(fontSize: 11),
+                ),
                 visualDensity: VisualDensity.compact,
                 selected: style.drawerBgMode == mode,
                 onSelected: (_) {
@@ -4979,7 +5074,7 @@ class _LayoutStyleInspectorContentState
         const SizedBox(height: 10),
         _TileColorOverrideEditor(
           fieldKey: const Key('layout-drawer-fg'),
-          label: 'Drawer Text Color',
+          label: l10n.wsDrawerTextColor,
           currentHex: style.drawerFgHex,
           swatches: _fgSwatches,
           onChanged: (hex) => widget.onUpdateStyle(
@@ -4991,7 +5086,7 @@ class _LayoutStyleInspectorContentState
         const SizedBox(height: 10),
         _TileColorOverrideEditor(
           fieldKey: const Key('layout-drawer-accent'),
-          label: 'Drawer Accent Color',
+          label: l10n.wsDrawerAccentColor,
           currentHex: style.drawerAccentHex,
           swatches: _accentSwatches,
           onChanged: (hex) => widget.onUpdateStyle(
@@ -5003,7 +5098,7 @@ class _LayoutStyleInspectorContentState
         const SizedBox(height: 8),
         _CompactSliderRow(
           sliderKey: const Key('layout-drawer-opacity-slider'),
-          label: 'Drawer Opacity',
+          label: l10n.wsDrawerOpacity,
           valueLabel: '${(style.clampedDrawerOpacity * 100).round()}%',
           value: style.clampedDrawerOpacity,
           min: WorkspaceStyleConfig.minDrawerOpacity,
@@ -5014,8 +5109,8 @@ class _LayoutStyleInspectorContentState
         ),
         _CompactSliderRow(
           sliderKey: const Key('layout-drawer-radius-slider'),
-          label: 'Drawer Corner Radius',
-          valueLabel: '${style.clampedDrawerRadius.round()} px',
+          label: l10n.wsDrawerCornerRadius,
+          valueLabel: l10n.wsPxValue('${style.clampedDrawerRadius.round()}'),
           value: style.clampedDrawerRadius,
           min: WorkspaceStyleConfig.minDrawerRadius,
           max: WorkspaceStyleConfig.maxDrawerRadius,
@@ -5089,7 +5184,7 @@ class _StyleColorPickerBlock extends StatelessWidget {
             color: c.text,
           ),
           decoration: InputDecoration(
-            labelText: 'Hex color (#RRGGBB)',
+            labelText: context.l10n.wsHexColorHint,
             isDense: true,
             filled: true,
             fillColor: c.bg,
@@ -5494,6 +5589,7 @@ class _TileColorOverrideEditorState extends State<_TileColorOverrideEditor> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final c = context.colors;
     final parsed = parseWorkspaceHexColor(widget.currentHex);
     final hasOverride = widget.currentHex != null && widget.currentHex!.isNotEmpty;
@@ -5535,7 +5631,7 @@ class _TileColorOverrideEditorState extends State<_TileColorOverrideEditor> {
                     vertical: 1,
                   ),
                   child: Text(
-                    'Auto',
+                    l10n.commonAuto,
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w600,
@@ -5545,7 +5641,10 @@ class _TileColorOverrideEditorState extends State<_TileColorOverrideEditor> {
                 ),
               )
             else
-              Text('Auto', style: TextStyle(fontSize: 10, color: c.faint)),
+              Text(
+                l10n.commonAuto,
+                style: TextStyle(fontSize: 10, color: c.faint),
+              ),
           ],
         ),
         const SizedBox(height: 5),
@@ -5593,7 +5692,7 @@ class _TileColorOverrideEditorState extends State<_TileColorOverrideEditor> {
             color: c.text,
           ),
           decoration: InputDecoration(
-            hintText: 'Auto (#RRGGBB)',
+            hintText: l10n.wsAutoHexHint,
             hintStyle: TextStyle(fontSize: 11, color: c.faint),
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(
@@ -5638,7 +5737,10 @@ class _CustomIconPickerGrid extends StatelessWidget {
       children: [
         if (allowAuto)
           ChoiceChip(
-            label: const Text('Auto', style: TextStyle(fontSize: 10.5)),
+            label: Text(
+              context.l10n.commonAuto,
+              style: const TextStyle(fontSize: 10.5),
+            ),
             visualDensity: VisualDensity.compact,
             padding: const EdgeInsets.symmetric(horizontal: 4),
             selected: selectedKey == null || selectedKey!.isEmpty,
@@ -5693,6 +5795,7 @@ class _TriStateChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final c = context.colors;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -5703,10 +5806,10 @@ class _TriStateChips extends StatelessWidget {
           spacing: 6,
           runSpacing: 6,
           children: [
-            for (final opt in const [
-              (null, 'Auto'),
-              (true, 'Show'),
-              (false, 'Hide'),
+            for (final opt in [
+              (null, l10n.commonAuto),
+              (true, l10n.wsTriShow),
+              (false, l10n.wsTriHide),
             ])
               ChoiceChip(
                 label: Text(opt.$2, style: const TextStyle(fontSize: 11)),

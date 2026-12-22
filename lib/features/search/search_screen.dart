@@ -353,7 +353,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to load album: $e')),
+            SnackBar(content: Text(context.l10n.brwFailedToLoadAlbum('$e'))),
           );
         }
         return;
@@ -580,7 +580,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                               () => _filterType =
                                                   _SearchFilterType.all,
                                             ),
-                                            child: const Text('Show all results'),
+                                            child: Text(l10n.brwShowAllResults),
                                           ),
                                         ],
                                       ),
@@ -626,8 +626,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                                                         .chevronRight,
                                                                     size: 14,
                                                                   ),
-                                                            label: const Text(
-                                                              'Load more',
+                                                            label: Text(
+                                                              l10n.brwLoadMore,
                                                             ),
                                                           )
                                                         : null,
@@ -753,8 +753,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                                                         .chevronRight,
                                                                     size: 14,
                                                                   ),
-                                                            label: const Text(
-                                                              'Load more',
+                                                            label: Text(
+                                                              l10n.brwLoadMore,
                                                             ),
                                                           )
                                                         : null,
@@ -892,8 +892,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                                               .chevronDown,
                                                           size: 15,
                                                         ),
-                                                        label: const Text(
-                                                          'Load more songs',
+                                                        label: Text(
+                                                          l10n.brwLoadMoreSongs,
                                                         ),
                                                       ),
                                               ),
@@ -928,7 +928,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             Icon(LucideIcons.search, size: 36, color: c.faint),
             const SizedBox(height: AppTokens.spaceSm),
             Text(
-              'Search your library',
+              l10n.brwSearchYourLibrary,
               style: TextStyle(color: c.dim, fontSize: 13),
             ),
           ],

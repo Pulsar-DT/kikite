@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -58,6 +59,11 @@ enum WorkspaceAspectBucket {
   String get aspectRatioLabel => '$defaultAspectWidth:$defaultAspectHeight';
   double get defaultAspectRatio => defaultAspectWidth / defaultAspectHeight;
 
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceAspectBucket.portrait => l10n.wsBucketPortrait,
+    WorkspaceAspectBucket.landscape => l10n.wsBucketLandscape,
+  };
+
   /// Classifies canvas dimensions into portrait (`height > width`) or
   /// landscape (`width >= height`).
   static WorkspaceAspectBucket fromSize(double width, double height) {
@@ -100,6 +106,14 @@ enum WorkspaceModuleCategory {
   const WorkspaceModuleCategory(this.label);
 
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceModuleCategory.media => l10n.wsCategoryMedia,
+    WorkspaceModuleCategory.info => l10n.wsCategoryInfo,
+    WorkspaceModuleCategory.controls => l10n.wsCategoryControls,
+    WorkspaceModuleCategory.actions => l10n.wsCategoryActions,
+    WorkspaceModuleCategory.panels => l10n.wsCategoryPanels,
+  };
 }
 
 /// Available live modules in the Modular Workspace.
@@ -330,6 +344,32 @@ enum WorkspaceModuleType {
   final int minColSpan;
   final int minRowSpan;
 
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceModuleType.artwork => l10n.wsModuleArtwork,
+    WorkspaceModuleType.transport => l10n.wsModuleTransport,
+    WorkspaceModuleType.queue => l10n.commonQueue,
+    WorkspaceModuleType.lyrics => l10n.wsModuleSyncedLyrics,
+    WorkspaceModuleType.visualizer => l10n.wsModuleVisualizer,
+    WorkspaceModuleType.equalizer => l10n.wsModuleEqualizer,
+    WorkspaceModuleType.audioSpecs => l10n.wsModuleAudioSpecs,
+    WorkspaceModuleType.sessions => l10n.wsModuleSessions,
+    WorkspaceModuleType.library => l10n.wsModuleLibrary,
+    WorkspaceModuleType.layoutSwitch => l10n.wsModuleLayoutButton,
+    WorkspaceModuleType.trackInfo => l10n.wsModuleTrackInfo,
+    WorkspaceModuleType.seekbar => l10n.wsModuleSeekbar,
+    WorkspaceModuleType.playbackButtons => l10n.wsModulePlaybackButtons,
+    WorkspaceModuleType.volumeSlider => l10n.wsModuleVolumeSlider,
+    WorkspaceModuleType.actionBar => l10n.wsModuleActionBar,
+    WorkspaceModuleType.actionButton => l10n.wsModuleActionButton,
+    WorkspaceModuleType.upNextPreview => l10n.wsModuleUpNextStrip,
+    WorkspaceModuleType.signalPath => l10n.wsModuleSignalPath,
+    WorkspaceModuleType.rating => l10n.wsModuleStarRating,
+    WorkspaceModuleType.quickChips => l10n.wsModuleQuickActions,
+    WorkspaceModuleType.albumTracklist => l10n.wsModuleAlbumTracklist,
+    WorkspaceModuleType.clock => l10n.wsModuleAmbientClock,
+    WorkspaceModuleType.spacer => l10n.wsModuleSpacer,
+  };
+
   static WorkspaceModuleType? fromId(String? id) {
     if (id == null) return null;
     for (final value in values) {
@@ -370,6 +410,33 @@ enum WorkspaceActionId {
 
   final String id;
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceActionId.dismiss => l10n.wsActionDismiss,
+    WorkspaceActionId.playPause => l10n.palettePlayPause,
+    WorkspaceActionId.previous => l10n.palettePreviousTrack,
+    WorkspaceActionId.next => l10n.paletteNextTrack,
+    WorkspaceActionId.shuffle => l10n.commonShuffle,
+    WorkspaceActionId.repeat => l10n.wsActionRepeat,
+    WorkspaceActionId.skipBack15 => l10n.wsActionSkipBack15,
+    WorkspaceActionId.skipForward15 => l10n.wsActionSkipForward15,
+    WorkspaceActionId.favorite => l10n.wsActionFavorite,
+    WorkspaceActionId.more => l10n.wsActionMoreOptions,
+    WorkspaceActionId.queue => l10n.commonQueue,
+    WorkspaceActionId.lyrics => l10n.playerLyrics,
+    WorkspaceActionId.devices => l10n.wsActionDevices,
+    WorkspaceActionId.cast => l10n.playerCast,
+    WorkspaceActionId.speed => l10n.wsActionSpeed,
+    WorkspaceActionId.sleepTimer => l10n.wsActionSleepTimer,
+    WorkspaceActionId.quality => l10n.wsActionQuality,
+    WorkspaceActionId.equalizer => l10n.playerEqualizer,
+    WorkspaceActionId.addToPlaylist => l10n.wsActionAddToPlaylist,
+    WorkspaceActionId.share => l10n.commonShare,
+    WorkspaceActionId.mute => l10n.playerMute,
+    WorkspaceActionId.layoutSwitch => l10n.wsActionSwitchLayout,
+    WorkspaceActionId.layoutBack => l10n.wsActionBackLayout,
+    WorkspaceActionId.editLayout => l10n.wsActionEditLayout,
+  };
 
   static WorkspaceActionId? fromId(String? id) {
     if (id == null) return null;
@@ -686,6 +753,17 @@ enum WorkspacePreset {
   final String id;
   final String label;
 
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspacePreset.foobarStudio => l10n.wsPresetStudio,
+    WorkspacePreset.streamline => l10n.wsPresetStreamline,
+    WorkspacePreset.pocket => l10n.wsPresetPocket,
+    WorkspacePreset.deck => l10n.wsPresetDeck,
+    WorkspacePreset.lyricsFocus => l10n.wsPresetLyricsFocus,
+    WorkspacePreset.audioEngineer => l10n.wsPresetAudioEngineer,
+    WorkspacePreset.minimal => l10n.wsPresetMinimal,
+    WorkspacePreset.custom => l10n.wsPresetCustom,
+  };
+
   static const List<WorkspacePreset> builtInPresets = <WorkspacePreset>[
     WorkspacePreset.foobarStudio,
     WorkspacePreset.streamline,
@@ -850,6 +928,62 @@ String playerLayoutDescription(
       'Clean modular artwork and transport controls without extra panels.',
     'custom' => 'Your custom modular player layout from the layout editor.',
     _ => 'Large centered artwork with spacious immersive playback controls.',
+  };
+}
+
+/// Localized label for any [expandedPlayerLayout] preset ID.
+String localizedPlayerLayoutLabel(
+  AppLocalizations l10n,
+  String layoutId, {
+  List<SavedPlayerLayoutPreset> savedPresets = const [],
+}) {
+  if (isSavedPlayerLayoutId(layoutId)) {
+    for (final p in savedPresets) {
+      if (p.id == layoutId) return p.name;
+    }
+    return l10n.wsSavedLayout;
+  }
+  return switch (layoutId) {
+    'immersive' => l10n.wsPresetImmersive,
+    'docked_specs' => l10n.wsPresetDockedSpecs,
+    'streamline' => l10n.wsPresetStreamline,
+    'pocket' => l10n.wsPresetPocket,
+    'deck' => l10n.wsPresetDeck,
+    'foobar_studio' => l10n.wsPresetStudio,
+    'lyrics_focus' => l10n.wsPresetLyricsFocus,
+    'audio_engineer' => l10n.wsPresetAudioEngineer,
+    'minimal' => l10n.wsPresetMinimal,
+    'custom' => l10n.wsPresetCustom,
+    _ => l10n.wsPresetImmersive,
+  };
+}
+
+/// Localized description for any [expandedPlayerLayout] preset ID.
+String localizedPlayerLayoutDescription(
+  AppLocalizations l10n,
+  String layoutId, {
+  List<SavedPlayerLayoutPreset> savedPresets = const [],
+}) {
+  if (isSavedPlayerLayoutId(layoutId)) {
+    for (final p in savedPresets) {
+      if (p.id == layoutId) {
+        return l10n.wsLayoutDescSavedNamed(p.name);
+      }
+    }
+    return l10n.wsLayoutDescSavedGeneric;
+  }
+  return switch (layoutId) {
+    'immersive' => l10n.wsLayoutDescImmersive,
+    'docked_specs' => l10n.wsLayoutDescDockedSpecs,
+    'streamline' => l10n.wsLayoutDescStreamline,
+    'pocket' => l10n.wsLayoutDescPocket,
+    'deck' => l10n.wsLayoutDescDeck,
+    'foobar_studio' => l10n.wsLayoutDescStudio,
+    'lyrics_focus' => l10n.wsLayoutDescLyricsFocus,
+    'audio_engineer' => l10n.wsLayoutDescAudioEngineer,
+    'minimal' => l10n.wsLayoutDescMinimal,
+    'custom' => l10n.wsLayoutDescCustom,
+    _ => l10n.wsLayoutDescImmersive,
   };
 }
 

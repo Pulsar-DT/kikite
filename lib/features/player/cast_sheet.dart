@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -94,7 +95,7 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Cast to device',
+                  context.l10n.plrCastTitle,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
@@ -107,7 +108,7 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
               if (widget.isDialog) ...[
                 const SizedBox(width: 8),
                 IconButton(
-                  tooltip: 'Close',
+                  tooltip: context.l10n.commonClose,
                   visualDensity: VisualDensity.compact,
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(LucideIcons.x, size: 16),
@@ -163,10 +164,10 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
                             ),
                             Text(
                               castState.isConnecting
-                                  ? 'Connecting…'
+                                  ? context.l10n.plrCastConnecting
                                   : (castState.relayUri != null
-                                        ? 'Connected · Local relay active'
-                                        : 'Connected'),
+                                        ? context.l10n.plrCastConnectedRelay
+                                        : context.l10n.settingsConnected),
                               style: TextStyle(color: c.dim, fontSize: 12),
                             ),
                           ],
@@ -178,7 +179,7 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
                           await playbackCtrl.disconnectCast();
                           if (context.mounted) Navigator.of(context).pop();
                         },
-                        child: const Text('Stop casting'),
+                        child: Text(context.l10n.plrCastStopCasting),
                       ),
                     ],
                   ),
@@ -205,7 +206,7 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceLg),
               child: Text(
-                'Chromecast casting requires the Android or iOS app.',
+                context.l10n.plrCastMobileOnlyNotice,
                 style: TextStyle(color: c.dim, fontSize: 13),
                 textAlign: TextAlign.center,
               ),
@@ -219,8 +220,8 @@ class _CastSheetBodyState extends ConsumerState<_CastSheetBody> {
                   const SizedBox(height: 8),
                   Text(
                     castState.discovering
-                        ? 'Searching for Chromecast devices on your Wi-Fi…'
-                        : 'No Chromecast devices found.',
+                        ? context.l10n.plrCastSearching
+                        : context.l10n.plrCastNoDevicesFound,
                     style: TextStyle(color: c.dim, fontSize: 13),
                     textAlign: TextAlign.center,
                   ),
@@ -266,8 +267,8 @@ class _AirPlaySection extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final subtitle = platform == TargetPlatform.macOS
-        ? 'Switches macOS system audio output (requires Auto output)'
-        : 'Stream to AirPlay speakers & Apple TV';
+        ? context.l10n.plrCastAirplayMacSubtitle
+        : context.l10n.plrCastAirplayIosSubtitle;
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: AppTokens.spaceMd,

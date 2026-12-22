@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,76 +21,57 @@ import '../settings/settings_widgets.dart';
 import '../upload/upload_sheet.dart';
 
 enum OnzokuManagerArea {
-  upload(
-    id: 'upload',
-    label: 'Uploads & Ingest',
-    subtitle: 'Upload audio files, archives & import into your library',
-    description:
-        'Upload music files or archives directly to your Onzoku server and route them through your library or Beets tagging pipeline.',
-    icon: LucideIcons.upload,
-  ),
-  tagging(
-    id: 'tagging',
-    label: 'Tagging & Beets',
-    subtitle: 'Beets review queue, per-track diffs & library tag editor',
-    description:
-        'Review matched Beets candidates with full per-track tag diffs, auto-tag imports, and edit metadata across songs, albums, and artists.',
-    icon: LucideIcons.tags,
-  ),
-  sonic(
-    id: 'sonic',
-    label: 'Sonic Analysis',
-    subtitle: '96-dim audio embeddings, mood/BPM stats & library analysis',
-    description:
-        'Inspect library acoustic coverage (mood, BPM, energy, brightness) and run Sonic Similarity analysis.',
-    icon: LucideIcons.audioWaveform,
-  ),
-  lyrics(
-    id: 'lyrics',
-    label: 'Lyrics & Sync',
-    subtitle: 'Provider priority, track lookup trace & synced lyrics editor',
-    description:
-        'Configure Onzoku lyrics providers, inspect lookup traces, and edit word/line-synced lyrics.',
-    icon: LucideIcons.micVocal,
-  ),
+  upload(id: 'upload', label: 'Uploads & Ingest', icon: LucideIcons.upload),
+  tagging(id: 'tagging', label: 'Tagging & Beets', icon: LucideIcons.tags),
+  sonic(id: 'sonic', label: 'Sonic Analysis', icon: LucideIcons.audioWaveform),
+  lyrics(id: 'lyrics', label: 'Lyrics & Sync', icon: LucideIcons.micVocal),
   integrations(
     id: 'integrations',
     label: 'Integrations',
-    subtitle: 'ListenBrainz scrobbling & MusicBrainz enrichment',
-    description:
-        'Manage server-side ListenBrainz scrobbling, feedback sync, and MusicBrainz metadata enrichment.',
     icon: LucideIcons.plug,
   ),
-  discord(
-    id: 'discord',
-    label: 'Discord Presence',
-    subtitle: 'Server-side Discord gateway rich presence',
-    description:
-        'Broadcast playback from Onzoku directly to Discord without needing a desktop app open.',
-    icon: LucideIcons.radio,
-  ),
-  apiKeys(
-    id: 'keys',
-    label: 'API Keys',
-    subtitle: 'Generate and revoke personal Onzoku API keys',
-    description:
-        'Manage personal API keys for signing into Kikite clients, integrations, and automation.',
-    icon: LucideIcons.keyRound,
-  );
+  discord(id: 'discord', label: 'Discord Presence', icon: LucideIcons.radio),
+  apiKeys(id: 'keys', label: 'API Keys', icon: LucideIcons.keyRound);
 
   const OnzokuManagerArea({
     required this.id,
     required this.label,
-    required this.subtitle,
-    required this.description,
     required this.icon,
   });
 
   final String id;
   final String label;
-  final String subtitle;
-  final String description;
   final IconData icon;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    OnzokuManagerArea.upload => l10n.admMgrUploadLabel,
+    OnzokuManagerArea.tagging => l10n.admMgrTaggingLabel,
+    OnzokuManagerArea.sonic => l10n.admMgrSonicLabel,
+    OnzokuManagerArea.lyrics => l10n.admMgrLyricsLabel,
+    OnzokuManagerArea.integrations => l10n.admMgrIntegrationsLabel,
+    OnzokuManagerArea.discord => l10n.admMgrDiscordLabel,
+    OnzokuManagerArea.apiKeys => l10n.admMgrApiKeysLabel,
+  };
+
+  String localizedSubtitle(AppLocalizations l10n) => switch (this) {
+    OnzokuManagerArea.upload => l10n.admMgrUploadSubtitle,
+    OnzokuManagerArea.tagging => l10n.admMgrTaggingSubtitle,
+    OnzokuManagerArea.sonic => l10n.admMgrSonicSubtitle,
+    OnzokuManagerArea.lyrics => l10n.admMgrLyricsSubtitle,
+    OnzokuManagerArea.integrations => l10n.admMgrIntegrationsSubtitle,
+    OnzokuManagerArea.discord => l10n.admMgrDiscordSubtitle,
+    OnzokuManagerArea.apiKeys => l10n.admMgrApiKeysSubtitle,
+  };
+
+  String localizedDescription(AppLocalizations l10n) => switch (this) {
+    OnzokuManagerArea.upload => l10n.admMgrUploadDescription,
+    OnzokuManagerArea.tagging => l10n.admMgrTaggingDescription,
+    OnzokuManagerArea.sonic => l10n.admMgrSonicDescription,
+    OnzokuManagerArea.lyrics => l10n.admMgrLyricsDescription,
+    OnzokuManagerArea.integrations => l10n.admMgrIntegrationsDescription,
+    OnzokuManagerArea.discord => l10n.admMgrDiscordDescription,
+    OnzokuManagerArea.apiKeys => l10n.admMgrApiKeysDescription,
+  };
 
   static OnzokuManagerArea fromId(String? raw) {
     final norm = raw?.trim().toLowerCase() ?? '';
@@ -191,6 +173,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
     required bool customTitleBar,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final guardBody = Center(
       child: Padding(
         padding: const EdgeInsets.all(AppTokens.spaceLg),
@@ -200,7 +183,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
             Icon(LucideIcons.serverOff, size: 36, color: c.dim),
             const SizedBox(height: 12),
             Text(
-              'Not connected to an Onzoku server',
+              l10n.admNotConnectedToOnzoku,
               style: TextStyle(
                 color: c.text,
                 fontSize: 16,
@@ -209,14 +192,14 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Connect to an Onzoku server to access tagging, uploads, Sonic analysis, and server tools.',
+              l10n.admNotConnectedToOnzokuSubtitle,
               textAlign: TextAlign.center,
               style: TextStyle(color: c.dim, fontSize: 13),
             ),
             const SizedBox(height: 16),
             FilledButton(
               onPressed: _exitManager,
-              child: const Text('Return to Kikite'),
+              child: Text(l10n.admReturnToKikite),
             ),
           ],
         ),
@@ -230,20 +213,20 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
               backgroundColor: c.bg,
               surfaceTintColor: Colors.transparent,
               leading: IconButton(
-                tooltip: 'Back',
+                tooltip: l10n.commonBack,
                 onPressed: _exitManager,
                 icon: const Icon(LucideIcons.chevronLeft, size: 20),
               ),
-              title: const Text('Onzoku Manager'),
+              title: Text(l10n.settingsOnzokuManager),
             ),
       body: customTitleBar
           ? Column(
               children: [
                 DesktopStandaloneTitleBar(
                   leading: const ServerBrandIcon(isOnzoku: true, size: 18),
-                  title: 'Onzoku Manager',
+                  title: l10n.settingsOnzokuManager,
                   onBack: _exitManager,
-                  backTooltip: 'Back',
+                  backTooltip: l10n.commonBack,
                 ),
                 Expanded(child: guardBody),
               ],
@@ -259,6 +242,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
     required bool customTitleBar,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final contentHPad = width >= 1280 ? 48.0 : 36.0;
 
     final splitBody = Row(
@@ -281,7 +265,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                   child: Row(
                     children: [
                       IconButton(
-                        tooltip: 'Back to Kikite',
+                        tooltip: l10n.admBackToKikite,
                         onPressed: _exitManager,
                         icon: const Icon(
                           LucideIcons.chevronLeft,
@@ -297,7 +281,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Onzoku Manager',
+                              l10n.settingsOnzokuManager,
                               style: TextStyle(
                                 color: c.text,
                                 fontSize: 15,
@@ -330,7 +314,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                             _OnzokuRailItem(
                               key: Key('onzoku-rail-${area.id}'),
                               icon: area.icon,
-                              label: area.label,
+                              label: area.localizedLabel(l10n),
                               selected: _selectedArea == area,
                               onTap: () => _selectArea(area),
                             ),
@@ -343,7 +327,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                       child: OutlinedButton.icon(
                         onPressed: _exitManager,
                         icon: const Icon(LucideIcons.music, size: 15),
-                        label: const Text('Back to Player'),
+                        label: Text(l10n.admBackToPlayer),
                       ),
                     ),
                   ],
@@ -367,8 +351,9 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             SettingsCategoryHeader(
-                              title: _selectedArea.label,
-                              description: _selectedArea.description,
+                              title: _selectedArea.localizedLabel(l10n),
+                              description:
+                                  _selectedArea.localizedDescription(l10n),
                             ),
                             _buildAreaContent(_selectedArea),
                           ],
@@ -391,10 +376,10 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                   children: [
                     DesktopStandaloneTitleBar(
                       leading: const ServerBrandIcon(isOnzoku: true, size: 18),
-                      title: 'Onzoku Manager',
+                      title: l10n.settingsOnzokuManager,
                       subtitle: srv.name,
                       onBack: _exitManager,
-                      backTooltip: 'Back to Kikite',
+                      backTooltip: l10n.admBackToKikite,
                     ),
                     Expanded(child: splitBody),
                   ],
@@ -411,6 +396,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
     required bool customTitleBar,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final listBody = ListView(
       key: const Key('onzoku-manager-mobile-hub'),
       padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
@@ -437,8 +423,8 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
               SettingsActionRow(
                 key: Key('onzoku-hub-area-${area.id}'),
                 icon: area.icon,
-                title: area.label,
-                subtitle: area.subtitle,
+                title: area.localizedLabel(l10n),
+                subtitle: area.localizedSubtitle(l10n),
                 onTap: () => _openMobileArea(area),
               ),
           ],
@@ -455,7 +441,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                 backgroundColor: c.bg,
                 surfaceTintColor: Colors.transparent,
                 leading: IconButton(
-                  tooltip: 'Back to Kikite',
+                  tooltip: l10n.admBackToKikite,
                   onPressed: _exitManager,
                   icon: const Icon(LucideIcons.chevronLeft, size: 20),
                 ),
@@ -465,7 +451,7 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Onzoku Manager',
+                        l10n.settingsOnzokuManager,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -477,10 +463,10 @@ class _OnzokuManagerScreenState extends ConsumerState<OnzokuManagerScreen> {
                 children: [
                   DesktopStandaloneTitleBar(
                     leading: const ServerBrandIcon(isOnzoku: true, size: 18),
-                    title: 'Onzoku Manager',
+                    title: l10n.settingsOnzokuManager,
                     subtitle: srv.name,
                     onBack: _exitManager,
-                    backTooltip: 'Back to Kikite',
+                    backTooltip: l10n.admBackToKikite,
                   ),
                   Expanded(child: listBody),
                 ],
@@ -525,6 +511,7 @@ class _OnzokuUploadIngestView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final uploadSupported =
         ref.watch(uploadSupportedProvider).asData?.value ?? false;
     final uploadLib = ref.watch(onzokuUploadLibraryProvider).asData?.value;
@@ -534,19 +521,18 @@ class _OnzokuUploadIngestView extends ConsumerWidget {
         SettingsActionRow(
           icon: LucideIcons.upload,
           iconColor: c.accent,
-          title: 'Upload music files or archives',
+          title: l10n.admUploadMusicFilesOrArchives,
           subtitle: uploadSupported
               ? (uploadLib != null && uploadLib.name.isNotEmpty
-                    ? 'Target library: ${uploadLib.name}'
-                    : 'Send audio files, folders, or zip/tar archives to Onzoku')
-              : 'Upload is not enabled for your account on this server',
+                    ? l10n.admTargetLibrary(uploadLib.name)
+                    : l10n.admUploadMusicSubtitle)
+              : l10n.admUploadNotEnabled,
           onTap: uploadSupported ? () => showUploadDialog(context, ref) : null,
         ),
         SettingsActionRow(
           icon: LucideIcons.tags,
-          title: 'Review Beets tagging queue',
-          subtitle:
-              'Inspect incoming uploads, compare per-track tag diffs, and apply matches',
+          title: l10n.admReviewBeetsTaggingQueue,
+          subtitle: l10n.admReviewBeetsTaggingQueueSubtitle,
           onTap: onOpenTaggingQueue,
         ),
       ],
@@ -560,14 +546,14 @@ class _OnzokuApiKeysView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     return SettingsEditorialList(
       children: [
         SettingsActionRow(
           icon: LucideIcons.keyRound,
           iconColor: c.accent,
-          title: 'Manage personal API keys',
-          subtitle:
-              'Generate and revoke API keys for signing into Kikite clients and integrations',
+          title: l10n.admManagePersonalApiKeys,
+          subtitle: l10n.admManagePersonalApiKeysSubtitle,
           onTap: () => unawaited(showPersonalApiKeysDialog(context)),
         ),
       ],
@@ -584,6 +570,7 @@ class _OnzokuManagerSubPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final customTitleBar = isDesktopCustomTitleBarActive(ref);
     final content = ListView(
       padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
@@ -599,20 +586,20 @@ class _OnzokuManagerSubPage extends ConsumerWidget {
                 backgroundColor: c.bg,
                 surfaceTintColor: Colors.transparent,
                 leading: IconButton(
-                  tooltip: 'Back',
+                  tooltip: l10n.commonBack,
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(LucideIcons.chevronLeft, size: 20),
                 ),
-                title: Text(area.label),
+                title: Text(area.localizedLabel(l10n)),
               ),
         body: customTitleBar
             ? Column(
                 children: [
                   DesktopStandaloneTitleBar(
                     leading: const ServerBrandIcon(isOnzoku: true, size: 18),
-                    title: area.label,
+                    title: area.localizedLabel(l10n),
                     onBack: () => Navigator.of(context).pop(),
-                    backTooltip: 'Back',
+                    backTooltip: l10n.commonBack,
                   ),
                   Expanded(child: content),
                 ],

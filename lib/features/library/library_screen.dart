@@ -46,9 +46,9 @@ enum LibraryTab {
   String localizedLabel(BuildContext context) => switch (this) {
     LibraryTab.albums => context.l10n.libraryAlbums,
     LibraryTab.artists => context.l10n.libraryArtists,
-    LibraryTab.tracks => label,
+    LibraryTab.tracks => context.l10n.brwTracksTab,
     LibraryTab.genres => context.l10n.libraryGenres,
-    LibraryTab.decades => label,
+    LibraryTab.decades => context.l10n.brwDecadesTab,
     LibraryTab.folders => context.l10n.libraryFolders,
     LibraryTab.favorites => context.l10n.libraryStarred,
     LibraryTab.playlists => context.l10n.libraryPlaylists,
@@ -76,9 +76,16 @@ enum AlbumSortMode {
   final String label;
 
   String localizedLabel(BuildContext context) => switch (this) {
+    AlbumSortMode.nameAsc => context.l10n.brwSortNameAz,
+    AlbumSortMode.nameDesc => context.l10n.brwSortNameZa,
+    AlbumSortMode.newest => context.l10n.brwNewest,
+    AlbumSortMode.highest => context.l10n.brwSortHighestRated,
+    AlbumSortMode.yearDesc => context.l10n.brwSortYearNewest,
+    AlbumSortMode.yearAsc => context.l10n.brwSortYearOldest,
+    AlbumSortMode.artistAsc => context.l10n.brwSortArtistAzDash,
     AlbumSortMode.playsDesc => context.l10n.librarySortMostPlayed,
     AlbumSortMode.recent => context.l10n.homeRecentlyPlayed,
-    _ => label,
+    AlbumSortMode.random => context.l10n.brwSortRandom,
   };
 }
 
@@ -89,6 +96,12 @@ enum ArtistSortMode {
 
   const ArtistSortMode(this.label);
   final String label;
+
+  String localizedLabel(BuildContext context) => switch (this) {
+    ArtistSortMode.nameAsc => context.l10n.brwSortNameAz,
+    ArtistSortMode.nameDesc => context.l10n.brwSortNameZa,
+    ArtistSortMode.releasesDesc => context.l10n.brwSortMostReleases,
+  };
 }
 
 enum TrackSortMode {
@@ -99,6 +112,13 @@ enum TrackSortMode {
 
   const TrackSortMode(this.label);
   final String label;
+
+  String localizedLabel(BuildContext context) => switch (this) {
+    TrackSortMode.titleAsc => context.l10n.brwSortTitleAzDash,
+    TrackSortMode.titleDesc => context.l10n.brwSortTitleZaDash,
+    TrackSortMode.artistAsc => context.l10n.brwSortArtistAzDash,
+    TrackSortMode.albumAsc => context.l10n.brwSortAlbumAzDash,
+  };
 }
 
 enum PlaylistSortMode {
@@ -108,6 +128,12 @@ enum PlaylistSortMode {
 
   const PlaylistSortMode(this.label);
   final String label;
+
+  String localizedLabel(BuildContext context) => switch (this) {
+    PlaylistSortMode.nameAsc => context.l10n.brwSortNameAz,
+    PlaylistSortMode.nameDesc => context.l10n.brwSortNameZa,
+    PlaylistSortMode.tracksDesc => context.l10n.brwSortMostTracks,
+  };
 }
 
 const List<String> kAlphabetBuckets = [
@@ -245,10 +271,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (!mounted) return;
     if (items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'No supported audio files, archives, cover art, or .lrc files found.',
-          ),
+        SnackBar(
+          content: Text(context.l10n.brwNoSupportedDroppedFiles),
         ),
       );
       return;
@@ -918,8 +942,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 if (srv.isAdmin)
                   IconButton(
                     tooltip: scanStatus?.scanning == true
-                        ? 'Scanning (${scanStatus?.count ?? 0} tracks)…'
-                        : 'Scan library',
+                        ? context.l10n.brwScanningTracksProgress(
+                            scanStatus?.count ?? 0,
+                          )
+                        : context.l10n.brwScanLibrary,
                     constraints: topActionConstraints,
                     padding: topActionPadding,
                     visualDensity: topActionDensity,
@@ -936,8 +962,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               await serversNotifier.refreshActiveStatus();
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Library scan started'),
+                                  SnackBar(
+                                    content: Text(
+                                      context.l10n.brwLibraryScanStarted,
+                                    ),
                                   ),
                                 );
                               }
@@ -945,7 +973,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                    content: Text('Scan failed: ${e.message}'),
+                                    content: Text(
+                                      context.l10n.brwScanFailed(e.message),
+                                    ),
                                   ),
                                 );
                               }
@@ -1026,7 +1056,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 ],
                 _LibraryQuickLinkChip(
                   icon: LucideIcons.history,
-                  label: 'History',
+                  label: context.l10n.brwHistory,
                   onTap: () => unawaited(context.push('/history')),
                 ),
                 if (srv.isLocal) ...[
@@ -1343,7 +1373,7 @@ class _LibraryToolbar<T> extends StatelessWidget {
     required this.labelOf,
     required this.onSortChanged,
     this.filterController,
-    this.filterHint = 'Filter…',
+    this.filterHint,
     this.onFilterChanged,
     this.onClearFilter,
     this.isTableView,
@@ -1358,7 +1388,7 @@ class _LibraryToolbar<T> extends StatelessWidget {
   final String Function(T) labelOf;
   final ValueChanged<T> onSortChanged;
   final TextEditingController? filterController;
-  final String filterHint;
+  final String? filterHint;
   final ValueChanged<String>? onFilterChanged;
   final VoidCallback? onClearFilter;
   final bool? isTableView;
@@ -1424,7 +1454,7 @@ class _LibraryToolbar<T> extends StatelessWidget {
             onClearFilter != null
         ? _InlineFilterField(
             controller: filterController!,
-            hintText: filterHint,
+            hintText: filterHint ?? context.l10n.brwFilterEllipsis,
             onChanged: onFilterChanged!,
             onClear: onClearFilter!,
           )
@@ -1667,13 +1697,16 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final sorted = _filteredAndSorted();
     final hasFilter = widget.filterQuery.trim().isNotEmpty;
     final countText = widget.loadingInitial
-        ? 'Loading albums…'
+        ? l10n.brwLoadingAlbums
         : hasFilter && !widget.serverFiltered
-        ? '${sorted.length} of ${widget.albums.length} albums'
-        : '${sorted.length}${widget.hasMore ? '+' : ''} albums';
+        ? l10n.brwFilteredAlbumsCount(sorted.length, widget.albums.length)
+        : widget.hasMore
+        ? l10n.brwAlbumsCountPlus(sorted.length)
+        : l10n.brwAlbumsCountPlain(sorted.length);
     return Column(
       children: [
         _LibraryToolbar<AlbumSortMode>(
@@ -1683,7 +1716,7 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
           labelOf: (m) => m.localizedLabel(context),
           onSortChanged: widget.onSortChanged,
           filterController: widget.filterController,
-          filterHint: 'Filter albums…',
+          filterHint: l10n.brwFilterAlbumsHint,
           onFilterChanged: widget.onFilterChanged,
           onClearFilter: widget.onClearFilter,
           isTableView: widget.isTableView,
@@ -1696,8 +1729,8 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
               ? Center(
                   child: Text(
                     hasFilter
-                        ? 'No albums match "${widget.filterQuery}"'
-                        : 'No albums',
+                        ? l10n.brwNoAlbumsMatch(widget.filterQuery)
+                        : l10n.brwNoAlbums,
                     style: TextStyle(color: c.dim),
                   ),
                 )
@@ -1812,8 +1845,8 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
                                             LucideIcons.refreshCw,
                                             size: 15,
                                           ),
-                                          label: const Text(
-                                            'Retry loading albums',
+                                          label: Text(
+                                            l10n.brwRetryLoadingAlbums,
                                           ),
                                         )
                                       : OutlinedButton.icon(
@@ -1823,7 +1856,7 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
                                             LucideIcons.chevronDown,
                                             size: 15,
                                           ),
-                                          label: const Text('Load more albums'),
+                                          label: Text(l10n.brwLoadMoreAlbums),
                                         ),
                                 ),
                               ),
@@ -1970,8 +2003,11 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (widget.artists.isEmpty) {
-      return Center(child: Text('No artists', style: TextStyle(color: c.dim)));
+      return Center(
+        child: Text(l10n.brwNoArtists, style: TextStyle(color: c.dim)),
+      );
     }
     final (sorted, bucketIndexes) = _filteredAndSorted();
     final isFiltering = widget.filterQuery.trim().isNotEmpty;
@@ -1982,14 +2018,17 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
       children: [
         _LibraryToolbar<ArtistSortMode>(
           countLabel: isFiltering
-              ? '${sorted.length} of ${widget.artists.length} artists'
-              : '${sorted.length} artists',
+              ? l10n.brwFilteredArtistsCount(
+                  sorted.length,
+                  widget.artists.length,
+                )
+              : l10n.brwArtistsCount(sorted.length),
           sortMode: widget.sortMode,
           sortOptions: ArtistSortMode.values,
-          labelOf: (m) => m.label,
+          labelOf: (m) => m.localizedLabel(context),
           onSortChanged: widget.onSortChanged,
           filterController: widget.filterController,
-          filterHint: 'Filter artists…',
+          filterHint: l10n.brwFilterArtistsHint,
           onFilterChanged: widget.onFilterChanged,
           onClearFilter: widget.onClearFilter,
         ),
@@ -1997,7 +2036,7 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
           child: sorted.isEmpty
               ? Center(
                   child: Text(
-                    'No artists match "${widget.filterQuery}"',
+                    l10n.brwNoArtistsMatch(widget.filterQuery),
                     style: TextStyle(color: c.dim),
                   ),
                 )
@@ -2038,7 +2077,7 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          '${a.albumCount} releases',
+                          l10n.brwReleasesCount(a.albumCount),
                           style: TextStyle(color: c.dim, fontSize: 12.5),
                         ),
                         onTap: () => context.push('/artist/${a.id}'),
@@ -2254,15 +2293,26 @@ class _TrackListState extends ConsumerState<_TrackList> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final sorted = _filteredAndSorted();
     final isFiltering = widget.filterQuery.trim().isNotEmpty;
     final showFooter =
         widget.hasMore || widget.loadingMore || widget.loadMoreError != null;
     final countLabel = widget.loadingInitial
-        ? 'Loading tracks…'
+        ? l10n.brwLoadingTracks
         : isFiltering && !widget.serverFiltered
-        ? '${sorted.length} of ${widget.tracks.length}${widget.hasMore ? '+' : ''} tracks'
-        : '${sorted.length}${widget.hasMore ? '+' : ''} tracks';
+        ? (widget.hasMore
+              ? l10n.brwFilteredTracksCountPlus(
+                  sorted.length,
+                  widget.tracks.length,
+                )
+              : l10n.brwFilteredTracksCount(
+                  sorted.length,
+                  widget.tracks.length,
+                ))
+        : (widget.hasMore
+              ? l10n.brwTracksCountPlus(sorted.length)
+              : l10n.brwTracksCountPlain(sorted.length));
 
     return Stack(
       children: [
@@ -2272,10 +2322,10 @@ class _TrackListState extends ConsumerState<_TrackList> {
               countLabel: countLabel,
               sortMode: widget.sortMode,
               sortOptions: TrackSortMode.values,
-              labelOf: (m) => m.label,
+              labelOf: (m) => m.localizedLabel(context),
               onSortChanged: widget.onSortChanged,
               filterController: widget.filterController,
-              filterHint: context.l10n.detailFilterTracks,
+              filterHint: l10n.detailFilterTracks,
               onFilterChanged: widget.onFilterChanged,
               onClearFilter: widget.onClearFilter,
               trailing: sorted.isNotEmpty
@@ -2296,7 +2346,7 @@ class _TrackListState extends ConsumerState<_TrackList> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              'Could not load library tracks',
+                              l10n.brwCouldNotLoadLibraryTracks,
                               style: Theme.of(context).textTheme.titleSmall,
                             ),
                             const SizedBox(height: 6),
@@ -2310,7 +2360,7 @@ class _TrackListState extends ConsumerState<_TrackList> {
                               onPressed: () =>
                                   unawaited(widget.onRetryInitial()),
                               icon: const Icon(LucideIcons.refreshCw, size: 15),
-                              label: Text(context.l10n.commonRetry),
+                              label: Text(l10n.commonRetry),
                             ),
                           ],
                         ),
@@ -2323,8 +2373,8 @@ class _TrackListState extends ConsumerState<_TrackList> {
                         children: [
                           Text(
                             isFiltering
-                                ? 'No tracks match "${widget.filterQuery}"'
-                                : 'No tracks found in your library.',
+                                ? l10n.brwNoTracksMatch(widget.filterQuery)
+                                : l10n.brwNoTracksInLibrary,
                             style: TextStyle(color: c.dim),
                           ),
                           if (widget.hasMore) ...[
@@ -2337,7 +2387,7 @@ class _TrackListState extends ConsumerState<_TrackList> {
                                 LucideIcons.chevronDown,
                                 size: 15,
                               ),
-                              label: const Text('Load more tracks'),
+                              label: Text(l10n.brwLoadMoreTracks),
                             ),
                           ],
                         ],
@@ -2401,8 +2451,8 @@ class _TrackListState extends ConsumerState<_TrackList> {
                                             LucideIcons.refreshCw,
                                             size: 15,
                                           ),
-                                          label: const Text(
-                                            'Retry loading tracks',
+                                          label: Text(
+                                            l10n.brwRetryLoadingTracks,
                                           ),
                                         )
                                       : OutlinedButton.icon(
@@ -2412,8 +2462,8 @@ class _TrackListState extends ConsumerState<_TrackList> {
                                             LucideIcons.chevronDown,
                                             size: 15,
                                           ),
-                                          label: const Text(
-                                            'Load more tracks',
+                                          label: Text(
+                                            l10n.brwLoadMoreTracks,
                                           ),
                                         ),
                                 ),
@@ -2463,9 +2513,10 @@ class _FavoritesViewState extends ConsumerState<_FavoritesView> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (widget.starred.isEmpty) {
       return Center(
-        child: Text('No favorites yet', style: TextStyle(color: c.dim)),
+        child: Text(l10n.brwNoFavoritesYet, style: TextStyle(color: c.dim)),
       );
     }
     final q = widget.filterQuery.trim().toLowerCase();
@@ -2506,7 +2557,7 @@ class _FavoritesViewState extends ConsumerState<_FavoritesView> {
               ),
               child: _InlineFilterField(
                 controller: widget.filterController,
-                hintText: 'Filter favorites…',
+                hintText: l10n.brwFilterFavoritesHint,
                 onChanged: widget.onFilterChanged,
                 onClear: widget.onClearFilter,
               ),
@@ -2515,7 +2566,7 @@ class _FavoritesViewState extends ConsumerState<_FavoritesView> {
               child: artists.isEmpty && albums.isEmpty && songs.isEmpty
                   ? Center(
                       child: Text(
-                        'No favorites match "${widget.filterQuery}"',
+                        l10n.brwNoFavoritesMatch(widget.filterQuery),
                         style: TextStyle(color: c.dim),
                       ),
                     )
@@ -2533,7 +2584,7 @@ class _FavoritesViewState extends ConsumerState<_FavoritesView> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 if (artists.isNotEmpty) ...[
-                                  const SectionHeader(title: 'Starred artists'),
+                                  SectionHeader(title: l10n.brwStarredArtists),
                                   SizedBox(
                                     height:
                                         112 +
@@ -2583,7 +2634,7 @@ class _FavoritesViewState extends ConsumerState<_FavoritesView> {
                                   const SizedBox(height: AppTokens.spaceLg),
                                 ],
                                 if (albums.isNotEmpty) ...[
-                                  const SectionHeader(title: 'Starred albums'),
+                                  SectionHeader(title: l10n.brwStarredAlbums),
                                   SizedBox(
                                     height:
                                         CoverSizes.homeCard +
@@ -2625,9 +2676,9 @@ class _FavoritesViewState extends ConsumerState<_FavoritesView> {
                                 if (songs.isNotEmpty)
                                   Row(
                                     children: [
-                                      const Expanded(
+                                      Expanded(
                                         child: SectionHeader(
-                                          title: 'Starred songs',
+                                          title: l10n.brwStarredSongs,
                                         ),
                                       ),
                                       BulkSelectToggleButton(
@@ -2743,8 +2794,11 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
     if (client is! LocalLibraryClient) return;
     try {
       final file = await openFile(
-        acceptedTypeGroups: const [
-          XTypeGroup(label: 'M3U Playlists', extensions: ['m3u', 'm3u8']),
+        acceptedTypeGroups: [
+          XTypeGroup(
+            label: context.l10n.brwM3uPlaylistsFileTypeSimple,
+            extensions: const ['m3u', 'm3u8'],
+          ),
         ],
       );
       if (file == null || file.path.trim().isEmpty || !mounted) return;
@@ -2754,14 +2808,17 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Imported "${playlist.name}" (${playlist.songCount} ${playlist.songCount == 1 ? 'track' : 'tracks'})',
+            context.l10n.brwImportedLocalM3u(
+              playlist.name,
+              playlist.songCount,
+            ),
           ),
         ),
       );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to import M3U: $e')),
+          SnackBar(content: Text(context.l10n.brwFailedImportM3u(e.toString()))),
         );
       }
     }
@@ -2770,6 +2827,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final isOnzoku = ref.watch(
       activeServerProvider.select((s) => s?.isOnzoku ?? false),
     );
@@ -2782,14 +2840,17 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
       children: [
         _LibraryToolbar<PlaylistSortMode>(
           countLabel: isFiltering
-              ? '${sorted.length} of ${widget.playlists.length} playlists'
-              : '${sorted.length} playlists',
+              ? l10n.brwFilteredPlaylistsCount(
+                  sorted.length,
+                  widget.playlists.length,
+                )
+              : l10n.brwPlaylistsCount(sorted.length),
           sortMode: widget.sortMode,
           sortOptions: PlaylistSortMode.values,
-          labelOf: (m) => m.label,
+          labelOf: (m) => m.localizedLabel(context),
           onSortChanged: widget.onSortChanged,
           filterController: widget.filterController,
-          filterHint: 'Filter playlists…',
+          filterHint: l10n.brwFilterPlaylistsHint,
           onFilterChanged: widget.onFilterChanged,
           onClearFilter: widget.onClearFilter,
           isTableView: widget.isTableView,
@@ -2802,7 +2863,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                   key: const Key('library-playlists-import-m3u-button'),
                   onPressed: () => unawaited(_importLocalM3u()),
                   icon: const Icon(LucideIcons.upload, size: 15),
-                  label: const Text('Import M3U'),
+                  label: Text(l10n.brwImportM3u),
                 ),
                 const SizedBox(width: 8),
               ],
@@ -2810,20 +2871,20 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                 OutlinedButton.icon(
                   onPressed: () => showImportM3U8Dialog(context, ref),
                   icon: const Icon(LucideIcons.upload, size: 15),
-                  label: const Text('Import M3U8'),
+                  label: Text(l10n.brwImportM3u8),
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton.icon(
                   onPressed: () => showSmartPlaylistDialog(context, ref),
                   icon: const Icon(LucideIcons.sparkles, size: 15),
-                  label: const Text('New smart playlist'),
+                  label: Text(l10n.brwNewSmartPlaylistLower),
                 ),
                 const SizedBox(width: 8),
               ],
               FilledButton.tonalIcon(
                 onPressed: () => showCreatePlaylistDialog(context, ref),
                 icon: const Icon(LucideIcons.plus, size: 15),
-                label: Text(context.l10n.actionCreatePlaylist),
+                label: Text(l10n.actionCreatePlaylist),
               ),
             ],
           ),
@@ -2832,7 +2893,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
             children: [
               if (isLocal) ...[
                 IconButton.outlined(
-                  tooltip: 'Import M3U',
+                  tooltip: l10n.brwImportM3u,
                   visualDensity: VisualDensity.compact,
                   style: IconButton.styleFrom(
                     minimumSize: const Size(34, 34),
@@ -2845,7 +2906,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
               ],
               if (isOnzoku) ...[
                 IconButton.outlined(
-                  tooltip: 'Import M3U8',
+                  tooltip: l10n.brwImportM3u8,
                   visualDensity: VisualDensity.compact,
                   style: IconButton.styleFrom(
                     minimumSize: const Size(34, 34),
@@ -2856,7 +2917,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                 ),
                 const SizedBox(width: 6),
                 IconButton.outlined(
-                  tooltip: 'New smart playlist',
+                  tooltip: l10n.brwNewSmartPlaylistLower,
                   visualDensity: VisualDensity.compact,
                   style: IconButton.styleFrom(
                     minimumSize: const Size(34, 34),
@@ -2868,7 +2929,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                 const SizedBox(width: 6),
               ],
               IconButton.filledTonal(
-                tooltip: context.l10n.actionCreatePlaylist,
+                tooltip: l10n.actionCreatePlaylist,
                 visualDensity: VisualDensity.compact,
                 style: IconButton.styleFrom(
                   minimumSize: const Size(34, 34),
@@ -2885,14 +2946,14 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
               ? Center(
                   child: isFiltering
                       ? Text(
-                          'No playlists match "${widget.filterQuery}"',
+                          l10n.brwNoPlaylistsMatch(widget.filterQuery),
                           style: TextStyle(color: c.dim),
                         )
                       : Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              'No playlists yet',
+                              l10n.brwNoPlaylistsYet,
                               style: TextStyle(color: c.dim),
                             ),
                             const SizedBox(height: AppTokens.spaceMd),
@@ -2905,7 +2966,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                                   onPressed: () =>
                                       showCreatePlaylistDialog(context, ref),
                                   icon: const Icon(LucideIcons.plus, size: 16),
-                                  label: const Text('Create playlist'),
+                                  label: Text(l10n.brwCreatePlaylist),
                                 ),
                                 if (isLocal)
                                   OutlinedButton.icon(
@@ -2915,7 +2976,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                                       LucideIcons.upload,
                                       size: 15,
                                     ),
-                                    label: const Text('Import M3U'),
+                                    label: Text(l10n.brwImportM3u),
                                   ),
                                 if (isOnzoku) ...[
                                   OutlinedButton.icon(
@@ -2925,7 +2986,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                                       LucideIcons.sparkles,
                                       size: 15,
                                     ),
-                                    label: const Text('New smart playlist'),
+                                    label: Text(l10n.brwNewSmartPlaylistLower),
                                   ),
                                   OutlinedButton.icon(
                                     onPressed: () =>
@@ -2934,7 +2995,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                                       LucideIcons.upload,
                                       size: 15,
                                     ),
-                                    label: const Text('Import M3U8'),
+                                    label: Text(l10n.brwImportM3u8),
                                   ),
                                 ],
                               ],
@@ -2980,7 +3041,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                           children: [
                             if (pl.id.startsWith('smart:')) ...[
                               Tooltip(
-                                message: 'Smart playlist',
+                                message: l10n.brwSmartPlaylistTooltip,
                                 child: Icon(
                                   LucideIcons.sparkles,
                                   size: 14,
@@ -2999,12 +3060,12 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                           ],
                         ),
                         subtitle: Text(
-                          context.l10n.trackCountLabel(pl.songCount),
+                          l10n.trackCountLabel(pl.songCount),
                           style: TextStyle(color: c.dim, fontSize: 12.5),
                         ),
                         trailing: Builder(
                           builder: (btnCtx) => IconButton(
-                            tooltip: 'Playlist actions',
+                            tooltip: l10n.brwPlaylistActions,
                             icon: Icon(
                               LucideIcons.ellipsisVertical,
                               size: 16,
@@ -3180,12 +3241,12 @@ class _AlbumTableView extends ConsumerWidget {
                   ],
                   if (showTime) ...[
                     const SizedBox(width: 10),
-                    const SizedBox(
+                    SizedBox(
                       width: 66,
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: _TableHeaderCell(
-                          label: 'TIME',
+                          label: context.l10n.brwTableHeaderTime,
                           alignRight: true,
                         ),
                       ),
@@ -3265,7 +3326,9 @@ class _AlbumTableView extends ConsumerWidget {
                                       LucideIcons.refreshCw,
                                       size: 15,
                                     ),
-                                    label: const Text('Retry loading albums'),
+                                    label: Text(
+                                      context.l10n.brwRetryLoadingAlbums,
+                                    ),
                                   )
                                 : OutlinedButton.icon(
                                     onPressed: () => unawaited(onLoadMore()),
@@ -3273,7 +3336,9 @@ class _AlbumTableView extends ConsumerWidget {
                                       LucideIcons.chevronDown,
                                       size: 15,
                                     ),
-                                    label: const Text('Load more albums'),
+                                    label: Text(
+                                      context.l10n.brwLoadMoreAlbums,
+                                    ),
                                   ),
                           ),
                         ),
@@ -3429,7 +3494,7 @@ class _AlbumTableRowState extends State<_AlbumTableRow> {
                 width: 36,
                 child: Builder(
                   builder: (btnCtx) => IconButton(
-                    tooltip: 'Album options',
+                    tooltip: context.l10n.brwAlbumOptions,
                     padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     icon: Icon(
@@ -3510,9 +3575,11 @@ class _PlaylistTableView extends ConsumerWidget {
                   ),
                   if (showOwner) ...[
                     const SizedBox(width: 10),
-                    const Expanded(
+                    Expanded(
                       flex: 2,
-                      child: _TableHeaderCell(label: 'OWNER'),
+                      child: _TableHeaderCell(
+                        label: context.l10n.brwTableHeaderOwner,
+                      ),
                     ),
                   ],
                   const SizedBox(width: 10),
@@ -3521,7 +3588,7 @@ class _PlaylistTableView extends ConsumerWidget {
                     child: Align(
                       alignment: Alignment.centerRight,
                       child: _TableHeaderCell(
-                        label: 'TRACKS',
+                        label: context.l10n.brwSectionTracks,
                         active: sortMode == PlaylistSortMode.tracksDesc,
                         ascending: false,
                         alignRight: true,
@@ -3531,12 +3598,12 @@ class _PlaylistTableView extends ConsumerWidget {
                   ),
                   if (showTime) ...[
                     const SizedBox(width: 10),
-                    const SizedBox(
+                    SizedBox(
                       width: 66,
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: _TableHeaderCell(
-                          label: 'TIME',
+                          label: context.l10n.brwTableHeaderTime,
                           alignRight: true,
                         ),
                       ),
@@ -3672,7 +3739,7 @@ class _PlaylistTableRowState extends State<_PlaylistTableRow> {
                   children: [
                     if (pl.id.startsWith('smart:')) ...[
                       Tooltip(
-                        message: 'Smart playlist',
+                        message: context.l10n.brwSmartPlaylistTooltip,
                         child: Icon(
                           LucideIcons.sparkles,
                           size: 13.5,
@@ -3740,7 +3807,7 @@ class _PlaylistTableRowState extends State<_PlaylistTableRow> {
                 width: 36,
                 child: Builder(
                   builder: (btnCtx) => IconButton(
-                    tooltip: 'Playlist actions',
+                    tooltip: context.l10n.brwPlaylistActions,
                     padding: EdgeInsets.zero,
                     visualDensity: VisualDensity.compact,
                     icon: Icon(

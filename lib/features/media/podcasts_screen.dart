@@ -13,11 +13,13 @@ import '../../core/utils/formatters.dart';
 import '../../l10n/l10n.dart';
 
 enum _PodcastTab {
-  channels('Channels'),
-  newest('Newest Episodes');
+  channels,
+  newest;
 
-  const _PodcastTab(this.label);
-  final String label;
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    _PodcastTab.channels => l10n.miscPodcastTabChannels,
+    _PodcastTab.newest => l10n.miscPodcastTabNewestEpisodes,
+  };
 }
 
 /// Podcasts screen (`/podcasts`) backed by `getPodcasts.view`,
@@ -38,6 +40,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
   bool _loading = true;
   bool _refreshingAll = false;
   String? _error;
+  bool _noActiveServer = false;
 
   @override
   void initState() {
@@ -52,7 +55,8 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'No active server connected.';
+          _error = null;
+          _noActiveServer = true;
         });
       }
       return;
@@ -60,6 +64,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _noActiveServer = false;
     });
     try {
       final (channels, newest) = await (
@@ -89,13 +94,13 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
       await client.refreshPodcasts();
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Podcast refresh requested on server')),
+        SnackBar(content: Text(context.l10n.miscPodcastRefreshRequested)),
       );
       await _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Refresh failed: $e')),
+        SnackBar(content: Text(context.l10n.miscPodcastRefreshFailed('$e'))),
       );
     } finally {
       if (mounted) setState(() => _refreshingAll = false);
@@ -116,13 +121,15 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
       await client.createPodcastChannel(url);
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Subscribed to podcast feed')),
+        SnackBar(content: Text(context.l10n.miscPodcastSubscribed)),
       );
       await _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Subscription failed: $e')),
+        SnackBar(
+          content: Text(context.l10n.miscPodcastSubscriptionFailed('$e')),
+        ),
       );
     }
   }
@@ -138,7 +145,9 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
           backgroundColor: dialogCtx.colors.elevated,
           title: Text(l10n.podcastsUnsubscribe),
           content: Text(
-            'Delete "${channel.title.isNotEmpty ? channel.title : channel.url}" and its server episodes?',
+            l10n.miscPodcastDeleteChannelBody(
+              channel.title.isNotEmpty ? channel.title : channel.url,
+            ),
           ),
           actions: [
             TextButton(
@@ -164,12 +173,14 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
         _expandedChannelIds.remove(channel.id);
       });
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Podcast channel deleted')),
+        SnackBar(content: Text(context.l10n.miscPodcastChannelDeleted)),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not delete channel: $e')),
+        SnackBar(
+          content: Text(context.l10n.miscPodcastCouldNotDeleteChannel('$e')),
+        ),
       );
     }
   }
@@ -182,13 +193,19 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
       await client.downloadPodcastEpisode(episode.id);
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Requested server download for "${episode.title}"')),
+        SnackBar(
+          content: Text(
+            context.l10n.miscPodcastDownloadRequested(episode.title),
+          ),
+        ),
       );
       await _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Download request failed: $e')),
+        SnackBar(
+          content: Text(context.l10n.miscPodcastDownloadRequestFailed('$e')),
+        ),
       );
     } finally {
       if (mounted) setState(() => _busyEpisodeIds.remove(episode.id));
@@ -203,13 +220,17 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
       await client.deletePodcastEpisode(episode.id);
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Deleted episode "${episode.title}"')),
+        SnackBar(
+          content: Text(context.l10n.miscPodcastEpisodeDeleted(episode.title)),
+        ),
       );
       await _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not delete episode: $e')),
+        SnackBar(
+          content: Text(context.l10n.miscPodcastCouldNotDeleteEpisode('$e')),
+        ),
       );
     } finally {
       if (mounted) setState(() => _busyEpisodeIds.remove(episode.id));
@@ -225,6 +246,8 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final l10n = context.l10n;
+    final effectiveError =
+        _error ?? (_noActiveServer ? l10n.miscNoActiveServerConnected : null);
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final hPad = isWide ? AppTokens.spaceXl : AppTokens.spaceMd;
@@ -295,8 +318,8 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
                 ChoiceChip(
                   label: Text(
                     tab == _PodcastTab.channels
-                        ? '${tab.label} (${_channels.length})'
-                        : '${tab.label} (${_newest.length})',
+                        ? '${tab.localizedLabel(l10n)} (${_channels.length})'
+                        : '${tab.localizedLabel(l10n)} (${_newest.length})',
                   ),
                   selected: _tab == tab,
                   onSelected: (_) => setState(() => _tab = tab),
@@ -309,9 +332,9 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
               padding: EdgeInsets.symmetric(vertical: 64),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_error != null)
+          else if (effectiveError != null)
             NetworkErrorView(
-              message: _error!,
+              message: effectiveError,
               onRetry: () => unawaited(_load()),
               onBrowseDownloads: () => context.go('/downloads'),
             )
@@ -349,7 +372,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Subscribe to an RSS feed URL to browse and stream episodes.',
+              l10n.miscPodcastNoSubscriptionsHint,
               textAlign: TextAlign.center,
               style: TextStyle(color: c.dim, fontSize: 13),
             ),
@@ -357,7 +380,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
             FilledButton.icon(
               onPressed: () => unawaited(_subscribeDialog()),
               icon: const Icon(LucideIcons.rss, size: 15),
-              label: const Text('Subscribe to RSS Feed'),
+              label: Text(l10n.miscPodcastSubscribeRssFeed),
             ),
           ],
         ),
@@ -532,7 +555,7 @@ class _PodcastChannelCard extends StatelessWidget {
                         ],
                         const SizedBox(height: 6),
                         Text(
-                          '${channel.episodes.length} ${channel.episodes.length == 1 ? 'episode' : 'episodes'}',
+                          l10n.miscPodcastEpisodeCount(channel.episodes.length),
                           style: TextStyle(
                             color: c.dim,
                             fontSize: 12,
@@ -549,7 +572,9 @@ class _PodcastChannelCard extends StatelessWidget {
                     icon: Icon(LucideIcons.trash2, size: 16, color: c.dim),
                   ),
                   IconButton(
-                    tooltip: expanded ? 'Collapse episodes' : 'Show episodes',
+                    tooltip: expanded
+                        ? l10n.miscPodcastCollapseEpisodes
+                        : l10n.miscPodcastShowEpisodes,
                     onPressed: onToggleExpand,
                     icon: Icon(
                       expanded
@@ -744,25 +769,32 @@ class _StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final lower = status.trim().toLowerCase();
     final Color fg;
     final Color bg;
+    final String label;
     switch (lower) {
       case 'completed':
         fg = c.ok;
         bg = c.ok.withValues(alpha: 0.14);
+        label = l10n.miscPodcastStatusCompleted;
       case 'downloading':
         fg = c.accent;
         bg = c.accentDim;
+        label = l10n.miscPodcastStatusDownloading;
       case 'error':
         fg = c.err;
         bg = c.err.withValues(alpha: 0.14);
+        label = l10n.miscPodcastStatusError;
       case 'skipped':
         fg = c.warn;
         bg = c.warn.withValues(alpha: 0.14);
+        label = l10n.miscPodcastStatusSkipped;
       default:
         fg = c.dim;
         bg = c.line.withValues(alpha: 0.45);
+        label = lower;
     }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -771,7 +803,7 @@ class _StatusBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        lower,
+        label,
         style: TextStyle(
           color: fg,
           fontSize: 10.5,
@@ -826,11 +858,11 @@ class _SubscribePodcastDialogState extends State<_SubscribePodcastDialog> {
               ),
               validator: (v) {
                 final trimmed = v?.trim() ?? '';
-                if (trimmed.isEmpty) return 'Required';
+                if (trimmed.isEmpty) return l10n.miscFieldRequired;
                 final uri = Uri.tryParse(trimmed);
                 if (uri == null ||
                     (!uri.isScheme('http') && !uri.isScheme('https'))) {
-                  return 'Enter a valid http(s) RSS URL';
+                  return l10n.miscPodcastInvalidRssUrl;
                 }
                 return null;
               },

@@ -343,7 +343,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         );
                         final msg = isLocal
                             ? (scanning
-                                  ? 'Scanning local music folders…'
+                                  ? l10n.brwScanningLocalFolders
                                   : l10n.homeLocalEmptyTitle)
                             : l10n.homeEmptySubtitle;
                         return Text(
@@ -424,7 +424,7 @@ class _ListeningStatsEntryCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Your top artists, albums, tracks & genres',
+                      context.l10n.brwStatsCardSubtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: c.dim, fontSize: 12.5),
@@ -877,7 +877,7 @@ class _HeroSongSlide extends ConsumerWidget {
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= AppLayoutClass.compactMax;
         final featuredLabel = Text(
-          'FEATURED PICK',
+          context.l10n.brwFeaturedPick,
           style: TextStyle(
             fontSize: 10.5,
             letterSpacing: 1.1,
@@ -908,7 +908,7 @@ class _HeroSongSlide extends ConsumerWidget {
           ),
         );
         final playBtn = IconButton(
-          tooltip: 'Play instant mix',
+          tooltip: context.l10n.brwPlayInstantMix,
           onPressed: () => unawaited(startMix(shuffle: false)),
           style: IconButton.styleFrom(
             backgroundColor: c.accent,
@@ -918,7 +918,7 @@ class _HeroSongSlide extends ConsumerWidget {
           icon: Icon(Icons.play_arrow_rounded, size: isWide ? 28 : 24),
         );
         final shuffleBtn = IconButton(
-          tooltip: 'Shuffle instant mix',
+          tooltip: context.l10n.brwShuffleInstantMix,
           onPressed: () => unawaited(startMix(shuffle: true)),
           style: IconButton.styleFrom(
             backgroundColor: Colors.white.withValues(alpha: 0.16),
@@ -1142,7 +1142,7 @@ class _HeroAlbumSlide extends ConsumerWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            'JUMP BACK IN',
+                            context.l10n.brwJumpBackIn,
                             style: TextStyle(
                               fontSize: 11,
                               letterSpacing: 1.0,
@@ -1313,7 +1313,7 @@ class _HorizontalCarouselSectionState
                   children: [
                     if (widget.onRefresh != null)
                       IconButton(
-                        tooltip: '${context.l10n.commonRefresh} ${widget.title}',
+                        tooltip: context.l10n.brwRefreshSection(widget.title),
                         visualDensity: VisualDensity.compact,
                         onPressed: () {
                           if (_scrollCtrl.hasClients && _scrollCtrl.offset > 0) {
@@ -1331,7 +1331,7 @@ class _HorizontalCarouselSectionState
                       ),
                     if (showScrollArrows) ...[
                       IconButton(
-                        tooltip: 'Scroll left',
+                        tooltip: context.l10n.brwScrollLeft,
                         visualDensity: VisualDensity.compact,
                         onPressed: _canLeft ? () => _scrollBy(-1) : null,
                         icon: Icon(
@@ -1343,7 +1343,7 @@ class _HorizontalCarouselSectionState
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Scroll right',
+                        tooltip: context.l10n.brwScrollRight,
                         visualDensity: VisualDensity.compact,
                         onPressed: _canRight ? () => _scrollBy(1) : null,
                         icon: Icon(
@@ -1437,8 +1437,9 @@ class _QuickPicksSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     return _HorizontalCarouselSection(
-      title: context.l10n.homeQuickPicks,
+      title: l10n.homeQuickPicks,
       itemCount: picks.length,
       height: cardSize + MediaQuery.textScalerOf(context).scale(46) + 10,
       onRefresh: onRefresh,
@@ -1464,7 +1465,7 @@ class _QuickPicksSection extends ConsumerWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  pick.title,
+                  pick.localizedTitle(l10n),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1475,7 +1476,7 @@ class _QuickPicksSection extends ConsumerWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  pick.subtitle,
+                  pick.localizedSubtitle(l10n),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: c.dim, fontSize: 12),
@@ -1660,7 +1661,9 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
       if (!mounted) return;
       if (tracks.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No tracks available for ${mix.title}')),
+          SnackBar(
+            content: Text(context.l10n.brwNoTracksAvailableForMix(mix.title)),
+          ),
         );
         return;
       }
@@ -1670,7 +1673,7 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not start ${mix.title}')),
+          SnackBar(content: Text(context.l10n.brwCouldNotStartMix(mix.title))),
         );
       }
     } finally {
@@ -1680,7 +1683,12 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
     }
   }
 
-  List<_HomeMixRecipe> _buildRecipes(AppColors c, List<Track> starredSongs) {
+  List<_HomeMixRecipe> _buildRecipes(
+    BuildContext context,
+    AppColors c,
+    List<Track> starredSongs,
+  ) {
+    final l10n = context.l10n;
     final feed = widget.feed;
     final rewindPick = _findPick('rewind');
     final deepCutsPick = _findPick('deep_cuts');
@@ -1715,10 +1723,10 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
     return [
       _HomeMixRecipe(
         id: 'favorites_mix',
-        title: 'Favorites Mix',
+        title: l10n.brwMixFavoritesTitle,
         subtitle: starredSongs.isNotEmpty
-            ? '${starredSongs.length} starred tracks'
-            : 'Your loved tracks',
+            ? l10n.brwStarredTracksCount(starredSongs.length)
+            : l10n.brwMixFavoritesSub,
         coverId: favCover,
         icon: LucideIcons.heart,
         tint: AppAccent.pink.color,
@@ -1740,8 +1748,8 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
       ),
       _HomeMixRecipe(
         id: 'on_repeat',
-        title: 'On Repeat',
-        subtitle: 'Most-played rotation',
+        title: l10n.brwMixOnRepeatTitle,
+        subtitle: l10n.brwMixOnRepeatSub,
         coverId: repeatCover,
         icon: LucideIcons.repeat,
         tint: c.accent,
@@ -1767,8 +1775,8 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
       ),
       _HomeMixRecipe(
         id: 'forgotten_favorites',
-        title: 'Forgotten Favorites',
-        subtitle: 'Less-played gems',
+        title: l10n.brwMixForgottenTitle,
+        subtitle: l10n.brwMixForgottenSub,
         coverId: forgottenCover,
         icon: LucideIcons.sparkles,
         tint: AppAccent.purple.color,
@@ -1788,8 +1796,8 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
       ),
       _HomeMixRecipe(
         id: 'new_unplayed',
-        title: 'New & Unplayed',
-        subtitle: 'Freshly added tracks',
+        title: l10n.brwMixNewUnplayedTitle,
+        subtitle: l10n.brwMixNewUnplayedSub,
         coverId: newCover,
         icon: LucideIcons.disc3,
         tint: AppAccent.blue.color,
@@ -1834,7 +1842,7 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
     if (!hasMixData) return const SizedBox.shrink();
 
     final c = context.colors;
-    final mixes = _buildRecipes(c, starredSongs);
+    final mixes = _buildRecipes(context, c, starredSongs);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTokens.spaceXl),
@@ -1848,11 +1856,11 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SectionHeader(
-                title: 'Mixes',
+                title: context.l10n.brwMixesTitle,
                 trailing: FilledButton.tonalIcon(
                   onPressed: () => _showQuickMixBuilder(context, ref),
                   icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
-                  label: const Text('Quick Mix'),
+                  label: Text(context.l10n.brwQuickMix),
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -2015,7 +2023,7 @@ class _MixCompactTile extends StatelessWidget {
                     if (canFitPlayCircle || loading) ...[
                       const SizedBox(width: 6),
                       Tooltip(
-                        message: '${context.l10n.commonPlay} ${mix.title}',
+                        message: context.l10n.brwPlayItemTooltip(mix.title),
                         child: Container(
                           width: playSize,
                           height: playSize,
@@ -2186,9 +2194,10 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
 
   Future<void> _playQuickMix() async {
     if (_submitting) return;
+    final l10n = context.l10n;
     final client = ref.read(subsonicClientProvider);
     if (client == null) {
-      setState(() => _error = 'No active server connected.');
+      setState(() => _error = l10n.brwNoActiveServerConnected);
       return;
     }
     final genre = _genreCtrl.text.trim();
@@ -2198,15 +2207,15 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
     final toYear = toYearText.isEmpty ? null : int.tryParse(toYearText);
 
     if (fromYearText.isNotEmpty && fromYear == null) {
-      setState(() => _error = 'Enter a valid start year.');
+      setState(() => _error = l10n.brwInvalidStartYear);
       return;
     }
     if (toYearText.isNotEmpty && toYear == null) {
-      setState(() => _error = 'Enter a valid end year.');
+      setState(() => _error = l10n.brwInvalidEndYear);
       return;
     }
     if (fromYear != null && toYear != null && fromYear > toYear) {
-      setState(() => _error = 'Start year must be before end year.');
+      setState(() => _error = l10n.brwStartYearBeforeEndYear);
       return;
     }
 
@@ -2259,7 +2268,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
       if (tracks.isEmpty) {
         setState(() {
           _submitting = false;
-          _error = 'No tracks matched those filters.';
+          _error = context.l10n.brwNoTracksMatchedFilters;
         });
         return;
       }
@@ -2274,7 +2283,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = 'Failed to build mix: $e';
+        _error = context.l10n.brwFailedBuildMix(e.toString());
       });
     }
   }
@@ -2282,6 +2291,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final selectedGenre = _genreCtrl.text.trim().toLowerCase();
 
     return Column(
@@ -2301,14 +2311,14 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Quick Mix Builder',
+                  l10n.brwQuickMixBuilder,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
               IconButton(
-                tooltip: context.l10n.commonClose,
+                tooltip: l10n.commonClose,
                 visualDensity: VisualDensity.compact,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: Icon(LucideIcons.x, size: 18, color: c.dim),
@@ -2329,7 +2339,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Genre (optional)',
+                  l10n.brwGenreOptional,
                   style: TextStyle(
                     color: c.dim,
                     fontSize: 12,
@@ -2342,12 +2352,12 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     isDense: true,
-                    hintText: 'Any genre (e.g. Rock, Jazz, Electronic)',
+                    hintText: l10n.brwAnyGenreHint,
                     filled: true,
                     fillColor: c.card,
                     suffixIcon: _genreCtrl.text.isNotEmpty
                         ? IconButton(
-                            tooltip: 'Clear genre',
+                            tooltip: l10n.brwClearGenre,
                             onPressed: () {
                               _genreCtrl.clear();
                               setState(() {});
@@ -2383,7 +2393,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                 ],
                 const SizedBox(height: AppTokens.spaceMd),
                 Text(
-                  'Year range (optional)',
+                  l10n.brwYearRangeOptional,
                   style: TextStyle(
                     color: c.dim,
                     fontSize: 12,
@@ -2404,7 +2414,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                         decoration: InputDecoration(
                           isDense: true,
                           counterText: '',
-                          hintText: 'From year',
+                          hintText: l10n.brwFromYear,
                           filled: true,
                           fillColor: c.card,
                           border: OutlineInputBorder(
@@ -2431,7 +2441,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                         decoration: InputDecoration(
                           isDense: true,
                           counterText: '',
-                          hintText: 'To year',
+                          hintText: l10n.brwToYear,
                           filled: true,
                           fillColor: c.card,
                           border: OutlineInputBorder(
@@ -2449,9 +2459,9 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                 SwitchListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Favorites only'),
+                  title: Text(l10n.brwFavoritesOnly),
                   subtitle: Text(
-                    'Filter from your starred tracks',
+                    l10n.brwFavoritesOnlySub,
                     style: TextStyle(color: c.dim, fontSize: 12),
                   ),
                   value: _favoritesOnly,
@@ -2459,7 +2469,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                 ),
                 const SizedBox(height: AppTokens.spaceSm),
                 Text(
-                  'Track count',
+                  l10n.brwTrackCountLabel,
                   style: TextStyle(
                     color: c.dim,
                     fontSize: 12,
@@ -2473,7 +2483,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                   children: [
                     for (final count in _trackCountOptions)
                       ChoiceChip(
-                        label: Text(context.l10n.trackCountLabel(count)),
+                        label: Text(l10n.trackCountLabel(count)),
                         selected: _trackCount == count,
                         onSelected: (_) => setState(() => _trackCount = count),
                       ),
@@ -2514,7 +2524,7 @@ class _QuickMixBuilderSheetState extends ConsumerState<_QuickMixBuilderSheet> {
                         ),
                       )
                     : const Icon(Icons.play_arrow_rounded, size: 20),
-                label: Text(_submitting ? 'Building mix…' : 'Play Mix'),
+                label: Text(_submitting ? l10n.brwBuildingMix : l10n.brwPlayMix),
                 style: FilledButton.styleFrom(
                   backgroundColor: c.accent,
                   foregroundColor: c.onAccent,

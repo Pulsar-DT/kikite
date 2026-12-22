@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -22,19 +23,30 @@ import 'admin_users_keys_views.dart';
 import 'admin_widgets.dart';
 
 enum AdminArea {
-  overview('Overview', LucideIcons.layoutGrid),
-  scan('Scan', LucideIcons.refreshCw),
-  users('Users', LucideIcons.users),
-  keys('Keys', LucideIcons.keyRound),
-  tagger('Tagger', LucideIcons.tags),
-  sonic('Sonic', LucideIcons.audioWaveform),
-  transcode('Transcode', LucideIcons.slidersHorizontal),
-  settings('Settings', LucideIcons.settings2),
-  logs('Logs', LucideIcons.scrollText);
+  overview(LucideIcons.layoutGrid),
+  scan(LucideIcons.refreshCw),
+  users(LucideIcons.users),
+  keys(LucideIcons.keyRound),
+  tagger(LucideIcons.tags),
+  sonic(LucideIcons.audioWaveform),
+  transcode(LucideIcons.slidersHorizontal),
+  settings(LucideIcons.settings2),
+  logs(LucideIcons.scrollText);
 
-  const AdminArea(this.label, this.icon);
-  final String label;
+  const AdminArea(this.icon);
   final IconData icon;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    AdminArea.overview => l10n.admTabOverview,
+    AdminArea.scan => l10n.uploadScan,
+    AdminArea.users => l10n.admTabUsers,
+    AdminArea.keys => l10n.admTabKeys,
+    AdminArea.tagger => l10n.admTabTagger,
+    AdminArea.sonic => l10n.admTabSonic,
+    AdminArea.transcode => l10n.admTabTranscode,
+    AdminArea.settings => l10n.navSettings,
+    AdminArea.logs => l10n.admTabLogs,
+  };
 }
 
 /// Standalone native Onzoku admin surface covering all 7 admin areas while
@@ -52,6 +64,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   Duration? _scanPollInterval;
   bool _scanPollInFlight = false;
   bool _loading = true;
+  bool _noServerError = false;
   String? _error;
   Map<AdminArea, String> _areaErrors = const {};
 
@@ -150,7 +163,8 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'No active server connected.';
+          _noServerError = true;
+          _error = null;
           _areaErrors = const {};
         });
       }
@@ -158,6 +172,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
     }
     setState(() {
       _loading = true;
+      _noServerError = false;
       _error = null;
     });
 
@@ -239,10 +254,11 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   }
 
   Widget _buildActiveArea(SubsonicClient? client, ServerConfig? srv) {
+    final l10n = context.l10n;
     if (client == null || srv == null) {
       return Center(
         child: Text(
-          'No active Onzoku server connected.',
+          l10n.admNoActiveOnzokuServer,
           style: TextStyle(color: context.colors.dim),
         ),
       );
@@ -253,7 +269,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         info: _serverInfo,
         scan: _scanStatus,
         loading: _loading,
-        error: _error,
+        error: _noServerError ? l10n.admNoActiveServerConnected : _error,
         onRefresh: _loadAll,
         onOpenScan: () => _setArea(AdminArea.scan),
       ),
@@ -333,6 +349,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final srv = ref.watch(activeServerProvider);
     final client = ref.watch(subsonicClientProvider);
     final customTitleBar = isDesktopCustomTitleBarActive(ref);
@@ -366,7 +383,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                     color: selected ? c.accent : c.dim,
                   ),
                   showCheckmark: false,
-                  label: Text(area.label),
+                  label: Text(area.localizedLabel(l10n)),
                   selected: selected,
                   onSelected: (_) => _setArea(area),
                 );
@@ -385,7 +402,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                 backgroundColor: c.bg,
                 surfaceTintColor: Colors.transparent,
                 leading: IconButton(
-                  tooltip: 'Exit admin',
+                  tooltip: l10n.admExitAdmin,
                   onPressed: _exitAdmin,
                   icon: const Icon(LucideIcons.chevronLeft, size: 22),
                 ),
@@ -397,9 +414,9 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                       dotColor: c.accent,
                     ),
                     const SizedBox(width: 8),
-                    const Flexible(
+                    Flexible(
                       child: Text(
-                        'Onzoku Admin',
+                        l10n.admTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -428,10 +445,10 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                       color: c.text,
                       dotColor: c.accent,
                     ),
-                    title: 'Onzoku Admin',
+                    title: l10n.admTitle,
                     subtitle: versionLabel.isNotEmpty ? versionLabel : null,
                     onBack: _exitAdmin,
-                    backTooltip: 'Exit admin',
+                    backTooltip: l10n.admExitAdmin,
                   ),
                   Expanded(child: narrowBody),
                 ],
@@ -495,7 +512,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        'admin',
+                        l10n.admHeaderAdminBadge,
                         style: TextStyle(
                           color: c.dim,
                           fontSize: 12,
@@ -519,7 +536,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                         Icon(LucideIcons.chevronLeft, size: 16, color: c.accent),
                         const SizedBox(width: 6),
                         Text(
-                          'Exit admin',
+                          l10n.admExitAdmin,
                           style: TextStyle(
                             color: c.accent,
                             fontWeight: FontWeight.w600,
@@ -585,10 +602,10 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
                       color: c.text,
                       dotColor: c.accent,
                     ),
-                    title: 'Onzoku Admin',
+                    title: l10n.admTitle,
                     subtitle: versionLabel.isNotEmpty ? versionLabel : srv?.name,
                     onBack: _exitAdmin,
-                    backTooltip: 'Exit admin',
+                    backTooltip: l10n.admExitAdmin,
                   ),
                   Expanded(child: wideBody),
                 ],
@@ -613,6 +630,7 @@ class _AdminNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Material(
       color: selected ? c.accentDim : Colors.transparent,
       borderRadius: BorderRadius.circular(10),
@@ -631,7 +649,7 @@ class _AdminNavItem extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  area.label,
+                  area.localizedLabel(l10n),
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w500,

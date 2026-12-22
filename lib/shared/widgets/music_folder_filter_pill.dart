@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 
 /// Compact, unobtrusive global Library (`musicFolderId`) selector pill.
 ///
@@ -29,6 +30,7 @@ class MusicFolderFilterPill extends ConsumerWidget {
     }
 
     final c = context.colors;
+    final l10n = context.l10n;
     final selectedId = ref.watch(selectedMusicFolderIdProvider);
     MusicFolder? activeFolder;
     if (selectedId != null) {
@@ -43,13 +45,13 @@ class MusicFolderFilterPill extends ConsumerWidget {
     final label = activeFolder != null
         ? (activeFolder.name.trim().isNotEmpty
               ? activeFolder.name.trim()
-              : 'Library ${activeFolder.id}')
-        : 'All Libraries';
+              : l10n.miscLibraryFolderFallback(activeFolder.id))
+        : l10n.miscAllLibraries;
 
     return Padding(
       padding: padding,
       child: PopupMenuButton<String>(
-        tooltip: 'Filter by music library',
+        tooltip: l10n.miscFilterByMusicLibrary,
         initialValue: activeFolder?.id ?? _allSentinel,
         onSelected: (value) {
           final notifier = ref.read(selectedMusicFolderIdProvider.notifier);
@@ -71,7 +73,7 @@ class MusicFolderFilterPill extends ConsumerWidget {
                 ),
                 const SizedBox(width: 10),
                 Text(
-                  'All Libraries',
+                  l10n.miscAllLibraries,
                   style: TextStyle(
                     fontWeight: !isFiltered ? FontWeight.w600 : FontWeight.w400,
                     color: !isFiltered ? c.accent : c.text,
@@ -98,7 +100,7 @@ class MusicFolderFilterPill extends ConsumerWidget {
                     child: Text(
                       folder.name.trim().isNotEmpty
                           ? folder.name.trim()
-                          : 'Library ${folder.id}',
+                          : l10n.miscLibraryFolderFallback(folder.id),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

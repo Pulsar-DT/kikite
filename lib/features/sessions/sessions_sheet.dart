@@ -119,15 +119,19 @@ class SessionStatusStrip extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final c = context.colors;
+    final l10n = context.l10n;
     final ctrl = ref.read(sharedSessionControllerProvider);
     final isRemote = s.isRemoteControlling;
     final isGuest = s.isGuestSession;
     final session = s.session;
-    final remoteName = s.primaryRemoteOutputDevice?.name ?? session?.name ?? 'device';
+    final remoteName =
+        s.primaryRemoteOutputDevice?.name ??
+        session?.name ??
+        l10n.miscDeviceFallback;
     final count = session?.totalListenerCount ?? 0;
     final isFederated = session?.isFederated ?? false;
     final remoteServerHost = isGuest ? s.guestServerHost : session?.remoteServerHost;
-    final countLabel = count == 1 ? '1 listener' : '$count listeners';
+    final countLabel = l10n.miscListenerCount(count);
 
     return Material(
       color: c.accent.withValues(alpha: 0.12),
@@ -158,10 +162,10 @@ class SessionStatusStrip extends ConsumerWidget {
                     Flexible(
                       child: Text(
                         isGuest
-                            ? 'Guest Listen-Along ($countLabel)'
+                            ? l10n.miscGuestListenAlongCount(countLabel)
                             : (isRemote
-                                ? 'Controlling "$remoteName"'
-                                : 'Listening together ($countLabel)'),
+                                ? l10n.miscControllingDevice(remoteName)
+                                : l10n.miscListeningTogetherCount(countLabel)),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -204,7 +208,7 @@ class SessionStatusStrip extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Session',
+                      l10n.miscSessionLabel,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -399,7 +403,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                         if (session != null && session.totalListenerCount > 1) ...[
                           const SizedBox(width: 8),
                           Text(
-                            '${session.totalListenerCount} listening',
+                            l10n.miscListeningCount(session.totalListenerCount),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
@@ -418,7 +422,9 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                         children: [
                           _FederatedHostBadge(
                             host: state.isGuestSession
-                                ? 'Guest · ${state.guestServerHost!}'
+                                ? l10n.miscGuestHostLabel(
+                                    state.guestServerHost!,
+                                  )
                                 : session.remoteServerHost!,
                           ),
                           if (!state.isGuestSession &&
@@ -426,7 +432,9 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
-                                '${session.remoteDeviceCount} remote',
+                                l10n.miscRemoteDeviceCount(
+                                  session.remoteDeviceCount,
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 11.5, color: c.dim),
@@ -477,14 +485,14 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (session != null) ...[
-                    const _SectionLabel('Current session'),
+                    _SectionLabel(l10n.miscCurrentSession),
                     const SizedBox(height: 6),
                     _CurrentSessionCard(
                       session: session,
                       trackSubtitle: currentTrackSubtitle,
                     ),
                     const SizedBox(height: AppTokens.spaceMd),
-                    const _SectionLabel('Devices'),
+                    _SectionLabel(l10n.miscDevices),
                     const SizedBox(height: 6),
                     for (var i = 0; i < session.devices.length; i++) ...[
                       if (i > 0) Divider(height: 1, color: c.line),
@@ -646,7 +654,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                     label: Text(
                                       _copiedCode
                                           ? l10n.commonCopied
-                                          : 'Copy code',
+                                          : l10n.miscCopyCode,
                                     ),
                                   ),
                                   TextButton.icon(
@@ -667,7 +675,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                     label: Text(
                                       _copiedLink
                                           ? l10n.commonCopied
-                                          : 'Copy link',
+                                          : l10n.miscCopyLink,
                                     ),
                                   ),
                                   TextButton.icon(
@@ -686,7 +694,11 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                       size: 14,
                                       color: _showJoinQr ? c.accent : null,
                                     ),
-                                    label: Text(_showJoinQr ? 'Hide QR' : 'QR'),
+                                    label: Text(
+                                      _showJoinQr
+                                          ? l10n.miscHideQr
+                                          : l10n.miscQrShort,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -722,7 +734,9 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    'Scan with Kikite to join Listen-Along (${session.joinCode})',
+                                    l10n.miscScanWithKikiteJoin(
+                                      session.joinCode,
+                                    ),
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontSize: 11.5,
@@ -815,8 +829,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                           ),
                         ),
                         subtitle: Text(
-                          'Friends see a "Join Listen-Along" button on your Discord profile '
-                          '(hidden on your own profile; requires an https:// public URL)',
+                          l10n.miscShowInDiscordRpcSubtitle,
                           style: TextStyle(fontSize: 12, color: c.dim),
                         ),
                         onChanged: (v) {
@@ -855,7 +868,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                     const SizedBox(height: AppTokens.spaceMd),
                   ],
                   if (showAirPlay || showCast) ...[
-                    const _SectionLabel('Cast & AirPlay'),
+                    _SectionLabel(l10n.miscCastAndAirPlay),
                     const SizedBox(height: 6),
                     if (showAirPlay) ...[
                       Container(
@@ -886,7 +899,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                     ),
                                   ),
                                   Text(
-                                    'Stream to AirPlay speakers & Apple TV',
+                                    l10n.miscStreamToAirPlaySubtitle,
                                     style: TextStyle(fontSize: 12, color: c.dim),
                                   ),
                                 ],
@@ -960,10 +973,10 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                     ),
                                     Text(
                                       castState.isConnected
-                                          ? 'Connected · Tap to manage'
+                                          ? l10n.miscConnectedTapToManage
                                           : (castState.isConnecting
-                                                ? 'Connecting…'
-                                                : 'Cast playback to a speaker or TV'),
+                                                ? l10n.miscConnectingEllipsis
+                                                : l10n.miscCastPlaybackSubtitle),
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: c.dim,
@@ -988,8 +1001,8 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                   if (otherSessions.isNotEmpty) ...[
                     _SectionLabel(
                       session != null
-                          ? 'Other active sessions'
-                          : 'Active sessions',
+                          ? l10n.miscOtherActiveSessions
+                          : l10n.miscActiveSessions,
                     ),
                     const SizedBox(height: 6),
                     for (var i = 0; i < otherSessions.length; i++) ...[
@@ -1015,14 +1028,14 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
                       child: Text(
-                        'Start playing on any device to create a live listening session automatically, or join one with a code below.',
+                        l10n.miscNoActiveSessionsHint,
                         style: TextStyle(fontSize: 12.5, color: c.dim),
                       ),
                     ),
                     Divider(height: 1, color: c.line),
                     const SizedBox(height: AppTokens.spaceMd),
                   ],
-                  _SectionLabel('Join with code'),
+                  _SectionLabel(l10n.miscJoinWithCode),
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -1032,7 +1045,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                           textCapitalization: TextCapitalization.none,
                           decoration: InputDecoration(
                             hintText: state.supported
-                                ? 'K7M9P2 or K7M9P2@server.example.com'
+                                ? l10n.miscJoinCodeHintFederated
                                 : 'K7M9P2@server.example.com',
                             counterText: '',
                             isDense: true,
@@ -1066,8 +1079,8 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                   const SizedBox(height: 6),
                   Text(
                     supportsFederated
-                        ? 'Accepts CODE or CODE@server.example.com for federated servers.'
-                        : 'Enter CODE@server.example.com to join a remote Onzoku Listen-Along as a temporary guest.',
+                        ? l10n.miscJoinCodeHelpFederated
+                        : l10n.miscJoinCodeHelpGuest,
                     style: TextStyle(fontSize: 11.5, color: c.dim),
                   ),
                   if (!state.supported || !supportsFederated) ...[
@@ -1157,12 +1170,16 @@ class _CurrentSessionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final isSolo = session.totalListenerCount <= 1;
     final sessionName =
-        session.name.isNotEmpty ? session.name : context.l10n.sessionTitle;
-    final listenerLabel =
-        isSolo ? 'Solo' : '${session.totalListenerCount} listeners';
-    final playbackLabel = session.playing ? 'Playing' : 'Paused';
+        session.name.isNotEmpty ? session.name : l10n.sessionTitle;
+    final listenerLabel = isSolo
+        ? l10n.miscSolo
+        : l10n.miscListenerCount(session.totalListenerCount);
+    final playbackLabel = session.playing
+        ? l10n.miscStatusPlaying
+        : l10n.miscStatusPaused;
 
     return Container(
       padding: const EdgeInsets.all(AppTokens.spaceMd),
@@ -1237,7 +1254,7 @@ class _CurrentSessionCard extends StatelessWidget {
           if (isSolo) ...[
             const SizedBox(height: 6),
             Text(
-              'Implicit session on this device · share or join from another device anytime',
+              l10n.miscImplicitSessionHint,
               style: TextStyle(fontSize: 11.5, color: c.dim),
             ),
           ],
@@ -1337,14 +1354,18 @@ class _SessionDeviceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final showUser =
         device.username.isNotEmpty &&
         myUsername.isNotEmpty &&
         device.username != myUsername;
     final subtitleParts = <String>[
-      if (isSelf) 'This device',
+      if (isSelf) l10n.miscThisDevice,
       if (showUser) '@${device.username}',
-      if (device.isOutputActive) 'Playing audio' else 'Remote control',
+      if (device.isOutputActive)
+        l10n.miscPlayingAudio
+      else
+        l10n.miscRemoteControl,
     ];
 
     return InkWell(
@@ -1406,11 +1427,12 @@ class _AvailableSessionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final trackId = session.currentTrackId;
     final cached = trackId == null ? null : ctrl.cachedTrack(trackId);
     final statusText = cached != null
         ? '${cached.title}${cached.formattedArtist.isNotEmpty ? ' · ${cached.formattedArtist}' : ''}'
-        : (session.playing ? 'Playing' : 'Paused');
+        : (session.playing ? l10n.miscStatusPlaying : l10n.miscStatusPaused);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),

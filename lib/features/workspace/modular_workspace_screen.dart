@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
@@ -148,7 +149,7 @@ class _ModularWorkspaceScreenState
 
   // Local draft & undo/redo state for direct layout editing (non-embedded).
   String? _editingPresetId;
-  String _editingPresetName = 'Layout';
+  String _editingPresetName = '';
   bool _draftInitialized = false;
   bool _draftLoadedFromDb = false;
   Map<WorkspaceAspectBucket, WorkspaceBucketLayout> _draftBuckets =
@@ -278,6 +279,7 @@ class _ModularWorkspaceScreenState
   void _syncDraftFromState(
     WorkspaceLayoutState layoutState,
     String activePlayerLayoutId,
+    AppLocalizations l10n,
   ) {
     if (widget.embeddedInPlayer) return;
     final shouldInit =
@@ -309,7 +311,8 @@ class _ModularWorkspaceScreenState
     _editingPresetId = resolved?.id;
     _editingPresetName =
         resolved?.name ??
-        playerLayoutLabel(
+        localizedPlayerLayoutLabel(
+          l10n,
           activePlayerLayoutId,
           savedPresets: layoutState.savedPresets,
         );
@@ -468,8 +471,8 @@ class _ModularWorkspaceScreenState
     if (nextTiles == null) {
       if (context.mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text('No room to add module on this grid.'),
+          SnackBar(
+            content: Text(context.l10n.wsNoRoomToAddModule),
           ),
         );
       }
@@ -498,8 +501,8 @@ class _ModularWorkspaceScreenState
     if (addedTiles == null) {
       if (context.mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text('No room to duplicate tile on this grid.'),
+          SnackBar(
+            content: Text(context.l10n.wsNoRoomToDuplicateTile),
           ),
         );
       }
@@ -555,7 +558,8 @@ class _ModularWorkspaceScreenState
       sourceGridScale: currentLayout.clampedGridScale,
     );
     _reclaimEditorFocus(forcePrimary: true);
-    _showEditorToast(context, 'Copied "${tile.type.label}"');
+    final l10n = context.l10n;
+    _showEditorToast(context, l10n.wsCopiedTile(tile.type.localizedLabel(l10n)));
   }
 
   void _cutTile(
@@ -572,7 +576,8 @@ class _ModularWorkspaceScreenState
     );
     _deleteTile(bucket, tile.id);
     _reclaimEditorFocus(forcePrimary: true);
-    _showEditorToast(context, 'Cut "${tile.type.label}"');
+    final l10n = context.l10n;
+    _showEditorToast(context, l10n.wsCutTile(tile.type.localizedLabel(l10n)));
   }
 
   void _pasteTile(BuildContext context, WorkspaceAspectBucket bucket) {
@@ -605,8 +610,9 @@ class _ModularWorkspaceScreenState
       targetBucket: bucket,
       targetPresetId: _editingPresetId,
     );
+    final l10n = context.l10n;
     if (result == null) {
-      _showEditorToast(context, 'No room to paste tile on this grid.');
+      _showEditorToast(context, l10n.wsNoRoomToPasteTile);
       return;
     }
     AppHaptics.light();
@@ -616,7 +622,10 @@ class _ModularWorkspaceScreenState
       selectTileId: result.pastedTileId,
     );
     _reclaimEditorFocus(forcePrimary: true);
-    _showEditorToast(context, 'Pasted "${entry.tile.type.label}"');
+    _showEditorToast(
+      context,
+      l10n.wsPastedTile(entry.tile.type.localizedLabel(l10n)),
+    );
   }
 
   void _pasteStyleOntoTile(
@@ -652,9 +661,10 @@ class _ModularWorkspaceScreenState
     final mergedConfig = mergePastedStyleConfig(targetTile, entry.tile);
     _updateTileConfig(bucket, targetTile.id, mergedConfig);
     _reclaimEditorFocus(forcePrimary: true);
+    final l10n = context.l10n;
     _showEditorToast(
       context,
-      'Pasted style onto "${targetTile.type.label}"',
+      l10n.wsPastedStyleOnto(targetTile.type.localizedLabel(l10n)),
     );
   }
 
@@ -697,6 +707,7 @@ class _ModularWorkspaceScreenState
       context: context,
       builder: (ctx) {
         final c = ctx.colors;
+        final l10n = ctx.l10n;
         Widget section(String title, List<(String, String)> rows) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -756,9 +767,12 @@ class _ModularWorkspaceScreenState
             children: [
               Icon(LucideIcons.keyboard, size: 17, color: c.accent),
               const SizedBox(width: 8),
-              const Text(
-                'Layout Editor Shortcuts',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              Text(
+                l10n.wsShortcutsTitle,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),
@@ -769,29 +783,32 @@ class _ModularWorkspaceScreenState
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  section('Clipboard & Editing', const [
-                    ('Ctrl/Cmd + C', 'Copy selected tile'),
-                    ('Ctrl/Cmd + X', 'Cut selected tile'),
-                    ('Ctrl/Cmd + V', 'Paste tile (works across layouts)'),
-                    ('Ctrl/Cmd + Shift + V', 'Paste style onto selected tile'),
-                    ('Ctrl/Cmd + D', 'Duplicate selected tile'),
-                    ('Delete / Backspace', 'Delete selected tile'),
+                  section(l10n.wsShortcutsClipboardEditing, [
+                    ('Ctrl/Cmd + C', l10n.wsShortcutCopyTile),
+                    ('Ctrl/Cmd + X', l10n.wsShortcutCutTile),
+                    ('Ctrl/Cmd + V', l10n.wsShortcutPasteTile),
+                    ('Ctrl/Cmd + Shift + V', l10n.wsShortcutPasteStyle),
+                    ('Ctrl/Cmd + D', l10n.wsShortcutDuplicateTile),
+                    (
+                      l10n.wsShortcutKeyDeleteBackspace,
+                      l10n.wsShortcutDeleteTile,
+                    ),
                   ]),
                   const SizedBox(height: 10),
-                  section('Position, Size & Layers', const [
-                    ('Arrow Keys', 'Nudge selected tile'),
-                    ('Shift + Arrows', 'Resize selected tile'),
-                    (']  /  [', 'Bring forward / Send backward'),
-                    ('Ctrl/Cmd + ] / [', 'Bring to front / Send to back'),
-                    ('Tab / Shift + Tab', 'Cycle selected tile'),
+                  section(l10n.wsShortcutsPositionSizeLayers, [
+                    (l10n.wsShortcutKeyArrowKeys, l10n.wsShortcutNudgeTile),
+                    (l10n.wsShortcutKeyShiftArrows, l10n.wsShortcutResizeTile),
+                    (']  /  [', l10n.wsShortcutLayerStep),
+                    ('Ctrl/Cmd + ] / [', l10n.wsShortcutLayerExtreme),
+                    ('Tab / Shift + Tab', l10n.wsShortcutCycleTile),
                   ]),
                   const SizedBox(height: 10),
-                  section('Editor & History', const [
-                    ('Ctrl/Cmd + Z', 'Undo'),
-                    ('Ctrl/Cmd + Shift + Z', 'Redo'),
-                    ('Ctrl/Cmd + S', 'Save layout'),
-                    ('P', 'Toggle live preview'),
-                    ('Esc', 'Exit preview / Deselect tile'),
+                  section(l10n.wsShortcutsEditorHistory, [
+                    ('Ctrl/Cmd + Z', l10n.detailUndo),
+                    ('Ctrl/Cmd + Shift + Z', l10n.wsShortcutRedo),
+                    ('Ctrl/Cmd + S', l10n.wsShortcutSaveLayout),
+                    ('P', l10n.wsShortcutTogglePreview),
+                    ('Esc', l10n.wsShortcutExitPreview),
                   ]),
                 ],
               ),
@@ -800,7 +817,7 @@ class _ModularWorkspaceScreenState
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
+              child: Text(l10n.commonClose),
             ),
           ],
         );
@@ -1039,7 +1056,7 @@ class _ModularWorkspaceScreenState
         });
         if (context.mounted) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            SnackBar(content: Text('Saved "$_editingPresetName"')),
+            SnackBar(content: Text(context.l10n.wsSavedName(_editingPresetName))),
           );
         }
         return true;
@@ -1049,12 +1066,13 @@ class _ModularWorkspaceScreenState
   }
 
   Future<bool> _showSaveAsDialog(BuildContext context) async {
+    final l10n = context.l10n;
     final result = await showDialog<({String name, bool isSubLayout})>(
       context: context,
       builder: (_) => _SaveLayoutAsDialog(
         initialName: _editingPresetName.isEmpty
-            ? 'My Layout'
-            : '$_editingPresetName Copy',
+            ? l10n.wsMyLayout
+            : l10n.wsNameCopy(_editingPresetName),
         initialIsSubLayout: isSubLayoutName(_editingPresetName),
       ),
     );
@@ -1078,7 +1096,7 @@ class _ModularWorkspaceScreenState
       });
       if (context.mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('Saved "${created.name}"')),
+          SnackBar(content: Text(context.l10n.wsSavedName(created.name))),
         );
       }
     }
@@ -1127,29 +1145,30 @@ class _ModularWorkspaceScreenState
       context: context,
       builder: (ctx) {
         final c = ctx.colors;
+        final l10n = ctx.l10n;
         return AlertDialog(
           backgroundColor: c.elevated,
-          title: const Text(
-            'Unsaved changes',
-            style: TextStyle(fontSize: 16),
+          title: Text(
+            l10n.wsUnsavedChangesTitle,
+            style: const TextStyle(fontSize: 16),
           ),
           content: Text(
-            'Save your edits to "$_editingPresetName" before leaving?',
+            l10n.wsUnsavedChangesBody(_editingPresetName),
             style: TextStyle(fontSize: 13, color: c.dim),
           ),
           actions: [
             TextButton(
               style: TextButton.styleFrom(foregroundColor: c.err),
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Discard'),
+              child: Text(l10n.wsDiscard),
             ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(null),
-              child: const Text('Cancel'),
+              child: Text(l10n.commonCancel),
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Save'),
+              child: Text(l10n.commonSave),
             ),
           ],
         );
@@ -1415,7 +1434,7 @@ class _ModularWorkspaceScreenState
       );
     }
 
-    _syncDraftFromState(layoutState, activePlayerLayoutId);
+    _syncDraftFromState(layoutState, activePlayerLayoutId, context.l10n);
 
     final activeStyle = _draftStyle;
     final resolvedTheme = resolveWorkspaceTheme(
@@ -1552,7 +1571,7 @@ class _ModularWorkspaceScreenState
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            '${editorBucketShortLabel(bucket)} · ${bucketLayout.aspectLabel(bucket)} · ${bucket.gridBadge}',
+                            '${editorBucketShortLocalizedLabel(context.l10n, bucket)} · ${bucketLayout.aspectLabel(bucket)} · ${bucket.gridBadge}',
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
@@ -1772,7 +1791,7 @@ class _ModularWorkspaceScreenState
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
-                                        'Exit Preview',
+                                        context.l10n.wsExitPreview,
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
@@ -2456,7 +2475,7 @@ class _ModularWorkspaceScreenState
                     Icon(LucideIcons.layoutGrid, size: 32, color: c.faint),
                     const SizedBox(height: 10),
                     Text(
-                      'Empty player layout',
+                      context.l10n.wsEmptyPlayerLayout,
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -2484,7 +2503,7 @@ class _ModularWorkspaceScreenState
                           }
                         },
                         icon: const Icon(LucideIcons.plus, size: 15),
-                        label: const Text('Add modules'),
+                        label: Text(context.l10n.wsAddModules),
                       ),
                   ],
                 ),
@@ -3241,7 +3260,7 @@ class _ModularWorkspaceScreenState
                               _TilePillAction(
                                 key: ValueKey('config_${tile.id}'),
                                 icon: LucideIcons.slidersHorizontal,
-                                tooltip: 'Inspect',
+                                tooltip: context.l10n.wsInspect,
                                 color: c.accent,
                                 onTap: () {
                                   AppHaptics.selection();
@@ -3265,7 +3284,7 @@ class _ModularWorkspaceScreenState
                               ),
                               _TilePillAction(
                                 icon: LucideIcons.copy,
-                                tooltip: 'Duplicate',
+                                tooltip: context.l10n.wsDuplicate,
                                 color: c.text,
                                 onTap: () =>
                                     _duplicateTile(context, bucket, tile),
@@ -3273,7 +3292,7 @@ class _ModularWorkspaceScreenState
                               _TilePillAction(
                                 key: ValueKey('remove_${tile.id}'),
                                 icon: LucideIcons.trash2,
-                                tooltip: 'Delete',
+                                tooltip: context.l10n.commonDelete,
                                 color: c.err,
                                 onTap: () => _deleteTile(bucket, tile.id),
                               ),
@@ -3304,7 +3323,7 @@ class _ModularWorkspaceScreenState
                         ),
                       ),
                       child: Text(
-                        '${tile.stackGroup!.toUpperCase()} · ${tile.stackDirection == 'horizontal' ? 'Row' : 'Col'}',
+                        '${tile.stackGroup!.toUpperCase()} · ${tile.stackDirection == 'horizontal' ? context.l10n.wsDimRowShort : context.l10n.wsDimColShort}',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
@@ -3571,6 +3590,7 @@ class _EditorTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final sortedPresets = sortSavedPlayerLayoutPresets(savedPresets);
 
     Widget titleChip = Row(
@@ -3608,7 +3628,7 @@ class _EditorTopBar extends StatelessWidget {
 
     if (sortedPresets.length > 1) {
       titleChip = PopupMenuButton<String>(
-        tooltip: 'Switch layout being edited',
+        tooltip: l10n.wsSwitchEditedLayout,
         color: c.elevated,
         onSelected: (id) {
           final target = sortedPresets.where((p) => p.id == id).firstOrNull;
@@ -3667,7 +3687,7 @@ class _EditorTopBar extends StatelessWidget {
           child: Row(
         children: [
           IconButton(
-            tooltip: 'Back',
+            tooltip: l10n.commonBack,
             visualDensity: VisualDensity.compact,
             style: IconButton.styleFrom(
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -3714,11 +3734,14 @@ class _EditorTopBar extends StatelessWidget {
               ),
               onPressed: onEnterEditMode,
               icon: const Icon(LucideIcons.slidersHorizontal, size: 14),
-              label: const Text('Edit layout', style: TextStyle(fontSize: 12)),
+              label: Text(
+                l10n.settingsEditLayout,
+                style: const TextStyle(fontSize: 12),
+              ),
             )
           else ...[
             IconButton(
-              tooltip: 'Undo (Ctrl+Z)',
+              tooltip: l10n.wsUndoTooltip,
               visualDensity: VisualDensity.compact,
               style: IconButton.styleFrom(
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -3733,7 +3756,7 @@ class _EditorTopBar extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: 'Redo (Ctrl+Shift+Z)',
+              tooltip: l10n.wsRedoTooltip,
               visualDensity: VisualDensity.compact,
               style: IconButton.styleFrom(
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -3752,8 +3775,9 @@ class _EditorTopBar extends StatelessWidget {
                 valueListenable: WorkspaceTileClipboard.instance.current,
                 builder: (ctx, clipEntry, _) {
                   if (clipEntry == null) return const SizedBox.shrink();
-                  final tip =
-                      'Paste "${clipEntry.tile.type.label}" (Ctrl+V)';
+                  final tip = l10n.wsPasteTileWithShortcut(
+                    clipEntry.tile.type.localizedLabel(l10n),
+                  );
                   if (isDesktop) {
                     return Padding(
                       padding: const EdgeInsets.only(left: 4),
@@ -3773,9 +3797,9 @@ class _EditorTopBar extends StatelessWidget {
                             size: 13,
                             color: c.accent,
                           ),
-                          label: const Text(
-                            'Paste',
-                            style: TextStyle(fontSize: 12),
+                          label: Text(
+                            l10n.wsPaste,
+                            style: const TextStyle(fontSize: 12),
                           ),
                         ),
                       ),
@@ -3805,7 +3829,7 @@ class _EditorTopBar extends StatelessWidget {
             if (isDesktop && onShowShortcuts != null)
               IconButton(
                 key: const Key('editor-toolbar-shortcuts-button'),
-                tooltip: 'Keyboard shortcuts',
+                tooltip: l10n.settingsKeyboardShortcuts,
                 visualDensity: VisualDensity.compact,
                 style: IconButton.styleFrom(
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -3826,7 +3850,10 @@ class _EditorTopBar extends StatelessWidget {
                 ),
                 onPressed: onTogglePreview,
                 icon: const Icon(LucideIcons.eye, size: 13),
-                label: const Text('Preview', style: TextStyle(fontSize: 12)),
+                label: Text(
+                  l10n.wsPreview,
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
               const SizedBox(width: 6),
               FilledButton(
@@ -3837,14 +3864,17 @@ class _EditorTopBar extends StatelessWidget {
                   foregroundColor: isDirty ? c.onAccent : c.text,
                 ),
                 onPressed: onSave,
-                child: const Text(
-                  'Save',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                child: Text(
+                  l10n.commonSave,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ] else ...[
               IconButton(
-                tooltip: 'Live Preview',
+                tooltip: l10n.wsLivePreview,
                 visualDensity: VisualDensity.compact,
                 style: IconButton.styleFrom(
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -3865,14 +3895,17 @@ class _EditorTopBar extends StatelessWidget {
                   foregroundColor: isDirty ? c.onAccent : c.text,
                 ),
                 onPressed: onSave,
-                child: const Text(
-                  'Save',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                child: Text(
+                  l10n.commonSave,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
             PopupMenuButton<String>(
-              tooltip: 'More options',
+              tooltip: l10n.wsMoreOptionsLower,
               color: c.elevated,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 160),
@@ -3887,36 +3920,42 @@ class _EditorTopBar extends StatelessWidget {
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem<String>(
+                PopupMenuItem<String>(
                   value: 'save_as',
                   child: Row(
                     children: [
-                      Icon(LucideIcons.bookmarkPlus, size: 14),
-                      SizedBox(width: 8),
-                      Text('Save As…', style: TextStyle(fontSize: 12)),
+                      const Icon(LucideIcons.bookmarkPlus, size: 14),
+                      const SizedBox(width: 8),
+                      Text(
+                        l10n.wsSaveAsEllipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ],
                   ),
                 ),
-                const PopupMenuItem<String>(
+                PopupMenuItem<String>(
                   value: 'import_export',
                   child: Row(
                     children: [
-                      Icon(LucideIcons.arrowLeftRight, size: 14),
-                      SizedBox(width: 8),
-                      Text('Export / Import', style: TextStyle(fontSize: 12)),
+                      const Icon(LucideIcons.arrowLeftRight, size: 14),
+                      const SizedBox(width: 8),
+                      Text(
+                        l10n.wsExportImport,
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ],
                   ),
                 ),
                 if (onShowShortcuts != null)
-                  const PopupMenuItem<String>(
+                  PopupMenuItem<String>(
                     value: 'shortcuts',
                     child: Row(
                       children: [
-                        Icon(LucideIcons.keyboard, size: 14),
-                        SizedBox(width: 8),
+                        const Icon(LucideIcons.keyboard, size: 14),
+                        const SizedBox(width: 8),
                         Text(
-                          'Keyboard shortcuts',
-                          style: TextStyle(fontSize: 12),
+                          l10n.settingsKeyboardShortcuts,
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ],
                     ),
@@ -3929,7 +3968,7 @@ class _EditorTopBar extends StatelessWidget {
             ),
             if (isDesktop && !desktopPanelOpen)
               IconButton(
-                tooltip: 'Show inspector panel',
+                tooltip: l10n.wsShowInspectorPanel,
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                 padding: EdgeInsets.zero,
@@ -3992,7 +4031,7 @@ class _DesktopBucketSegmented extends StatelessWidget {
                     ),
                     const SizedBox(width: 3),
                     Text(
-                      editorBucketShortLabel(b),
+                      editorBucketShortLocalizedLabel(context.l10n, b),
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: selected == b
@@ -4036,11 +4075,12 @@ class _MobileBucketPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final selectedAspect =
         draftBuckets[selected]?.aspectLabel(selected) ??
         selected.aspectRatioLabel;
     return PopupMenuButton<WorkspaceAspectBucket>(
-      tooltip: 'Switch screen size bucket',
+      tooltip: l10n.wsSwitchScreenBucket,
       color: c.elevated,
       onSelected: onSelect,
       itemBuilder: (_) => [
@@ -4056,7 +4096,7 @@ class _MobileBucketPill extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '${editorBucketShortLabel(b)} · ${draftBuckets[b]?.aspectLabel(b) ?? b.aspectRatioLabel}',
+                  '${editorBucketShortLocalizedLabel(l10n, b)} · ${draftBuckets[b]?.aspectLabel(b) ?? b.aspectRatioLabel}',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: selected == b
@@ -4120,6 +4160,7 @@ class _MobileEditorBottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Container(
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -4136,7 +4177,7 @@ class _MobileEditorBottomBar extends StatelessWidget {
             ),
             onPressed: onAddModule,
             icon: const Icon(LucideIcons.plus, size: 14),
-            label: const Text('Add', style: TextStyle(fontSize: 12)),
+            label: Text(l10n.commonAdd, style: const TextStyle(fontSize: 12)),
           ),
           const SizedBox(width: 6),
           OutlinedButton.icon(
@@ -4148,7 +4189,7 @@ class _MobileEditorBottomBar extends StatelessWidget {
             ),
             onPressed: onOpenColors,
             icon: Icon(LucideIcons.layoutGrid, size: 14, color: c.accent),
-            label: const Text('Canvas', style: TextStyle(fontSize: 12)),
+            label: Text(l10n.wsCanvasTab, style: const TextStyle(fontSize: 12)),
           ),
           if (onPasteTile != null)
             ValueListenableBuilder<WorkspaceTileClipboardEntry?>(
@@ -4159,7 +4200,9 @@ class _MobileEditorBottomBar extends StatelessWidget {
                   padding: const EdgeInsets.only(left: 4),
                   child: IconButton(
                     key: const Key('mobile-editor-paste-button'),
-                    tooltip: 'Paste "${clipEntry.tile.type.label}"',
+                    tooltip: l10n.wsPasteTileQuoted(
+                      clipEntry.tile.type.localizedLabel(l10n),
+                    ),
                     visualDensity: VisualDensity.compact,
                     constraints: const BoxConstraints(
                       minWidth: 32,
@@ -4195,8 +4238,8 @@ class _MobileEditorBottomBar extends StatelessWidget {
               ),
               label: Text(
                 selectedTile != null
-                    ? selectedTile!.type.label
-                    : 'Inspect tile',
+                    ? selectedTile!.type.localizedLabel(l10n)
+                    : l10n.wsInspectTile,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 12),
@@ -4206,7 +4249,7 @@ class _MobileEditorBottomBar extends StatelessWidget {
           if (onDeleteSelected != null) ...[
             const SizedBox(width: 2),
             IconButton(
-              tooltip: 'Delete selected tile',
+              tooltip: l10n.wsShortcutDeleteTile,
               visualDensity: VisualDensity.compact,
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               padding: EdgeInsets.zero,
@@ -4566,6 +4609,7 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final pb = ref.watch(playbackProvider);
     final ctrl = ref.read(playbackControllerProvider);
     final durationMs = math.max(1.0, pb.duration.inMilliseconds.toDouble());
@@ -4644,7 +4688,7 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
           children: [
             if (showShuffleRepeat) ...[
               IconButton(
-                tooltip: 'Shuffle',
+                tooltip: l10n.commonShuffle,
                 visualDensity: VisualDensity.compact,
                 constraints: BoxConstraints(
                   minWidth: shuffleRepeatBtnSize,
@@ -4663,7 +4707,7 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
               SizedBox(width: sideGap),
             ],
             IconButton(
-              tooltip: 'Previous',
+              tooltip: l10n.commonPrevious,
               visualDensity: VisualDensity.compact,
               constraints: BoxConstraints(
                 minWidth: prevNextBtnSize,
@@ -4681,7 +4725,7 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
             playButton(),
             SizedBox(width: playGap),
             IconButton(
-              tooltip: 'Next',
+              tooltip: l10n.commonNext,
               visualDensity: VisualDensity.compact,
               constraints: BoxConstraints(
                 minWidth: prevNextBtnSize,
@@ -4698,7 +4742,11 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
             if (showShuffleRepeat) ...[
               SizedBox(width: sideGap),
               IconButton(
-                tooltip: pb.queue.repeatMode.label,
+                tooltip: switch (pb.queue.repeatMode) {
+                  RepeatMode.off => l10n.playerRepeatOff,
+                  RepeatMode.all => l10n.playerRepeatAll,
+                  RepeatMode.one => l10n.playerRepeatOne,
+                },
                 visualDensity: VisualDensity.compact,
                 constraints: BoxConstraints(
                   minWidth: shuffleRepeatBtnSize,
@@ -4831,7 +4879,9 @@ class _TransportModuleState extends ConsumerState<_TransportModule> {
                         child: Row(
                           children: [
                             IconButton(
-                              tooltip: pb.volume <= 0.01 ? 'Unmute' : 'Mute',
+                              tooltip: pb.volume <= 0.01
+                                  ? l10n.playerUnmute
+                                  : l10n.playerMute,
                               visualDensity: VisualDensity.compact,
                               constraints: BoxConstraints(
                                 minWidth: muteBtnSize,
@@ -5231,7 +5281,9 @@ class _TabbedQueueLyricsPanelState
                                 child: Row(
                                   children: [
                                     buildTabButton(
-                                      label: 'Queue ($queueCount)',
+                                      label: context.l10n.wsQueueWithCount(
+                                        queueCount,
+                                      ),
                                       selected: _tab == 0,
                                       onTap: () {
                                         setState(() => _tab = 0);
@@ -5240,7 +5292,7 @@ class _TabbedQueueLyricsPanelState
                                     ),
                                     const SizedBox(width: 8),
                                     buildTabButton(
-                                      label: 'Lyrics',
+                                      label: context.l10n.playerLyrics,
                                       selected: _tab == 1,
                                       onTap: () {
                                         setState(() => _tab = 1);
@@ -5321,10 +5373,14 @@ class _VisualizerModule extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _PanelHeader(
-              title: 'SPECTRUM',
+              title: context.l10n.wsSpectrumUpper,
               icon: LucideIcons.audioWaveform,
               trailing: Text(
-                supported ? (playing ? 'LIVE' : 'IDLE') : 'STANDBY',
+                supported
+                    ? (playing
+                        ? context.l10n.radioLiveBadge
+                        : context.l10n.wsIdleUpper)
+                    : context.l10n.wsStandbyUpper,
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
@@ -5377,7 +5433,7 @@ class _EqualizerModule extends ConsumerWidget {
           children: [
             if (showPresetBar)
               _PanelHeader(
-                title: '10-BAND EQ',
+                title: context.l10n.wsEq10BandUpper,
                 icon: LucideIcons.slidersVertical,
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -5651,6 +5707,7 @@ class _AudioSpecsModule extends ConsumerWidget {
             (specsStyle == 'auto' && (compactRows || h < 105));
 
         if (renderPills) {
+          final l10n = context.l10n;
           return Center(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -5664,42 +5721,49 @@ class _AudioSpecsModule extends ConsumerWidget {
                   const SizedBox(width: 6),
                   _SpecPill(label: pbFull.qualityChipLabel),
                   const SizedBox(width: 6),
-                  _SpecPill(label: 'RG: ${settings.replayGainMode.label}'),
+                  _SpecPill(
+                    label: l10n.wsRgPill(settings.replayGainMode.label),
+                  ),
                 ],
               ),
             ),
           );
         }
 
+        final l10n = context.l10n;
         final rows = <(String, String)>[
           (
-            'Codec / Format',
+            l10n.wsSpecCodecFormat,
             effSpecs.isTranscoding && sourceCodec != '—' && sourceCodec != codec
                 ? '$codec ($sourceCodec)'
                 : codec,
           ),
-          ('Source Bitrate', srcBitrate),
-          ('Stream Output', streamBitrate),
-          ('Quality Preset', settings.audioQuality.label),
-          ('ReplayGain', rgSummary),
+          (l10n.wsSpecSourceBitrate, srcBitrate),
+          (l10n.wsSpecStreamOutput, streamBitrate),
+          (l10n.wsSpecQualityPreset, settings.audioQuality.label),
+          (l10n.settingsReplayGain, rgSummary),
           if (settings.replayGainPreAmpDb.abs() >= 0.05)
             (
-              'RG Pre-Amp',
+              l10n.wsSpecRgPreAmp,
               '${settings.replayGainPreAmpDb >= 0 ? '+' : ''}${settings.replayGainPreAmpDb.toStringAsFixed(1)} dB',
             ),
           if (pbFull.playbackSpeed != 1.0)
-            ('Speed', '${pbFull.playbackSpeed.toStringAsFixed(2)}×'),
+            (l10n.wsSpeed, '${pbFull.playbackSpeed.toStringAsFixed(2)}×'),
           if (track != null && track.size > 0)
-            ('File Size', '${(track.size / (1024 * 1024)).toStringAsFixed(1)} MB'),
-          if (track != null && track.genre.isNotEmpty) ('Genre', track.genre),
+            (
+              l10n.trackInfoFileSize,
+              '${(track.size / (1024 * 1024)).toStringAsFixed(1)} MB',
+            ),
+          if (track != null && track.genre.isNotEmpty)
+            (l10n.tagEditorGenre, track.genre),
         ];
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (showHeader)
-              const _PanelHeader(
-                title: 'AUDIO SPECS',
+              _PanelHeader(
+                title: l10n.wsAudioSpecsUpper,
                 icon: LucideIcons.activity,
               ),
             Expanded(
@@ -5789,6 +5853,7 @@ class _SessionsModule extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final session = ref.watch(sharedSessionProvider);
     final cast = ref.watch(castProvider);
     final ctrl = ref.read(sharedSessionControllerProvider);
@@ -5796,12 +5861,16 @@ class _SessionsModule extends ConsumerWidget {
     final inSession = session.isInSession;
     final deviceCount = session.session?.devices.length ?? 0;
     final statusHeadline = cast.isConnected
-        ? 'Casting to ${cast.connectedDevice?.name ?? 'Chromecast'}'
+        ? l10n.wsCastingToDevice(
+            cast.connectedDevice?.name ?? l10n.wsChromecast,
+          )
         : session.isRemoteControlling
-        ? 'Controlling ${session.primaryRemoteOutputDevice?.name ?? 'device'}'
+        ? l10n.wsControllingDevice(
+            session.primaryRemoteOutputDevice?.name ?? l10n.wsDeviceFallback,
+          )
         : inSession
-        ? 'Session active ($deviceCount devices)'
-        : 'Local output · Solo listening';
+        ? l10n.wsSessionActiveDevices(deviceCount)
+        : l10n.wsLocalOutputSolo;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -5836,7 +5905,10 @@ class _SessionsModule extends ConsumerWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
                   onPressed: () => unawaited(showSessionsSheet(context, ref)),
-                  child: const Text('Outputs', style: TextStyle(fontSize: 11)),
+                  child: Text(
+                    l10n.wsOutputs,
+                    style: const TextStyle(fontSize: 11),
+                  ),
                 ),
               ],
             ),
@@ -5847,8 +5919,8 @@ class _SessionsModule extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (showHeader)
-              const _PanelHeader(
-                title: 'SESSIONS & OUTPUTS',
+              _PanelHeader(
+                title: l10n.wsSessionsOutputsUpper,
                 icon: LucideIcons.monitorSpeaker,
               ),
             Expanded(
@@ -5884,7 +5956,7 @@ class _SessionsModule extends ConsumerWidget {
                     if (session.session?.joinCode.isNotEmpty == true) ...[
                       const SizedBox(height: 6),
                       Text(
-                        'Join code: ${session.session!.joinCode}',
+                        l10n.wsJoinCodeLabel(session.session!.joinCode),
                         style: TextStyle(
                           fontSize: 11,
                           fontFamily: 'monospace',
@@ -5909,9 +5981,9 @@ class _SessionsModule extends ConsumerWidget {
                             LucideIcons.monitorSpeaker,
                             size: 13,
                           ),
-                          label: const Text(
-                            'Manage sessions',
-                            style: TextStyle(fontSize: 11),
+                          label: Text(
+                            l10n.wsManageSessions,
+                            style: const TextStyle(fontSize: 11),
                           ),
                         ),
                         if (inSession)
@@ -5921,9 +5993,9 @@ class _SessionsModule extends ConsumerWidget {
                               foregroundColor: c.err,
                             ),
                             onPressed: () => unawaited(ctrl.leaveSession()),
-                            child: const Text(
-                              'Leave',
-                              style: TextStyle(fontSize: 11),
+                            child: Text(
+                              l10n.sessionLeave,
+                              style: const TextStyle(fontSize: 11),
                             ),
                           ),
                       ],
@@ -5995,6 +6067,7 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final overviewAsync = ref.watch(libraryOverviewProvider);
     final ctrl = ref.read(playbackControllerProvider);
 
@@ -6022,7 +6095,7 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                     horizontal: 8,
                     vertical: 6,
                   ),
-                  hintText: 'Search library…',
+                  hintText: l10n.wsSearchLibraryHint,
                   hintStyle: TextStyle(fontSize: 12, color: c.faint),
                   prefixIcon: Icon(LucideIcons.search, size: 13, color: c.dim),
                   prefixIconConstraints: const BoxConstraints(
@@ -6055,9 +6128,9 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                 ),
                 child: Row(
                   children: [
-                    _tabButton(c, _LibraryTab.albums, 'Albums'),
-                    _tabButton(c, _LibraryTab.artists, 'Artists'),
-                    _tabButton(c, _LibraryTab.tracks, 'Tracks'),
+                    _tabButton(c, _LibraryTab.albums, l10n.navAlbums),
+                    _tabButton(c, _LibraryTab.artists, l10n.navArtists),
+                    _tabButton(c, _LibraryTab.tracks, l10n.wsTracksTab),
                   ],
                 ),
               ),
@@ -6096,7 +6169,7 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                       ),
                       error: (_, _) => Center(
                         child: Text(
-                          'Library unavailable',
+                          l10n.wsLibraryUnavailable,
                           style: TextStyle(fontSize: 12, color: c.dim),
                         ),
                       ),
@@ -6155,13 +6228,14 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
     required PlaybackController ctrl,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
 
     switch (_tab) {
       case _LibraryTab.albums:
         if (albums.isEmpty) {
           return Center(
             child: Text(
-              'No albums',
+              l10n.wsNoAlbums,
               style: TextStyle(fontSize: 12, color: c.dim),
             ),
           );
@@ -6234,7 +6308,7 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                     ),
                     if (!compactRow)
                       IconButton(
-                        tooltip: 'Open album',
+                        tooltip: l10n.wsOpenAlbum,
                         visualDensity: VisualDensity.compact,
                         constraints: const BoxConstraints(
                           minWidth: 24,
@@ -6265,7 +6339,7 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
         if (artists.isEmpty) {
           return Center(
             child: Text(
-              'No artists',
+              l10n.wsNoArtists,
               style: TextStyle(fontSize: 12, color: c.dim),
             ),
           );
@@ -6339,7 +6413,9 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
         if (tracks.isEmpty) {
           return Center(
             child: Text(
-              _query.isEmpty ? 'No starred tracks' : 'No matching tracks',
+              _query.isEmpty
+                  ? l10n.wsNoStarredTracks
+                  : l10n.wsNoMatchingTracks,
               style: TextStyle(fontSize: 12, color: c.dim),
             ),
           );
@@ -6418,7 +6494,7 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                     ),
                     if (!compactRow)
                       IconButton(
-                        tooltip: 'Add to queue',
+                        tooltip: l10n.actionAddToQueue,
                         visualDensity: VisualDensity.compact,
                         constraints: const BoxConstraints(
                           minWidth: 24,
@@ -6454,13 +6530,17 @@ Future<SavedPlayerLayoutPreset?> showSavePlayerLayoutPresetDialog(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setDialogState) {
         final c = ctx.colors;
+        final l10n = ctx.l10n;
         return AlertDialog(
           backgroundColor: c.elevated,
           title: Row(
             children: [
               Icon(LucideIcons.bookmarkPlus, size: 18, color: c.accent),
               const SizedBox(width: 8),
-              const Text('Save Layout Preset', style: TextStyle(fontSize: 16)),
+              Text(
+                l10n.wsSaveLayoutPresetTitle,
+                style: const TextStyle(fontSize: 16),
+              ),
             ],
           ),
           content: SizedBox(
@@ -6470,7 +6550,7 @@ Future<SavedPlayerLayoutPreset?> showSavePlayerLayoutPresetDialog(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Save your current layout across all screen sizes so you can switch to it anytime or export it.',
+                  l10n.wsSaveLayoutPresetDesc,
                   style: TextStyle(fontSize: 12, color: c.dim),
                 ),
                 const SizedBox(height: 12),
@@ -6478,8 +6558,8 @@ Future<SavedPlayerLayoutPreset?> showSavePlayerLayoutPresetDialog(
                   controller: controller,
                   autofocus: true,
                   decoration: InputDecoration(
-                    labelText: 'Preset name',
-                    hintText: 'e.g. Desk Lyrics, Compact Studio',
+                    labelText: l10n.wsPresetNameLabel,
+                    hintText: l10n.wsPresetNameHint,
                     filled: true,
                     fillColor: c.bg,
                     border: OutlineInputBorder(
@@ -6490,7 +6570,7 @@ Future<SavedPlayerLayoutPreset?> showSavePlayerLayoutPresetDialog(
                   onSubmitted: (_) {
                     final name = controller.text.trim();
                     if (name.isEmpty) {
-                      setDialogState(() => errorText = 'Enter a preset name.');
+                      setDialogState(() => errorText = l10n.wsEnterPresetName);
                       return;
                     }
                     result = ref
@@ -6510,13 +6590,13 @@ Future<SavedPlayerLayoutPreset?> showSavePlayerLayoutPresetDialog(
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
+              child: Text(l10n.commonCancel),
             ),
             FilledButton(
               onPressed: () {
                 final name = controller.text.trim();
                 if (name.isEmpty) {
-                  setDialogState(() => errorText = 'Enter a preset name.');
+                  setDialogState(() => errorText = l10n.wsEnterPresetName);
                   return;
                 }
                 result = ref
@@ -6529,7 +6609,7 @@ Future<SavedPlayerLayoutPreset?> showSavePlayerLayoutPresetDialog(
                 );
                 Navigator.of(ctx).pop();
               },
-              child: const Text('Save'),
+              child: Text(l10n.commonSave),
             ),
           ],
         );
@@ -6551,6 +6631,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
   Map<WorkspaceAspectBucket, WorkspaceBucketLayout>? draftBuckets,
   WorkspaceStyleConfig? draftStyle,
 }) async {
+  final l10n = context.l10n;
   final layoutState = ref.read(workspaceLayoutProvider);
   final notifier = ref.read(workspaceLayoutProvider.notifier);
   final activeId = ref.read(settingsProvider).expandedPlayerLayout;
@@ -6560,8 +6641,8 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
       exportName ??
       (effectiveSavedId != null
           ? layoutState.savedPresetById(effectiveSavedId)?.name
-          : playerLayoutLabel(activeId)) ??
-      'Custom Layout';
+          : localizedPlayerLayoutLabel(l10n, activeId)) ??
+      l10n.wsCustomLayout;
 
   final String exportedBase64;
   if (draftBuckets != null && draftBuckets.isNotEmpty) {
@@ -6592,6 +6673,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setDialogState) {
         final c = ctx.colors;
+        final dl10n = ctx.l10n;
 
         void updateImportText(String raw) {
           final trimmed = raw.trim();
@@ -6605,9 +6687,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
           final bundle = decodePlayerLayoutPresetBundleBase64(trimmed);
           setDialogState(() {
             decodedPreview = bundle;
-            importError = bundle == null
-                ? 'Invalid layout code — paste a valid base64 or JSON layout.'
-                : null;
+            importError = bundle == null ? dl10n.wsInvalidLayoutCode : null;
           });
         }
 
@@ -6628,7 +6708,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                     border: Border.all(color: c.line),
                   ),
                   child: Text(
-                    '${editorBucketShortLabel(b)}: ${preset.layoutFor(b).tiles.length}',
+                    '${editorBucketShortLocalizedLabel(dl10n, b)}: ${preset.layoutFor(b).tiles.length}',
                     style: TextStyle(fontSize: 10, color: c.dim),
                   ),
                 ),
@@ -6642,10 +6722,10 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
             children: [
               Icon(LucideIcons.arrowLeftRight, size: 18, color: c.accent),
               const SizedBox(width: 8),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'Export / Import Layout',
-                  style: TextStyle(fontSize: 16),
+                  dl10n.wsExportImportLayoutTitle,
+                  style: const TextStyle(fontSize: 16),
                 ),
               ),
             ],
@@ -6667,9 +6747,9 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                   ),
                   child: Row(
                     children: [
-                      for (final tab in const [
-                        (0, 'Export', LucideIcons.upload),
-                        (1, 'Import', LucideIcons.download),
+                      for (final tab in [
+                        (0, dl10n.wsExportTab, LucideIcons.upload),
+                        (1, dl10n.playlistImport, LucideIcons.download),
                       ])
                         Expanded(
                           child: InkWell(
@@ -6765,7 +6845,9 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Text(
-                                  '+${exportBundle!.dependencies.length} sub-layout${exportBundle.dependencies.length == 1 ? '' : 's'}',
+                                  dl10n.wsSubLayoutCountBadge(
+                                    exportBundle!.dependencies.length,
+                                  ),
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w600,
@@ -6808,7 +6890,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                     children: [
                       Expanded(
                         child: Text(
-                          'Paste a Kikite base64 or JSON layout code below.',
+                          dl10n.wsPasteLayoutCodePrompt,
                           style: TextStyle(fontSize: 12, color: c.dim),
                         ),
                       ),
@@ -6824,7 +6906,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                           final text = data?.text?.trim() ?? '';
                           if (text.isEmpty) {
                             setDialogState(
-                              () => importError = 'Clipboard is empty.',
+                              () => importError = dl10n.wsClipboardEmpty,
                             );
                             return;
                           }
@@ -6832,9 +6914,9 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                           updateImportText(text);
                         },
                         icon: const Icon(LucideIcons.clipboardPaste, size: 14),
-                        label: const Text(
-                          'Paste',
-                          style: TextStyle(fontSize: 12),
+                        label: Text(
+                          dl10n.wsPaste,
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ),
                     ],
@@ -6907,7 +6989,9 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                                     border: Border.all(color: c.accentLine),
                                   ),
                                   child: Text(
-                                    '+${decodedPreview!.dependencies.length} bundled sub-layout${decodedPreview!.dependencies.length == 1 ? '' : 's'}',
+                                    dl10n.wsBundledSubLayoutCountBadge(
+                                      decodedPreview!.dependencies.length,
+                                    ),
                                     style: TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w600,
@@ -6930,7 +7014,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
+              child: Text(dl10n.commonClose),
             ),
             if (activeTab == 0)
               FilledButton.icon(
@@ -6941,8 +7025,8 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                   );
                   setDialogState(() => copied = true);
                   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    const SnackBar(
-                      content: Text('Layout base64 copied to clipboard'),
+                    SnackBar(
+                      content: Text(dl10n.wsLayoutBase64Copied),
                     ),
                   );
                 },
@@ -6950,7 +7034,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                   copied ? LucideIcons.check : LucideIcons.copy,
                   size: 15,
                 ),
-                label: Text(copied ? 'Copied' : 'Copy Base64'),
+                label: Text(copied ? dl10n.commonCopied : dl10n.wsCopyBase64),
               )
             else
               FilledButton.icon(
@@ -6965,18 +7049,17 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
                           Navigator.of(ctx).pop();
                           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                             SnackBar(
-                              content: Text('Imported "${saved.name}"'),
+                              content: Text(dl10n.wsImportedName(saved.name)),
                             ),
                           );
                         } else {
                           setDialogState(() {
-                            importError =
-                                'Failed to import layout. Check the code and try again.';
+                            importError = dl10n.wsFailedToImportLayout;
                           });
                         }
                       },
                 icon: const Icon(LucideIcons.download, size: 15),
-                label: const Text('Confirm Import'),
+                label: Text(dl10n.wsConfirmImport),
               ),
           ],
         );
@@ -7051,7 +7134,7 @@ class _SaveLayoutAsDialogState extends State<_SaveLayoutAsDialog> {
   void _submit() {
     final name = _controller.text.trim();
     if (name.isEmpty) {
-      setState(() => _errorText = 'Enter a layout name.');
+      setState(() => _errorText = context.l10n.wsEnterLayoutName);
       return;
     }
     Navigator.of(context).pop((name: name, isSubLayout: _isSubLayout));
@@ -7060,13 +7143,14 @@ class _SaveLayoutAsDialogState extends State<_SaveLayoutAsDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
       title: Row(
         children: [
           Icon(LucideIcons.bookmarkPlus, size: 18, color: c.accent),
           const SizedBox(width: 8),
-          const Text('Save Layout As', style: TextStyle(fontSize: 16)),
+          Text(l10n.wsSaveLayoutAsTitle, style: const TextStyle(fontSize: 16)),
         ],
       ),
       content: SizedBox(
@@ -7076,7 +7160,7 @@ class _SaveLayoutAsDialogState extends State<_SaveLayoutAsDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Create a new saved layout from this draft without changing the original.',
+              l10n.wsSaveLayoutAsDesc,
               style: TextStyle(fontSize: 12, color: c.dim),
             ),
             const SizedBox(height: 12),
@@ -7084,10 +7168,10 @@ class _SaveLayoutAsDialogState extends State<_SaveLayoutAsDialog> {
               controller: _controller,
               autofocus: true,
               decoration: InputDecoration(
-                labelText: 'Layout name',
+                labelText: l10n.settingsLayoutName,
                 hintText: _isSubLayout
-                    ? 'e.g. _Lyrics Drawer'
-                    : 'e.g. Desk Studio',
+                    ? l10n.wsSubLayoutHintExample
+                    : l10n.wsLayoutHintExample,
                 filled: true,
                 fillColor: c.bg,
                 border: OutlineInputBorder(
@@ -7101,12 +7185,12 @@ class _SaveLayoutAsDialogState extends State<_SaveLayoutAsDialog> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              title: const Text(
-                'Sub-layout (_)',
-                style: TextStyle(fontSize: 13),
+              title: Text(
+                l10n.wsSubLayoutToggle,
+                style: const TextStyle(fontSize: 13),
               ),
               subtitle: Text(
-                'Prefix with "_" to group as a helper layout for Layout Buttons',
+                l10n.wsSubLayoutToggleSubtitle,
                 style: TextStyle(fontSize: 11, color: c.dim),
               ),
               value: _isSubLayout,
@@ -7118,11 +7202,11 @@ class _SaveLayoutAsDialogState extends State<_SaveLayoutAsDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('Save As'),
+          child: Text(l10n.wsSaveAsButton),
         ),
       ],
     );

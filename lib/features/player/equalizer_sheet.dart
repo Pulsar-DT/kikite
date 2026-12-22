@@ -38,10 +38,10 @@ String _formatBandDb(double db) {
   return rounded > 0 ? '+$text' : text;
 }
 
-String _formatBalance(double balance) {
-  if (balance.abs() < 0.02) return 'Center';
+String _formatBalance(AppLocalizations l10n, double balance) {
+  if (balance.abs() < 0.02) return l10n.plrBalanceCenter;
   final pct = (balance.abs() * 100).round();
-  return balance < 0 ? 'L $pct%' : 'R $pct%';
+  return balance < 0 ? l10n.plrBalanceLeft(pct) : l10n.plrBalanceRight(pct);
 }
 
 String _formatSemitones(double semitones) {
@@ -232,8 +232,13 @@ class EqualizerEditorPanel extends StatelessWidget {
                     ),
                     Text(
                       config.enabled
-                          ? 'Active · $currentPreset${config.preampDb.abs() >= 0.05 ? ' · Preamp ${_formatSignedDb(config.preampDb)}' : ''}'
-                          : 'Off · 10-band EQ & preamp',
+                          ? (config.preampDb.abs() >= 0.05
+                                ? context.l10n.plrEqActivePresetWithPreamp(
+                                    currentPreset,
+                                    _formatSignedDb(config.preampDb),
+                                  )
+                                : context.l10n.plrEqActivePreset(currentPreset))
+                          : context.l10n.plrEqOffSummary,
                       style: TextStyle(color: c.dim, fontSize: 12),
                     ),
                   ],
@@ -356,7 +361,8 @@ class EqualizerEditorPanel extends StatelessWidget {
                       onDeleteCustomPreset(preset.name);
                     },
                     deleteIcon: const Icon(LucideIcons.x, size: 14),
-                    deleteButtonTooltipMessage: 'Delete preset "${preset.name}"',
+                    deleteButtonTooltipMessage: context.l10n
+                        .plrEqDeletePresetTooltip(preset.name),
                   ),
               ],
             ),
@@ -587,8 +593,8 @@ class AudioDspControlsPanel extends StatelessWidget {
               icon: LucideIcons.fastForward,
               title: context.l10n.eqSkipSilence,
               subtitle: isDesktop
-                  ? 'Trims long silent passages below -45 dB'
-                  : 'Automatically skips silent passages during playback',
+                  ? context.l10n.plrEqSkipSilenceSubtitleActive
+                  : context.l10n.plrEqSkipSilenceSubtitleInactive,
               value: dspConfig.skipSilence,
               onChanged: onSkipSilenceChanged,
             ),
@@ -622,7 +628,7 @@ class AudioDspControlsPanel extends StatelessWidget {
                 ),
                 const Spacer(),
                 Text(
-                  _formatBalance(dspConfig.stereoBalance),
+                  _formatBalance(context.l10n, dspConfig.stereoBalance),
                   style: TextStyle(
                     color: dspConfig.stereoBalance.abs() >= 0.02
                         ? c.accent
@@ -658,7 +664,7 @@ class AudioDspControlsPanel extends StatelessWidget {
               min: -1.0,
               max: 1.0,
               divisions: 40,
-              label: _formatBalance(dspConfig.stereoBalance),
+              label: _formatBalance(context.l10n, dspConfig.stereoBalance),
               onChanged: onStereoBalanceChanged,
             ),
           ],
@@ -825,7 +831,7 @@ class _SaveEqualizerPresetDialogState
         autofocus: true,
         maxLength: 36,
         decoration: InputDecoration(
-          hintText: 'e.g., Studio Headphones',
+          hintText: context.l10n.plrEqPresetNameHint,
           helperText: context.l10n.eqSavePresetSubtitle,
         ),
         onSubmitted: (v) {

@@ -63,14 +63,14 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
       ref.invalidate(trackLyricsProvider(widget.trackId));
       setState(() {
         _refetching = false;
-        _statusMsg = 'Lyrics re-fetched from server.';
+        _statusMsg = context.l10n.plrLyricsRefetchedFromServer;
         _statusIsError = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _refetching = false;
-        _statusMsg = 'Re-fetch failed: $e';
+        _statusMsg = context.l10n.plrRefetchFailed('$e');
         _statusIsError = true;
       });
     }
@@ -271,7 +271,7 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
             if (!canEditLyrics) ...[
               const SizedBox(height: 6),
               Text(
-                'Synced Lyrics Editor requires an Onzoku server or Local Folders mode.',
+                context.l10n.plrLyricsEditorServerRequired,
                 style: TextStyle(fontSize: 11.5, color: c.dim),
               ),
             ],
@@ -286,7 +286,11 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(LucideIcons.refreshCw, size: 14),
-                label: Text(_refetching ? 'Re-fetching...' : 'Re-fetch lyrics'),
+                label: Text(
+                  _refetching
+                      ? context.l10n.plrRefetching
+                      : context.l10n.plrRefetchLyrics,
+                ),
               ),
             ],
             if (_statusMsg != null) ...[
@@ -502,16 +506,22 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         ),
       ],
     );
-    if (!mounted || selected == null) return;
+    if (!mounted || !context.mounted || selected == null) return;
     if (selected == 'copy_line') {
-      await _copyToClipboard(lineText, confirmation: 'Lyric line copied');
+      await _copyToClipboard(
+        lineText,
+        confirmation: context.l10n.plrLyricLineCopied,
+      );
     } else if (selected == 'copy_quote') {
       final quote = formatLyricQuote(
         lineText,
         title: track.title,
         artist: track.formattedArtist,
       );
-      await _copyToClipboard(quote, confirmation: 'Lyric quote copied');
+      await _copyToClipboard(
+        quote,
+        confirmation: context.l10n.plrLyricQuoteCopied,
+      );
     }
   }
 
@@ -764,7 +774,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('Re-fetch failed: $e')),
+          SnackBar(content: Text(context.l10n.plrRefetchFailed('$e'))),
         );
       }
     } finally {
@@ -941,7 +951,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                     context,
                     spotlightText: prep.instrumental
                         ? '♪ ${context.l10n.lyricsInstrumental}'
-                        : 'No lyrics',
+                        : context.l10n.plrNoLyricsShort,
                     captionText: prep.instrumental ? '♪' : null,
                   );
                 }
@@ -1393,7 +1403,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         if (isCompactStyle) {
           return _buildCompactStatus(
             context,
-            spotlightText: 'No lyrics',
+            spotlightText: context.l10n.plrNoLyricsShort,
             captionText: null,
           );
         }
@@ -1439,14 +1449,14 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           if (isCompactStyle) {
             return _buildCompactStatus(
               context,
-              spotlightText: 'No lyrics',
+              spotlightText: context.l10n.plrNoLyricsShort,
               captionText: null,
             );
           }
           return _LyricsEmptyState(
             icon: LucideIcons.micOff,
             title: context.l10n.lyricsNoneFound,
-            subtitle: 'Neither local tags nor lyric providers returned text.',
+            subtitle: context.l10n.plrLyricsEmptySourcesHint,
             onRefetch: onRefetch,
             refetching: _refetchingLyrics,
             refetchArmed: _refetchConfirmArmed,
@@ -1466,14 +1476,14 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           if (isCompactStyle) {
             return _buildCompactStatus(
               context,
-              spotlightText: 'No lyrics',
+              spotlightText: context.l10n.plrNoLyricsShort,
               captionText: null,
             );
           }
           return _LyricsEmptyState(
             icon: LucideIcons.micOff,
             title: context.l10n.lyricsNoneFound,
-            subtitle: 'Neither local tags nor lyric providers returned text.',
+            subtitle: context.l10n.plrLyricsEmptySourcesHint,
             onRefetch: onRefetch,
             refetching: _refetchingLyrics,
             refetchArmed: _refetchConfirmArmed,
@@ -1524,14 +1534,14 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           if (isCompactStyle) {
             return _buildCompactStatus(
               context,
-              spotlightText: 'No lyrics',
+              spotlightText: context.l10n.plrNoLyricsShort,
               captionText: null,
             );
           }
           return _LyricsEmptyState(
             icon: LucideIcons.micOff,
-            title: 'No lyrics lines',
-            subtitle: 'Empty lyrics payload returned by server.',
+            title: context.l10n.plrNoLyricsLines,
+            subtitle: context.l10n.plrEmptyLyricsPayload,
             onRefetch: onRefetch,
             refetching: _refetchingLyrics,
             refetchArmed: _refetchConfirmArmed,
@@ -1554,11 +1564,20 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           _centerLine(snap.focusIndex);
         }
 
-        final sourceLabel = _prettyLyricsSource(entry.source);
+        final sourceLabel = _prettyLyricsSource(context.l10n, entry.source);
         final (syncLabel, syncIcon) = switch (prep.mode) {
-          LyricsMode.word => ('Word-synced', LucideIcons.sparkles),
-          LyricsMode.line => ('Line-synced', LucideIcons.captions),
-          LyricsMode.unsynced => ('Unsynced', LucideIcons.alignLeft),
+          LyricsMode.word => (
+            context.l10n.plrLyricsModeWordSynced,
+            LucideIcons.sparkles,
+          ),
+          LyricsMode.line => (
+            context.l10n.plrLyricsModeLineSynced,
+            LucideIcons.captions,
+          ),
+          LyricsMode.unsynced => (
+            context.l10n.plrLyricsModeUnsynced,
+            LucideIcons.alignLeft,
+          ),
           LyricsMode.none => ('', LucideIcons.alignLeft),
         };
         final effectiveAlign = widget.textAlign ?? TextAlign.left;
@@ -1634,8 +1653,8 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                               if (prep.hasBilingualLines) ...[
                                 Tooltip(
                                   message: _showSecondaryLines
-                                      ? 'Hide translations'
-                                      : 'Show translations',
+                                      ? context.l10n.plrHideTranslations
+                                      : context.l10n.plrShowTranslations,
                                   child: InkWell(
                                     key: const Key('lyrics-bilingual-toggle'),
                                     borderRadius: BorderRadius.circular(999),
@@ -1701,7 +1720,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                                 const SizedBox(width: 6),
                               ],
                               Tooltip(
-                                message: 'Copy lyrics',
+                                message: context.l10n.plrCopyLyrics,
                                 child: InkWell(
                                   key: const Key('lyrics-copy-all-button'),
                                   borderRadius: BorderRadius.circular(999),
@@ -1711,8 +1730,9 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                                         prep,
                                         includeSecondary: _showSecondaryLines,
                                       ),
-                                      confirmation:
-                                          'Lyrics copied to clipboard',
+                                      confirmation: context
+                                          .l10n
+                                          .plrLyricsCopiedToClipboard,
                                     ),
                                   ),
                                   child: Container(
@@ -1803,7 +1823,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                       children: [
                         if (sourceLabel.isNotEmpty)
                           Text(
-                            'Provided by $sourceLabel',
+                            context.l10n.plrProvidedBySource(sourceLabel),
                             style: TextStyle(
                               fontSize: footerFontSize.clamp(12.0, 22.0),
                               fontWeight: FontWeight.w500,
@@ -1860,10 +1880,10 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                                     const SizedBox(width: 5),
                                     Text(
                                       _refetchingLyrics
-                                          ? 'Re-fetching...'
+                                          ? context.l10n.plrRefetching
                                           : _refetchConfirmArmed
-                                          ? 'Tap again to re-fetch'
-                                          : 'Re-fetch',
+                                          ? context.l10n.plrTapAgainToRefetch
+                                          : context.l10n.plrRefetchShort,
                                       style: TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: _refetchConfirmArmed
@@ -1879,7 +1899,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                               ),
                             ),
                           Tooltip(
-                            message: 'Edit synced lyrics',
+                            message: context.l10n.plrEditSyncedLyrics,
                             child: InkWell(
                               key: const Key('lyrics-inline-edit-button'),
                               borderRadius: BorderRadius.circular(999),
@@ -2215,7 +2235,7 @@ double _lyricFontSize(
   return isBg ? mainFont * 0.67 : mainFont;
 }
 
-String _prettyLyricsSource(String raw) {
+String _prettyLyricsSource(AppLocalizations l10n, String raw) {
   final s = raw.trim();
   if (s.isEmpty) return '';
   if (s == 'lrc.red') return 'LRC.Red';
@@ -2226,12 +2246,12 @@ String _prettyLyricsSource(String raw) {
       s.startsWith('sidecar-') ||
       s == 'stored:sidecar' ||
       s.startsWith('stored:sidecar:')) {
-    return 'Local lyrics file';
+    return l10n.plrLocalLyricsFile;
   }
   if (s == 'embedded' ||
       s == 'stored:embedded' ||
       s.startsWith('stored:')) {
-    return 'Embedded tags';
+    return l10n.plrEmbeddedTags;
   }
   return s;
 }
@@ -2641,10 +2661,10 @@ class _LyricsEmptyState extends StatelessWidget {
                           : const Icon(LucideIcons.refreshCw, size: 15),
                       label: Text(
                         refetching
-                            ? 'Re-fetching...'
+                            ? context.l10n.plrRefetching
                             : refetchArmed
-                            ? 'Tap again to re-fetch'
-                            : 'Re-fetch lyrics',
+                            ? context.l10n.plrTapAgainToRefetch
+                            : context.l10n.plrRefetchLyrics,
                       ),
                     ),
                   if (onEdit != null)

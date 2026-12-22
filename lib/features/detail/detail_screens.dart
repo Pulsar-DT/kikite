@@ -51,6 +51,13 @@ final class AlbumDiscHeaderItem extends AlbumTrackListItem {
     final trimmed = title.trim();
     return trimmed.isNotEmpty ? 'Disc $discNumber — $trimmed' : 'Disc $discNumber';
   }
+
+  String localizedLabel(BuildContext context) {
+    final trimmed = title.trim();
+    return trimmed.isNotEmpty
+        ? context.l10n.brwDiscTitle(discNumber, trimmed)
+        : context.l10n.brwDiscNumber(discNumber);
+  }
 }
 
 /// Track row pointing to [songIndex] in `album.songs`.
@@ -152,7 +159,7 @@ void syncDetailAmbience(
 
 Future<bool> _confirmRemoveContainerDownload(
   BuildContext context, {
-  required String kindLabel,
+  required bool isPlaylist,
   required String title,
 }) async {
   final c = context.colors;
@@ -160,10 +167,12 @@ Future<bool> _confirmRemoveContainerDownload(
     context: context,
     builder: (ctx) => AlertDialog(
       backgroundColor: c.elevated,
-      title: Text('Remove downloaded $kindLabel?'),
-      content: Text(
-        'Remove offline downloads for "$title" from this device?',
+      title: Text(
+        isPlaylist
+            ? ctx.l10n.brwRemoveDownloadedPlaylistTitle
+            : ctx.l10n.brwRemoveDownloadedAlbumTitle,
       ),
+      content: Text(ctx.l10n.brwRemoveOfflineDownloadsBody(title)),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(false),
@@ -248,7 +257,7 @@ class TrackTableHeader extends StatelessWidget {
               ),
               Expanded(
                 child: Text(
-                  'TITLE',
+                  context.l10n.librarySortTitle.toUpperCase(),
                   style: TextStyle(
                     color: headerColor,
                     fontSize: 11,
@@ -351,7 +360,7 @@ class _DetailTrackFilterBar extends StatelessWidget {
           if (isFiltering) ...[
             const SizedBox(width: 10),
             Text(
-              '$filteredCount of $totalCount',
+              context.l10n.brwFilteredOfTotal(filteredCount, totalCount),
               style: TextStyle(color: c.dim, fontSize: 12),
             ),
           ],
@@ -489,7 +498,9 @@ class ActionPills extends StatelessWidget {
             width: 48,
             height: 42,
             child: Tooltip(
-              message: isDownloaded ? 'Remove download' : 'Download for offline',
+              message: isDownloaded
+                  ? context.l10n.brwRemoveDownload
+                  : context.l10n.brwDownloadForOffline,
               child: OutlinedButton(
                 onPressed: _haptic(onDownload, medium: isDownloaded),
                 style: secondaryIconStyle,
@@ -573,7 +584,7 @@ class ActionPills extends StatelessWidget {
             width: 48,
             height: 42,
             child: Tooltip(
-              message: 'Export M3U8',
+              message: context.l10n.brwExportM3u8,
               child: OutlinedButton(
                 onPressed: _haptic(onExportM3U8),
                 style: secondaryIconStyle,
@@ -910,7 +921,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
         final metaParts = <String>[
           if (alb.displayReleaseDate.isNotEmpty) alb.displayReleaseDate,
           if (alb.genre.isNotEmpty) alb.genre,
-          '$count tracks',
+          context.l10n.brwTracksCountPlain(count),
           if (durLabel.isNotEmpty) durLabel,
           if (alb.version.isNotEmpty) alb.version,
         ];
@@ -951,7 +962,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                 if (isAlbumSaved) {
                   final confirmed = await _confirmRemoveContainerDownload(
                     context,
-                    kindLabel: 'album',
+                    isPlaylist: false,
                     title: alb.name,
                   );
                   if (!confirmed || !mounted) return;
@@ -1081,7 +1092,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      item.label,
+                      item.localizedLabel(context),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1111,7 +1122,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
           padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
           child: Center(
             child: Text(
-              'No tracks match "$_filterQuery"',
+              context.l10n.brwNoTracksMatch(_filterQuery),
               style: TextStyle(color: c.dim),
             ),
           ),
@@ -1548,8 +1559,13 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
       SnackBar(
         content: Text(
           totalTracks > 0
-              ? 'Queued $totalTracks ${totalTracks == 1 ? 'track' : 'tracks'} by "${bundle.artist.name}" for offline download'
-              : 'No downloadable tracks found for "${bundle.artist.name}"',
+              ? context.l10n.brwQueuedArtistTracksOffline(
+                  totalTracks,
+                  bundle.artist.name,
+                )
+              : context.l10n.brwNoDownloadableTracksForArtist(
+                  bundle.artist.name,
+                ),
         ),
       ),
     );
@@ -1692,7 +1708,7 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                             const SizedBox(height: 4),
                             Text(
                               [
-                                '$releaseCount releases',
+                                context.l10n.brwReleasesCount(releaseCount),
                                 if (art.disambiguation.isNotEmpty)
                                   art.disambiguation,
                               ].join(' · '),
@@ -1748,14 +1764,14 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                         : null,
                     metaPills: [
                       _MetaPill(
-                        label:
-                            '$releaseCount ${releaseCount == 1 ? 'release' : 'releases'}',
+                        label: context.l10n.brwReleaseCountPlural(releaseCount),
                         icon: LucideIcons.disc3,
                       ),
                       if (bundle.topSongs.isNotEmpty)
                         _MetaPill(
-                          label:
-                              '${bundle.topSongs.length} top ${bundle.topSongs.length == 1 ? 'song' : 'songs'}',
+                          label: context.l10n.brwTopSongsCount(
+                            bundle.topSongs.length,
+                          ),
                           icon: LucideIcons.music,
                         ),
                     ],
@@ -1816,8 +1832,10 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                           ),
                           label: Text(
                             _showAllTopSongs
-                                ? 'Show less'
-                                : 'Show all (${bundle.topSongs.length})',
+                                ? context.l10n.brwShowLess
+                                : context.l10n.brwShowAllCount(
+                                    bundle.topSongs.length,
+                                  ),
                           ),
                         ),
                       ),
@@ -2056,7 +2074,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Removed ${sortedDesc.length} ${sortedDesc.length == 1 ? 'track' : 'tracks'} from playlist',
+              context.l10n.brwRemovedTracksFromPlaylist(sortedDesc.length),
             ),
           ),
         );
@@ -2068,7 +2086,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         _removing = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to remove tracks: $e')),
+        SnackBar(
+          content: Text(context.l10n.brwFailedRemoveTracks(e.toString())),
+        ),
       );
     }
   }
@@ -2111,7 +2131,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Failed to restore "${removed.title}": $e'),
+          content: Text(
+            context.l10n.brwFailedRestoreTrack(removed.title, e.toString()),
+          ),
         ),
       );
     }
@@ -2157,7 +2179,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         messenger.hideCurrentSnackBar();
         messenger.showSnackBar(
           SnackBar(
-            content: Text('Removed "${removed.title}" from playlist'),
+            content: Text(
+              context.l10n.brwRemovedTrackFromPlaylist(removed.title),
+            ),
             action: SnackBarAction(
               label: context.l10n.detailUndo,
               onPressed: () => unawaited(
@@ -2175,7 +2199,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Failed to remove "${removed.title}": $e'),
+          content: Text(
+            context.l10n.brwFailedRemoveTrack(removed.title, e.toString()),
+          ),
         ),
       );
     }
@@ -2233,7 +2259,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Failed to reorder playlist: $e'),
+          content: Text(context.l10n.brwFailedReorderPlaylist(e.toString())),
         ),
       );
     }
@@ -2265,8 +2291,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       if (isDesktop) {
         final loc = await getSaveLocation(
           suggestedName: filename,
-          acceptedTypeGroups: const [
-            XTypeGroup(label: 'M3U8 Playlists', extensions: ['m3u8', 'm3u']),
+          acceptedTypeGroups: [
+            XTypeGroup(
+              label: context.l10n.brwM3u8PlaylistsFileType,
+              extensions: const ['m3u8', 'm3u'],
+            ),
           ],
         );
         if (loc == null) return;
@@ -2277,7 +2306,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         ).saveTo(loc.path);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Exported "$filename" to ${loc.path}')),
+            SnackBar(
+              content: Text(
+                context.l10n.brwExportedFileToPath(filename, loc.path),
+              ),
+            ),
           );
         }
         return;
@@ -2312,7 +2345,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Copied M3U8 export for "${pl.name}" to clipboard',
+              context.l10n.brwCopiedM3u8ToClipboard(pl.name),
             ),
           ),
         );
@@ -2320,7 +2353,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to export M3U8: $e')),
+          SnackBar(content: Text(context.l10n.brwFailedExportM3u8(e.toString()))),
         );
       }
     }
@@ -2387,7 +2420,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 if (isPlaylistSaved) {
                   final confirmed = await _confirmRemoveContainerDownload(
                     context,
-                    kindLabel: 'playlist',
+                    isPlaylist: true,
                     title: pl.name,
                   );
                   if (!confirmed || !mounted) return;
@@ -2578,7 +2611,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
           padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXl),
           child: Center(
             child: Text(
-              'No tracks match "$_filterQuery"',
+              context.l10n.brwNoTracksMatch(_filterQuery),
               style: TextStyle(color: c.dim),
             ),
           ),
@@ -2797,18 +2830,22 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                                     children: [
                                       if (pl.owner.isNotEmpty)
                                         _MetaPill(
-                                          label: 'by ${pl.owner}',
+                                          label: context.l10n.brwByOwner(
+                                            pl.owner,
+                                          ),
                                           icon: LucideIcons.user,
                                         ),
                                       _MetaPill(
-                                        label: pl.public ? 'Public' : 'Private',
+                                        label: pl.public
+                                            ? context.l10n.brwPublicLabel
+                                            : context.l10n.uploadPrivate,
                                         icon: pl.public
                                             ? LucideIcons.globe
                                             : LucideIcons.lock,
                                       ),
                                       if (isSmartPlaylist)
-                                        const _MetaPill(
-                                          label: 'Smart',
+                                        _MetaPill(
+                                          label: context.l10n.brwSmartBadge,
                                           icon: LucideIcons.sparkles,
                                         ),
                                     ],
@@ -2924,13 +2961,21 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 width < 380 ? AppTokens.spaceMd : AppTokens.spaceLg;
             final heroMetaPills = <Widget>[
               if (pl.owner.isNotEmpty)
-                _MetaPill(label: 'by ${pl.owner}', icon: LucideIcons.user),
+                _MetaPill(
+                  label: context.l10n.brwByOwner(pl.owner),
+                  icon: LucideIcons.user,
+                ),
               _MetaPill(
-                label: pl.public ? 'Public' : 'Private',
+                label: pl.public
+                    ? context.l10n.brwPublicLabel
+                    : context.l10n.uploadPrivate,
                 icon: pl.public ? LucideIcons.globe : LucideIcons.lock,
               ),
               if (isSmartPlaylist)
-                const _MetaPill(label: 'Smart', icon: LucideIcons.sparkles),
+                _MetaPill(
+                  label: context.l10n.brwSmartBadge,
+                  icon: LucideIcons.sparkles,
+                ),
               _MetaPill(
                 label: context.l10n.trackCountLabel(count),
                 icon: LucideIcons.music,
@@ -3423,7 +3468,7 @@ class _QuickPickDetailScreenState extends ConsumerState<QuickPickDetailScreen> {
         return const SkeletonTrackList();
       }
       return NetworkErrorView(
-        message: 'Quick pick "${widget.pickId}" is not available.',
+        message: context.l10n.brwQuickPickNotAvailable(widget.pickId),
         onRetry: () => ref.invalidate(quickPicksProvider),
         onBrowseDownloads: () => context.go('/downloads'),
       );
@@ -3513,7 +3558,7 @@ class _QuickPickDetailScreenState extends ConsumerState<QuickPickDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'QUICK PICK · INSTANT MIX',
+                          context.l10n.brwQuickPickInstantMixBadge,
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
@@ -3534,7 +3579,7 @@ class _QuickPickDetailScreenState extends ConsumerState<QuickPickDetailScreen> {
                         const SizedBox(height: 4),
                         Text(
                           [
-                            '${tracks.length} tracks',
+                            context.l10n.brwTracksCountPlain(tracks.length),
                             if (durLabel.isNotEmpty) durLabel,
                           ].join(' · '),
                           style: TextStyle(color: c.faint, fontSize: 11.5),
@@ -3557,7 +3602,7 @@ class _QuickPickDetailScreenState extends ConsumerState<QuickPickDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'QUICK PICK · INSTANT MIX',
+                      context.l10n.brwQuickPickInstantMixBadge,
                       style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700,

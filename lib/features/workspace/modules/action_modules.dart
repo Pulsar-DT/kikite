@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -30,6 +31,7 @@ class WorkspaceActionBarModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final pb = ref.watch(playbackProvider);
     final eqEnabled = ref.watch(
       settingsProvider.select((s) => s.equalizerConfig.enabled),
@@ -82,6 +84,15 @@ class WorkspaceActionBarModule extends ConsumerWidget {
 
         String resolveLabel(WorkspaceActionItem item) {
           if (item.label != null && item.label!.isNotEmpty) {
+            if (item.actionId == 'layoutSwitch') {
+              final targetId = item.targetLayoutId ?? tile.targetLayoutId;
+              if (targetId == kQueueSubLayoutId && item.label == 'Queue') {
+                return l10n.commonQueue;
+              }
+              if (targetId == kLyricsSubLayoutId && item.label == 'Lyrics') {
+                return l10n.playerLyrics;
+              }
+            }
             return item.label!;
           }
           if (item.actionId == 'layoutSwitch') {
@@ -89,17 +100,21 @@ class WorkspaceActionBarModule extends ConsumerWidget {
             if (targetId == kLayoutSwitchBackTarget) {
               final steps = item.backSteps ?? tile.backSteps;
               return steps <= 0
-                  ? 'Home'
+                  ? l10n.navHome
                   : steps == 1
-                  ? 'Back'
-                  : 'Back $steps';
+                  ? l10n.commonBack
+                  : l10n.wsBackSteps(steps);
             }
-            final name = playerLayoutLabel(targetId, savedPresets: savedPresets);
+            final name = localizedPlayerLayoutLabel(
+              l10n,
+              targetId,
+              savedPresets: savedPresets,
+            );
             return name.startsWith('_') && name.length > 1
                 ? name.substring(1)
                 : name;
           }
-          return workspaceActionShortLabel(item.actionId, pb);
+          return workspaceActionShortLabel(item.actionId, pb, l10n: l10n);
         }
 
         String resolveTooltip(WorkspaceActionItem item, String label) {
@@ -107,12 +122,12 @@ class WorkspaceActionBarModule extends ConsumerWidget {
             final targetId = item.targetLayoutId ?? tile.targetLayoutId;
             if (targetId == kQueueSubLayoutId &&
                 (item.label == null || item.label == 'Queue')) {
-              return 'Queue (${pb.queue.items.length})';
+              return l10n.wsQueueWithCount(pb.queue.items.length);
             }
             return label;
           }
           return item.label ??
-              WorkspaceActionId.fromId(item.actionId)?.label ??
+              WorkspaceActionId.fromId(item.actionId)?.localizedLabel(l10n) ??
               label;
         }
 
@@ -423,6 +438,7 @@ class WorkspaceActionButtonModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final pb = ref.watch(playbackProvider);
     final eqEnabled = ref.watch(
       settingsProvider.select((s) => s.equalizerConfig.enabled),
@@ -448,12 +464,13 @@ class WorkspaceActionButtonModule extends ConsumerWidget {
     if (actionId == 'layoutSwitch') {
       if (targetLayoutId == kLayoutSwitchBackTarget) {
         defaultLabel = tile.backSteps <= 0
-            ? 'Home'
+            ? l10n.navHome
             : tile.backSteps == 1
-            ? 'Back'
-            : 'Back ${tile.backSteps}';
+            ? l10n.commonBack
+            : l10n.wsBackSteps(tile.backSteps);
       } else {
-        final rawName = playerLayoutLabel(
+        final rawName = localizedPlayerLayoutLabel(
+          l10n,
           targetLayoutId,
           savedPresets: savedPresets,
         );
@@ -462,12 +479,12 @@ class WorkspaceActionButtonModule extends ConsumerWidget {
             : rawName;
       }
     } else {
-      defaultLabel = workspaceActionShortLabel(actionId, pb);
+      defaultLabel = workspaceActionShortLabel(actionId, pb, l10n: l10n);
     }
     final label = tile.resolvedActionLabel ?? defaultLabel;
     final tooltip = actionId == 'layoutSwitch'
         ? label
-        : (WorkspaceActionId.fromId(actionId)?.label ?? label);
+        : (WorkspaceActionId.fromId(actionId)?.localizedLabel(l10n) ?? label);
     final style = tile.actionButtonStyle;
 
     return LayoutBuilder(
@@ -653,6 +670,7 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final pb = ref.watch(playbackProvider);
     final track = pb.currentTrack;
     final isStarred = track?.starred.isNotEmpty == true;
@@ -667,7 +685,7 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
             icon: isStarred
                 ? Icons.favorite_rounded
                 : Icons.favorite_border_rounded,
-            label: isStarred ? 'Liked' : 'Like',
+            label: isStarred ? l10n.wsQuickChipLiked : l10n.wsActionShortLike,
             active: isStarred,
             onTap: track == null
                 ? null
@@ -677,7 +695,7 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
           ),
           (
             icon: LucideIcons.listPlus,
-            label: 'Add to Playlist',
+            label: l10n.wsActionAddToPlaylist,
             active: false,
             onTap: track == null
                 ? null
@@ -692,7 +710,7 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
           if (track != null && track.albumId.isNotEmpty)
             (
               icon: LucideIcons.disc3,
-              label: 'Album',
+              label: l10n.librarySortAlbum,
               active: false,
               onTap: () {
                 AppHaptics.selection();
@@ -703,7 +721,7 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
           if (artistNav != null && artistNav.id.isNotEmpty)
             (
               icon: LucideIcons.user,
-              label: 'Artist',
+              label: l10n.librarySortArtist,
               active: false,
               onTap: () {
                 AppHaptics.selection();
@@ -713,7 +731,7 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
             ),
           (
             icon: LucideIcons.share2,
-            label: 'Share',
+            label: l10n.commonShare,
             active: false,
             onTap: track == null
                 ? null
@@ -727,7 +745,7 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
           ),
           (
             icon: LucideIcons.timer,
-            label: 'Sleep Timer',
+            label: l10n.wsActionSleepTimer,
             active: false,
             onTap: () => unawaited(
               executeWorkspaceAction(
@@ -741,7 +759,7 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
             icon: LucideIcons.gauge,
             label: speedActive
                 ? '${pb.playbackSpeed.toStringAsFixed(2)}×'
-                : 'Speed',
+                : l10n.wsSpeed,
             active: speedActive,
             onTap: () => unawaited(
               executeWorkspaceAction(
@@ -832,17 +850,22 @@ class WorkspaceLayoutSwitchModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final savedPresets = ref.watch(
       workspaceLayoutProvider.select((s) => s.savedPresets),
     );
     final targetId = tile.targetLayoutId;
     final defaultLabel = targetId == kLayoutSwitchBackTarget
         ? (tile.backSteps <= 0
-              ? 'Home'
+              ? l10n.navHome
               : tile.backSteps == 1
-              ? 'Back'
-              : 'Back ${tile.backSteps}')
-        : playerLayoutLabel(targetId, savedPresets: savedPresets);
+              ? l10n.commonBack
+              : l10n.wsBackSteps(tile.backSteps))
+        : localizedPlayerLayoutLabel(
+            l10n,
+            targetId,
+            savedPresets: savedPresets,
+          );
     final label = tile.buttonLabel.isNotEmpty ? tile.buttonLabel : defaultLabel;
     final icon =
         workspaceIconForKey(tile.customIcon) ??

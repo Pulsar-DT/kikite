@@ -139,11 +139,16 @@ Future<_DuplicateAction> _showDuplicateTracksDialog(
   required bool hasUniqueRemaining,
 }) async {
   final c = context.colors;
+  final l10n = context.l10n;
   final message = duplicateCount == totalIncoming
       ? (duplicateCount == 1
-            ? 'This track is already in "$playlistName".'
-            : 'All $duplicateCount tracks are already in "$playlistName".')
-      : '$duplicateCount of $totalIncoming tracks are already in "$playlistName".';
+            ? l10n.brwTrackAlreadyInPlaylist(playlistName)
+            : l10n.brwAllTracksAlreadyInPlaylist(duplicateCount, playlistName))
+      : l10n.brwSomeTracksAlreadyInPlaylist(
+          duplicateCount,
+          totalIncoming,
+          playlistName,
+        );
   final choice = await showDialog<_DuplicateAction>(
     context: context,
     builder: (dlgCtx) => AlertDialog(
@@ -159,7 +164,7 @@ Future<_DuplicateAction> _showDuplicateTracksDialog(
           OutlinedButton(
             onPressed: () =>
                 Navigator.of(dlgCtx).pop(_DuplicateAction.skipDuplicates),
-            child: const Text('Skip Duplicates'),
+            child: Text(dlgCtx.l10n.brwSkipDuplicates),
           ),
         FilledButton(
           onPressed: () => Navigator.of(dlgCtx).pop(_DuplicateAction.addAnyway),
@@ -201,16 +206,16 @@ Future<bool> removePlaylistDuplicatesAction(
     final n = duplicateIndexes.length;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          'Removed $n duplicate ${n == 1 ? 'track' : 'tracks'} from "${playlist.name}"',
-        ),
+        content: Text(context.l10n.brwRemovedDuplicateTracks(n, playlist.name)),
       ),
     );
     return true;
   } on SubsonicException catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to remove duplicates: ${e.message}')),
+        SnackBar(
+          content: Text(context.l10n.brwFailedRemoveDuplicates(e.message)),
+        ),
       );
     }
     return false;
@@ -227,7 +232,7 @@ Future<bool> showSortPlaylistDialog(
   if (entries.length < 2) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Need at least 2 tracks to sort')),
+        SnackBar(content: Text(context.l10n.brwNeedAtLeastTwoTracksToSort)),
       );
     }
     return false;
@@ -253,10 +258,18 @@ Future<bool> showSortPlaylistDialog(
     );
     if (!context.mounted) return true;
     invalidatePlaylistCaches(ref, playlistId: playlist.id);
+    final l10n = context.l10n;
+    final fieldLabel = _playlistSortFieldLabel(l10n, picked.field);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Sorted "${playlist.name}" by ${picked.field.label} (${picked.ascending ? 'A–Z / Low–High' : 'Z–A / High–Low'})',
+          l10n.brwSortedPlaylistBy(
+            playlist.name,
+            fieldLabel,
+            picked.ascending
+                ? l10n.brwOrderAscendingHint
+                : l10n.brwOrderDescendingHint,
+          ),
         ),
       ),
     );
@@ -264,12 +277,24 @@ Future<bool> showSortPlaylistDialog(
   } on SubsonicException catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to sort playlist: ${e.message}')),
+        SnackBar(content: Text(context.l10n.brwFailedSortPlaylist(e.message))),
       );
     }
     return false;
   }
 }
+
+String _playlistSortFieldLabel(
+  AppLocalizations l10n,
+  PlaylistSortField field,
+) => switch (field) {
+  PlaylistSortField.title => l10n.librarySortTitle,
+  PlaylistSortField.artist => l10n.librarySortArtist,
+  PlaylistSortField.album => l10n.librarySortAlbum,
+  PlaylistSortField.year => l10n.librarySortYear,
+  PlaylistSortField.rating => l10n.brwSortFieldRating,
+  PlaylistSortField.duration => l10n.trackInfoDuration,
+};
 
 class _SortPlaylistDialog extends StatefulWidget {
   const _SortPlaylistDialog();
@@ -282,23 +307,13 @@ class _SortPlaylistDialogState extends State<_SortPlaylistDialog> {
   PlaylistSortField _field = PlaylistSortField.title;
   bool _ascending = true;
 
-  String _fieldLabel(AppLocalizations l10n, PlaylistSortField field) =>
-      switch (field) {
-        PlaylistSortField.title => l10n.librarySortTitle,
-        PlaylistSortField.artist => l10n.librarySortArtist,
-        PlaylistSortField.album => l10n.librarySortAlbum,
-        PlaylistSortField.year => l10n.librarySortYear,
-        PlaylistSortField.rating => field.label,
-        PlaylistSortField.duration => l10n.trackInfoDuration,
-      };
-
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Sort & Save Order'),
+      title: Text(l10n.brwSortAndSaveOrderTitle),
       content: SizedBox(
         width: 340,
         child: Column(
@@ -310,7 +325,10 @@ class _SortPlaylistDialogState extends State<_SortPlaylistDialog> {
               decoration: InputDecoration(labelText: l10n.librarySortBy),
               items: [
                 for (final f in PlaylistSortField.values)
-                  DropdownMenuItem(value: f, child: Text(_fieldLabel(l10n, f))),
+                  DropdownMenuItem(
+                    value: f,
+                    child: Text(_playlistSortFieldLabel(l10n, f)),
+                  ),
               ],
               onChanged: (v) {
                 if (v != null) setState(() => _field = v);
@@ -344,7 +362,7 @@ class _SortPlaylistDialogState extends State<_SortPlaylistDialog> {
           onPressed: () => Navigator.of(context).pop(
             (field: _field, ascending: _ascending),
           ),
-          child: const Text('Sort & Save'),
+          child: Text(l10n.brwSortAndSave),
         ),
       ],
     );
@@ -362,13 +380,12 @@ Future<Playlist?> showClonePlaylistDialog(
     context: context,
     builder: (dlgCtx) => _PlaylistFormDialog(
       title: dlgCtx.l10n.playlistClone,
-      confirmLabel: 'Clone',
-      initialName: '${playlist.name} (Copy)',
+      confirmLabel: dlgCtx.l10n.brwClone,
+      initialName: dlgCtx.l10n.brwPlaylistCopyName(playlist.name),
       initialComment: playlist.comment,
       initialPublic: playlist.public,
       showDescription: true,
-      subtitle:
-          'Copies ${entries.length} ${entries.length == 1 ? 'track' : 'tracks'}',
+      subtitle: dlgCtx.l10n.brwCopiesTrackCount(entries.length),
     ),
   );
   if (result == null || result.name.isEmpty || !context.mounted) return null;
@@ -390,13 +407,15 @@ Future<Playlist?> showClonePlaylistDialog(
     if (!context.mounted) return created;
     invalidatePlaylistCaches(ref);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Cloned playlist as "${result.name}"')),
+      SnackBar(content: Text(context.l10n.brwClonedPlaylistAs(result.name))),
     );
     return created;
   } on SubsonicException catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to clone playlist: ${e.message}')),
+        SnackBar(
+          content: Text(context.l10n.brwFailedClonePlaylist(e.message)),
+        ),
       );
     }
     return null;
@@ -418,7 +437,7 @@ Future<Playlist?> showCreatePlaylistDialog(
       title: dlgCtx.l10n.actionCreatePlaylist,
       confirmLabel: dlgCtx.l10n.commonCreate,
       subtitle: initialSongIds.isNotEmpty
-          ? 'Adds ${initialSongIds.length} ${initialSongIds.length == 1 ? 'track' : 'tracks'}'
+          ? dlgCtx.l10n.brwAddsTrackCount(initialSongIds.length)
           : null,
     ),
   );
@@ -442,13 +461,15 @@ Future<Playlist?> showCreatePlaylistDialog(
     if (!context.mounted) return created;
     invalidatePlaylistCaches(ref);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Created playlist "${result.name}"')),
+      SnackBar(content: Text(context.l10n.brwCreatedPlaylist(result.name))),
     );
     return created;
   } on SubsonicException catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to create playlist: ${e.message}')),
+        SnackBar(
+          content: Text(context.l10n.brwFailedCreatePlaylist(e.message)),
+        ),
       );
     }
     return null;
@@ -475,7 +496,7 @@ Future<void> showAddToPlaylistDialog(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to load playlists: $e')),
+        SnackBar(content: Text(context.l10n.brwFailedLoadPlaylists('$e'))),
       );
     }
     return;
@@ -521,12 +542,18 @@ Future<void> showAddToPlaylistDialog(
       if (!context.mounted) return;
       invalidatePlaylistCaches(ref, playlistId: pl.id);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Added "$itemLabel" to ${pl.name}')),
+        SnackBar(
+          content: Text(
+            context.l10n.brwAddedItemToPlaylist(itemLabel, pl.name),
+          ),
+        ),
       );
     } on SubsonicException catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to add to playlist: ${e.message}')),
+          SnackBar(
+            content: Text(context.l10n.brwFailedAddToPlaylist(e.message)),
+          ),
         );
       }
     }
@@ -567,7 +594,7 @@ Future<void> showAddToPlaylistDialog(
       ),
       ListTile(
         leading: Icon(LucideIcons.plus, size: 18, color: c.accent),
-        title: const Text('New playlist…'),
+        title: Text(sheetCtx.l10n.brwNewPlaylistEllipsis),
         onTap: () => unawaited(createNew(sheetCtx)),
       ),
       if (playlists.isNotEmpty) const Divider(height: 1),
@@ -581,7 +608,7 @@ Future<void> showAddToPlaylistDialog(
               leading: const Icon(LucideIcons.listMusic, size: 18),
               title: Text(pl.name, maxLines: 1, overflow: TextOverflow.ellipsis),
               subtitle: Text(
-                '${pl.songCount} tracks',
+                sheetCtx.l10n.trackCountLabel(pl.songCount),
                 style: TextStyle(color: c.dim, fontSize: 12),
               ),
               onTap: () {
@@ -663,7 +690,9 @@ Future<void> showEditPlaylistDialog(
   } on SubsonicException catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to update playlist: ${e.message}')),
+        SnackBar(
+          content: Text(context.l10n.brwFailedUpdatePlaylist(e.message)),
+        ),
       );
     }
   }
@@ -759,8 +788,8 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
               title: Text(l10n.playlistPublic),
               subtitle: Text(
                 _isPublic
-                    ? 'Visible to other users on this server'
-                    : 'Only visible to you',
+                    ? l10n.brwVisibleToOtherUsers
+                    : l10n.brwOnlyVisibleToYou,
                 style: TextStyle(color: c.dim, fontSize: 12),
               ),
               value: _isPublic,
@@ -802,7 +831,7 @@ Future<bool> confirmDeletePlaylist(
     builder: (dlgCtx) => AlertDialog(
       backgroundColor: c.elevated,
       title: Text(dlgCtx.l10n.playlistDeleteConfirm),
-      content: Text('Delete "${playlist.name}" from the server?'),
+      content: Text(dlgCtx.l10n.brwDeletePlaylistFromServer(playlist.name)),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dlgCtx).pop(false),
@@ -829,7 +858,9 @@ Future<bool> confirmDeletePlaylist(
   } on SubsonicException catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to delete playlist: ${e.message}')),
+        SnackBar(
+          content: Text(context.l10n.brwFailedDeletePlaylist(e.message)),
+        ),
       );
     }
     return false;
@@ -1001,22 +1032,28 @@ class _AddTracksToPlaylistSheetState
       );
       if (!mounted) return;
       invalidatePlaylistCaches(ref, playlistId: widget.playlist.id);
-      final label = ids.length == 1 ? '1 track' : '${ids.length} tracks';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Added $label to "${widget.playlist.name}"')),
+        SnackBar(
+          content: Text(
+            context.l10n.brwAddedTracksToPlaylist(
+              ids.length,
+              widget.playlist.name,
+            ),
+          ),
+        ),
       );
       Navigator.of(context).pop(true);
     } on SubsonicException catch (e) {
       if (!mounted) return;
       setState(() => _submitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to add tracks: ${e.message}')),
+        SnackBar(content: Text(context.l10n.brwFailedAddTracks(e.message))),
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _submitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to add tracks: $e')),
+        SnackBar(content: Text(context.l10n.brwFailedAddTracks('$e'))),
       );
     }
   }
@@ -1042,7 +1079,7 @@ class _AddTracksToPlaylistSheetState
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Add tracks to ${widget.playlist.name}',
+                  l10n.brwAddTracksToPlaylist(widget.playlist.name),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleMedium,
@@ -1069,11 +1106,11 @@ class _AddTracksToPlaylistSheetState
             onChanged: _onQueryChanged,
             decoration: InputDecoration(
               isDense: true,
-              hintText: 'Search songs to add…',
+              hintText: l10n.brwSearchSongsToAddHint,
               prefixIcon: Icon(LucideIcons.search, size: 16, color: c.dim),
               suffixIcon: _searchCtrl.text.isNotEmpty
                   ? IconButton(
-                      tooltip: 'Clear search',
+                      tooltip: l10n.brwClearSearch,
                       onPressed: () {
                         _debounce?.cancel();
                         _searchCtrl.clear();
@@ -1103,14 +1140,14 @@ class _AddTracksToPlaylistSheetState
               : _searchCtrl.text.trim().isEmpty
               ? Center(
                   child: Text(
-                    'Type to search your library for tracks',
+                    l10n.brwTypeToSearchTracks,
                     style: TextStyle(color: c.dim, fontSize: 13),
                   ),
                 )
               : _results.isEmpty
               ? Center(
                   child: Text(
-                    'No tracks found for "${_searchCtrl.text.trim()}"',
+                    l10n.brwNoTracksFoundForQuery(_searchCtrl.text.trim()),
                     style: TextStyle(color: c.dim, fontSize: 13),
                   ),
                 )
@@ -1189,8 +1226,8 @@ class _AddTracksToPlaylistSheetState
             children: [
               Text(
                 _selectedIds.isEmpty
-                    ? 'Select tracks to add'
-                    : '${_selectedIds.length} selected',
+                    ? l10n.brwSelectTracksToAdd
+                    : l10n.brwSelectedCount(_selectedIds.length),
                 style: TextStyle(color: c.dim, fontSize: 12.5),
               ),
               const Spacer(),
@@ -1256,8 +1293,11 @@ Future<void> exportPlaylistM3U8Action(
     if (isDesktop) {
       final loc = await getSaveLocation(
         suggestedName: filename,
-        acceptedTypeGroups: const [
-          XTypeGroup(label: 'M3U8 Playlists', extensions: ['m3u8', 'm3u']),
+        acceptedTypeGroups: [
+          XTypeGroup(
+            label: context.l10n.brwM3u8PlaylistsFileType,
+            extensions: const ['m3u8', 'm3u'],
+          ),
         ],
       );
       if (loc == null) return;
@@ -1268,7 +1308,11 @@ Future<void> exportPlaylistM3U8Action(
       ).saveTo(loc.path);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Exported "$filename" to ${loc.path}')),
+          SnackBar(
+            content: Text(
+              context.l10n.brwExportedFileToPath(filename, loc.path),
+            ),
+          ),
         );
       }
       return;
@@ -1302,14 +1346,14 @@ Future<void> exportPlaylistM3U8Action(
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Copied M3U8 export for "${playlist.name}" to clipboard'),
+          content: Text(context.l10n.brwCopiedM3u8ToClipboard(playlist.name)),
         ),
       );
     }
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to export M3U8: $e')),
+        SnackBar(content: Text(context.l10n.brwFailedExportM3u8('$e'))),
       );
     }
   }
@@ -1342,12 +1386,26 @@ Future<M3UImportResult?> showImportM3U8Dialog(
     );
     if (!context.mounted) return result;
     invalidatePlaylistCaches(ref, playlistId: result.playlist?.id);
-    final plName = result.playlist?.name ?? (draft.name.isNotEmpty ? draft.name : 'Imported Playlist');
+    final plName =
+        result.playlist?.name ??
+        (draft.name.isNotEmpty
+            ? draft.name
+            : context.l10n.brwImportedPlaylistDefault);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Imported "$plName": ${result.matchedCount}/${result.totalEntries} tracks matched'
-          '${result.unmatchedCount > 0 ? ' (${result.unmatchedCount} unmatched)' : ''}',
+          result.unmatchedCount > 0
+              ? context.l10n.brwImportedPlaylistMatchedUnmatched(
+                  plName,
+                  result.matchedCount,
+                  result.totalEntries,
+                  result.unmatchedCount,
+                )
+              : context.l10n.brwImportedPlaylistMatched(
+                  plName,
+                  result.matchedCount,
+                  result.totalEntries,
+                ),
         ),
       ),
     );
@@ -1355,7 +1413,7 @@ Future<M3UImportResult?> showImportM3U8Dialog(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to import M3U8: $e')),
+        SnackBar(content: Text(context.l10n.brwFailedImportM3u8('$e'))),
       );
     }
     return null;
@@ -1397,10 +1455,10 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
   Future<void> _pickFile() async {
     try {
       final file = await openFile(
-        acceptedTypeGroups: const [
+        acceptedTypeGroups: [
           XTypeGroup(
-            label: 'M3U / M3U8 Playlists',
-            extensions: ['m3u8', 'm3u', 'txt'],
+            label: context.l10n.brwM3uPlaylistsFileType,
+            extensions: const ['m3u8', 'm3u', 'txt'],
           ),
         ],
       );
@@ -1417,14 +1475,16 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
         }
       });
     } catch (e) {
-      if (mounted) setState(() => _err = 'Could not read file: $e');
+      if (mounted) {
+        setState(() => _err = context.l10n.brwCouldNotReadFile('$e'));
+      }
     }
   }
 
   void _submit() {
     final content = _contentCtrl.text.trim();
     if (content.isEmpty) {
-      setState(() => _err = 'Choose an M3U8 file or paste playlist entries.');
+      setState(() => _err = context.l10n.brwChooseM3u8OrPaste);
       return;
     }
     Navigator.of(context).pop((
@@ -1447,8 +1507,8 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
           Expanded(
             child: Text(
               widget.targetPlaylist == null
-                  ? 'Import M3U8 Playlist'
-                  : 'Import M3U8 into "${widget.targetPlaylist!.name}"',
+                  ? l10n.brwImportM3u8Title
+                  : l10n.brwImportM3u8IntoTitle(widget.targetPlaylist!.name),
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -1469,7 +1529,7 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
                   OutlinedButton.icon(
                     onPressed: _pickFile,
                     icon: const Icon(LucideIcons.folderOpen, size: 15),
-                    label: const Text('Choose .m3u8 / .m3u file…'),
+                    label: Text(l10n.brwChooseM3u8File),
                   ),
                   if (_fileName != null)
                     Text(
@@ -1482,9 +1542,9 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
               if (widget.targetPlaylist == null) ...[
                 TextField(
                   controller: _nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Playlist name (optional if set in file)',
-                    hintText: 'Imported Playlist',
+                  decoration: InputDecoration(
+                    labelText: l10n.brwPlaylistNameOptionalInFile,
+                    hintText: l10n.brwImportedPlaylistDefault,
                   ),
                 ),
                 const SizedBox(height: AppTokens.spaceSm),
@@ -1510,9 +1570,10 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
                 controller: _contentCtrl,
                 minLines: 5,
                 maxLines: 10,
-                decoration: const InputDecoration(
-                  labelText: 'M3U8 / M3U content',
-                  hintText: '#EXTM3U\n#EXTINF:240,Artist - Title\n/music/track.flac',
+                decoration: InputDecoration(
+                  labelText: l10n.brwM3u8ContentLabel,
+                  hintText:
+                      '#EXTM3U\n#EXTINF:240,Artist - Title\n/music/track.flac',
                   alignLabelWithHint: true,
                 ),
               ),

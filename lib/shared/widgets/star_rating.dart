@@ -9,6 +9,7 @@ import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 
 /// Subtle `[E]` explicit content indicator badge.
 class ExplicitBadge extends StatelessWidget {
@@ -141,8 +142,11 @@ class _StarButton extends StatelessWidget {
       color: filled ? filledColor : emptyColor,
     );
     if (!interactive) return icon;
+    final l10n = context.l10n;
     return Tooltip(
-      message: filled && onTap != null ? 'Set rating $star (tap again to clear)' : 'Rate $star / 5',
+      message: filled && onTap != null
+          ? l10n.miscSetRatingTapAgain(star)
+          : l10n.miscRateOutOfFive(star),
       child: InkWell(
         borderRadius: BorderRadius.circular(size),
         onTap: onTap,
@@ -203,10 +207,13 @@ Future<bool> submitItemRating(
     }
     _invalidateRatingCaches(ref, albumId: albumId, artistId: artistId);
     if (showToast && context.mounted) {
+      final l10n = context.l10n;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
-            clamped == 0 ? 'Cleared rating' : 'Rated $clamped / 5',
+            clamped == 0
+                ? l10n.miscClearedRating
+                : l10n.miscRatedOutOfFive(clamped),
           ),
           duration: const Duration(seconds: 2),
         ),
@@ -216,14 +223,14 @@ Future<bool> submitItemRating(
   } on SubsonicException catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Failed to set rating: ${e.message}')),
+        SnackBar(content: Text(context.l10n.miscFailedToSetRating(e.message))),
       );
     }
     return false;
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Failed to set rating: $e')),
+        SnackBar(content: Text(context.l10n.miscFailedToSetRating('$e'))),
       );
     }
     return false;
@@ -284,10 +291,11 @@ class _RatingDialogState extends State<_RatingDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
       title: Text(
-        'Rate "${widget.title}"',
+        l10n.miscRateItemTitle(widget.title),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
@@ -311,7 +319,7 @@ class _RatingDialogState extends State<_RatingDialog> {
           ),
           const SizedBox(height: 8),
           Text(
-            _rating == 0 ? 'Unrated' : '$_rating of 5 stars',
+            _rating == 0 ? l10n.miscUnrated : l10n.miscStarsOfFive(_rating),
             style: TextStyle(color: c.dim, fontSize: 12),
           ),
         ],
@@ -320,15 +328,15 @@ class _RatingDialogState extends State<_RatingDialog> {
         if (_rating > 0)
           TextButton(
             onPressed: () => Navigator.of(context).pop(0),
-            child: const Text('Clear'),
+            child: Text(l10n.commonClear),
           ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_rating),
-          child: const Text('Save'),
+          child: Text(l10n.commonSave),
         ),
       ],
     );
@@ -408,12 +416,13 @@ Future<bool?> toggleTrackStar(
       artistId: track.artistId.isNotEmpty ? track.artistId : null,
     );
     if (context.mounted) {
+      final l10n = context.l10n;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
             next
-                ? 'Added "${track.title}" to favorites'
-                : 'Removed "${track.title}" from favorites',
+                ? l10n.miscAddedItemToFavorites(track.title)
+                : l10n.miscRemovedItemFromFavorites(track.title),
           ),
           duration: const Duration(seconds: 2),
         ),
@@ -423,7 +432,7 @@ Future<bool?> toggleTrackStar(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not update favorite: $e')),
+        SnackBar(content: Text(context.l10n.miscCouldNotUpdateFavorite('$e'))),
       );
     }
     return null;
@@ -453,12 +462,13 @@ Future<bool?> toggleAlbumStar(
       artistId: album.artistId.isNotEmpty ? album.artistId : null,
     );
     if (context.mounted) {
+      final l10n = context.l10n;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
             next
-                ? 'Added "${album.name}" to favorites'
-                : 'Removed "${album.name}" from favorites',
+                ? l10n.miscAddedItemToFavorites(album.name)
+                : l10n.miscRemovedItemFromFavorites(album.name),
           ),
           duration: const Duration(seconds: 2),
         ),
@@ -468,7 +478,7 @@ Future<bool?> toggleAlbumStar(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not update favorite: $e')),
+        SnackBar(content: Text(context.l10n.miscCouldNotUpdateFavorite('$e'))),
       );
     }
     return null;
@@ -494,12 +504,13 @@ Future<bool?> toggleArtistStar(
     }
     _invalidateStarCaches(ref, artistId: artist.id);
     if (context.mounted) {
+      final l10n = context.l10n;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
             next
-                ? 'Added "${artist.name}" to favorites'
-                : 'Removed "${artist.name}" from favorites',
+                ? l10n.miscAddedItemToFavorites(artist.name)
+                : l10n.miscRemovedItemFromFavorites(artist.name),
           ),
           duration: const Duration(seconds: 2),
         ),
@@ -509,7 +520,7 @@ Future<bool?> toggleArtistStar(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not update favorite: $e')),
+        SnackBar(content: Text(context.l10n.miscCouldNotUpdateFavorite('$e'))),
       );
     }
     return null;

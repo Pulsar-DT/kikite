@@ -25,6 +25,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
   const PlaybackSettingsSection({super.key});
 
   Widget _buildQualityDropdown({
+    required AppLocalizations l10n,
     required String keyPrefix,
     required AudioQualityPreset preset,
     required TranscodeProfileSelection? serverProfile,
@@ -36,7 +37,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
       final items = <DropdownMenuItem<String>>[
         DropdownMenuItem(
           value: 'preset:${AudioQualityPreset.max.id}',
-          child: Text(AudioQualityPreset.max.label),
+          child: Text(AudioQualityPreset.max.localizedLabel(l10n)),
         ),
       ];
       final seenValues = <String>{'preset:${AudioQualityPreset.max.id}'};
@@ -46,8 +47,8 @@ class PlaybackSettingsSection extends ConsumerWidget {
         if (!seenValues.add(val)) continue;
         profileById[p.id] = p;
         final label = p.bitRate > 0
-            ? '${p.format.toUpperCase()} · ${p.bitRate} kbps'
-            : '${p.format.toUpperCase()} · Lossless';
+            ? l10n.setBFormatBitrateKbps(p.format.toUpperCase(), p.bitRate)
+            : l10n.setBFormatLossless(p.format.toUpperCase());
         items.add(DropdownMenuItem(value: val, child: Text(label)));
       }
 
@@ -58,7 +59,10 @@ class PlaybackSettingsSection extends ConsumerWidget {
         items.add(
           DropdownMenuItem(
             value: currentValue,
-            child: Text(serverProfile?.label ?? preset.label),
+            child: Text(
+              serverProfile?.localizedLabel(l10n) ??
+                  preset.localizedLabel(l10n),
+            ),
           ),
         );
       }
@@ -109,12 +113,12 @@ class PlaybackSettingsSection extends ConsumerWidget {
         items: [
           DropdownMenuItem(
             value: currentValue,
-            child: Text(serverProfile.label),
+            child: Text(serverProfile.localizedLabel(l10n)),
           ),
           for (final p in AudioQualityPreset.values)
             DropdownMenuItem(
               value: 'preset:${p.id}',
-              child: Text(p.label),
+              child: Text(p.localizedLabel(l10n)),
             ),
         ],
         onChanged: (value) {
@@ -137,7 +141,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
       ),
       items: [
         for (final p in AudioQualityPreset.values)
-          DropdownMenuItem(value: p, child: Text(p.label)),
+          DropdownMenuItem(value: p, child: Text(p.localizedLabel(l10n))),
       ],
       onChanged: (selected) {
         if (selected != null) {
@@ -168,12 +172,15 @@ class PlaybackSettingsSection extends ConsumerWidget {
       children: [
         SettingsControlRow(
           title: isMobilePlatform && settings.adaptiveQuality
-              ? 'Streaming quality (Wi-Fi)'
-              : 'Streaming quality',
-          subtitle:
-              '${settings.serverTranscodeProfile?.subtitle ?? settings.audioQuality.subtitle}. Changes apply to the next track.',
+              ? l10n.setBStreamingQualityWifi
+              : l10n.setBStreamingQuality,
+          subtitle: l10n.setBQualityAppliesNextTrack(
+            settings.serverTranscodeProfile?.localizedSubtitle(l10n) ??
+                settings.audioQuality.localizedSubtitle(l10n),
+          ),
           desktopControlWidth: 280,
           control: _buildQualityDropdown(
+            l10n: l10n,
             keyPrefix: 'streaming_quality',
             preset: settings.audioQuality,
             serverProfile: settings.serverTranscodeProfile,
@@ -203,7 +210,15 @@ class PlaybackSettingsSection extends ConsumerWidget {
                   value: rg,
                   label: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Text(rg.label, maxLines: 1),
+                    child: Text(
+                      switch (rg) {
+                        ReplayGainMode.off => l10n.ambienceOff,
+                        ReplayGainMode.track => l10n.setBReplayGainTrack,
+                        ReplayGainMode.album => l10n.librarySortAlbum,
+                        ReplayGainMode.auto => l10n.commonAuto,
+                      },
+                      maxLines: 1,
+                    ),
                   ),
                 ),
             ],
@@ -252,7 +267,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
                       .setReplayGainPreAmpDb(v),
                 ),
                 Text(
-                  'Adjusts loudness target before anti-clipping peak limiting.',
+                  l10n.setBReplayGainPreAmpHint,
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
               ],
@@ -284,8 +299,8 @@ class PlaybackSettingsSection extends ConsumerWidget {
                   ),
                   Text(
                     settings.crossfadeSeconds == 0
-                        ? 'Off'
-                        : '${settings.crossfadeSeconds}s',
+                        ? l10n.ambienceOff
+                        : l10n.setBSecondsShort(settings.crossfadeSeconds),
                     style: TextStyle(
                       color: settings.crossfadeSeconds > 0 ? c.accent : c.dim,
                       fontSize: 12.5,
@@ -301,8 +316,8 @@ class PlaybackSettingsSection extends ConsumerWidget {
                 max: 12,
                 divisions: 12,
                 label: settings.crossfadeSeconds == 0
-                    ? 'Off'
-                    : '${settings.crossfadeSeconds}s',
+                    ? l10n.ambienceOff
+                    : l10n.setBSecondsShort(settings.crossfadeSeconds),
                 onChanged: (v) => unawaited(
                   ref
                       .read(settingsProvider.notifier)
@@ -310,7 +325,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
                 ),
               ),
               Text(
-                'Smoothly fades between consecutive tracks when enabled.',
+                l10n.setBCrossfadeHint,
                 style: TextStyle(color: c.dim, fontSize: 12),
               ),
             ],
@@ -418,8 +433,10 @@ class PlaybackSettingsSection extends ConsumerWidget {
           SettingsToggleRow(
             icon: LucideIcons.signal,
             title: l10n.settingsNetworkAdaptiveQuality,
-            subtitle:
-                'Use independent mobile data quality (${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label}) on next track',
+            subtitle: l10n.setBAdaptiveQualitySubtitle(
+              settings.mobileServerTranscodeProfile?.localizedLabel(l10n) ??
+                  settings.mobileAudioQuality.localizedLabel(l10n),
+            ),
             value: settings.adaptiveQuality,
             onChanged: (v) =>
                 ref.read(settingsProvider.notifier).setAdaptiveQuality(v),
@@ -440,6 +457,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
                   ),
                   const SizedBox(height: 8),
                   _buildQualityDropdown(
+                    l10n: l10n,
                     keyPrefix: 'mobile_quality',
                     preset: settings.mobileAudioQuality,
                     serverProfile: settings.mobileServerTranscodeProfile,
@@ -453,16 +471,30 @@ class PlaybackSettingsSection extends ConsumerWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '${settings.mobileServerTranscodeProfile?.subtitle ?? settings.mobileAudioQuality.subtitle}. Applied automatically when your device switches to mobile data.',
+                    l10n.setBMobileQualityAutoApplied(
+                      settings.mobileServerTranscodeProfile
+                              ?.localizedSubtitle(l10n) ??
+                          settings.mobileAudioQuality.localizedSubtitle(l10n),
+                    ),
                     style: TextStyle(color: c.dim, fontSize: 12),
                   ),
                   const SizedBox(height: AppTokens.spaceSm),
                   Text(
                     settings.networkCondition == NetworkCondition.offline
-                        ? 'Detected network: Offline (no internet connection)'
+                        ? l10n.setBNetworkOffline
                         : settings.networkCondition == NetworkCondition.cellular
-                        ? 'Detected network: Mobile data (active override: ${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label})'
-                        : 'Detected network: Wi-Fi / Ethernet (using ${settings.serverTranscodeProfile?.label ?? settings.audioQuality.label})',
+                        ? l10n.setBNetworkMobileData(
+                            settings.mobileServerTranscodeProfile
+                                    ?.localizedLabel(l10n) ??
+                                settings.mobileAudioQuality.localizedLabel(
+                                  l10n,
+                                ),
+                          )
+                        : l10n.setBNetworkWifiEthernet(
+                            settings.serverTranscodeProfile
+                                    ?.localizedLabel(l10n) ??
+                                settings.audioQuality.localizedLabel(l10n),
+                          ),
                     style: TextStyle(
                       color:
                           settings.networkCondition == NetworkCondition.offline
@@ -508,10 +540,15 @@ class PlaybackSettingsSection extends ConsumerWidget {
           subtitle: switch (ref.watch(
             playbackProvider.select((s) => s.sleepTimerMode),
           )) {
-            SleepTimerMode.off => 'Off',
-            SleepTimerMode.endOfTrack => 'Pause at end of track',
-            SleepTimerMode.timed =>
-              '${(ref.watch(playbackProvider.select((s) => s.sleepRemaining?.inMinutes)) ?? 0) + 1}m remaining',
+            SleepTimerMode.off => l10n.ambienceOff,
+            SleepTimerMode.endOfTrack => l10n.setBSleepTimerPauseEndOfTrack,
+            SleepTimerMode.timed => l10n.setBSleepTimerMinutesRemaining(
+              (ref.watch(
+                    playbackProvider.select((s) => s.sleepRemaining?.inMinutes),
+                  ) ??
+                  0) +
+                  1,
+            ),
           },
           onTap: () => showSleepTimerDialog(context, ref),
         ),
@@ -572,8 +609,8 @@ class _BatteryOptimizationRowState extends State<_BatteryOptimizationRow>
       icon: LucideIcons.batteryCharging,
       title: l10n.settingsDisableBatteryOptimization,
       subtitle: exempt
-          ? 'Unrestricted — protected from background kills'
-          : 'Optimized — tap to prevent Android from killing playback in the background',
+          ? l10n.setBBatteryUnrestricted
+          : l10n.setBBatteryOptimized,
       onTap: () => unawaited(_onTap()),
     );
   }
@@ -706,7 +743,7 @@ class _SessionDeviceNameDialogState extends State<_SessionDeviceNameDialog> {
         maxLength: 48,
         decoration: InputDecoration(
           hintText: defaultSessionDeviceName(),
-          helperText: 'Shown to other devices in listening sessions',
+          helperText: l10n.setBDeviceNameHelper,
         ),
         onSubmitted: (v) => Navigator.of(context).pop(v),
       ),

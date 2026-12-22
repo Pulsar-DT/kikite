@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,13 +21,15 @@ import '../../upload/upload_sheet.dart';
 import '../settings_widgets.dart';
 
 enum _LibraryTagFilter {
-  songs('Songs'),
-  albums('Albums'),
-  artists('Artists');
+  songs,
+  albums,
+  artists;
 
-  const _LibraryTagFilter(this.label);
-
-  final String label;
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    _LibraryTagFilter.songs => l10n.librarySongs,
+    _LibraryTagFilter.albums => l10n.libraryAlbums,
+    _LibraryTagFilter.artists => l10n.libraryArtists,
+  };
 }
 
 /// Settings section for Onzoku tagging workflows:
@@ -167,9 +170,10 @@ class _TaggingSettingsSectionState
         _mbOAuthConfigExpanded = false;
       }
     });
+    final l10n = context.l10n;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(
-        content: Text('Saved MetaBrainz OAuth app credentials.'),
+      SnackBar(
+        content: Text(l10n.setATagOAuthCredentialsSaved),
       ),
     );
   }
@@ -194,9 +198,10 @@ class _TaggingSettingsSectionState
         activeListener: _mbListenerActive ? _mbListener : null,
       );
       if (!mounted) return;
+      final l10n = context.l10n;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
-          content: Text('Signed in to MusicBrainz as ${result.username}.'),
+          content: Text(l10n.setATagMbSignedInAs(result.username)),
         ),
       );
     } on MusicBrainzOAuthException catch (e) {
@@ -217,30 +222,31 @@ class _TaggingSettingsSectionState
     try {
       await oauth.logout();
       if (!mounted) return;
+      final l10n = context.l10n;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Logged out of MusicBrainz.')),
+        SnackBar(content: Text(l10n.setATagMbLoggedOut)),
       );
     } on MusicBrainzOAuthException catch (e) {
       if (!mounted) return;
       final forceClear = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('MusicBrainz Logout Error'),
-          content: Text(
-            'Could not revoke access on MetaBrainz: ${e.message}\n\n'
-            'Remove locally stored credentials anyway?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Remove Locally'),
-            ),
-          ],
-        ),
+        builder: (ctx) {
+          final l10n = ctx.l10n;
+          return AlertDialog(
+            title: Text(l10n.setATagMbLogoutErrorTitle),
+            content: Text(l10n.setATagMbLogoutErrorBody(e.message)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(l10n.commonCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(l10n.setATagRemoveLocally),
+              ),
+            ],
+          );
+        },
       );
       if (forceClear == true) {
         await oauth.logout(forceLocalOnError: true);
@@ -324,9 +330,10 @@ class _TaggingSettingsSectionState
         candidateId: candidate?.id,
       );
       if (!mounted) return;
+      final l10n = context.l10n;
       invalidateTagCaches(ref);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Tags applied successfully')),
+        SnackBar(content: Text(l10n.setATagAppliedSuccess)),
       );
       await _loadTagger();
     } on SubsonicException catch (e) {
@@ -422,11 +429,10 @@ class _TaggingSettingsSectionState
       if (firstError != null) {
         setState(() => _actionError = firstError);
       } else if (removed > 0) {
+        final l10n = context.l10n;
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(
-            content: Text(
-              'Removed $removed finished ${removed == 1 ? 'item' : 'items'} from queue',
-            ),
+            content: Text(l10n.setATagRemovedFinishedItems(removed)),
           ),
         );
       }
@@ -471,10 +477,11 @@ class _TaggingSettingsSectionState
       return;
     }
 
+    final l10n = context.l10n;
     final parsedPort = int.tryParse(_mbPortCtrl.text.trim());
     if (parsedPort == null || parsedPort < 1024 || parsedPort > 65535) {
       setState(() {
-        _mbListenerError = 'Enter a valid port between 1024 and 65535.';
+        _mbListenerError = l10n.setATagInvalidPort;
       });
       return;
     }
@@ -514,8 +521,11 @@ class _TaggingSettingsSectionState
         _mbListenerStarting = false;
         _mbListenerActive = false;
         _mbListenerError = portBusy
-            ? 'Port $parsedPort is already in use (is Picard running?) — try another port like ${parsedPort < 65535 ? parsedPort + 1 : 8001}.'
-            : 'Could not start listener on 127.0.0.1:$parsedPort: $e';
+            ? l10n.setATagPortInUse(
+                parsedPort,
+                parsedPort < 65535 ? parsedPort + 1 : 8001,
+              )
+            : l10n.setATagListenerStartError(parsedPort, '$e');
       });
     }
   }
@@ -547,14 +557,15 @@ class _TaggingSettingsSectionState
       _actionError = null;
     });
 
+    final l10n = context.l10n;
     final chosen = candidate ?? updatedItem.bestCandidate;
-    final label = _candidateDisplayTitle(chosen);
+    final label = _candidateDisplayTitle(chosen, l10n);
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(
           label.isNotEmpty
-              ? '$sourceLabel "$label" — review tag diff and click Apply'
-              : '$sourceLabel candidate — review tag diff and click Apply',
+              ? l10n.setATagAttachedReviewLabel(sourceLabel, label)
+              : l10n.setATagAttachedReviewCandidate(sourceLabel),
         ),
       ),
     );
@@ -564,6 +575,7 @@ class _TaggingSettingsSectionState
     MusicBrainzTaggerEvent event,
   ) async {
     if (!mounted) return;
+    final l10n = context.l10n;
     unawaited(DesktopWindow.raise());
 
     final target = _effectiveTargetQueueItem();
@@ -572,13 +584,15 @@ class _TaggingSettingsSectionState
 
     if (target == null) {
       setState(() {
-        _mbLastReceivedSummary =
-            'Received ${event.kindLabel} ${event.id} (no reviewable queue item)';
+        _mbLastReceivedSummary = l10n.setATagMbReceivedNoTargetSummary(
+          event.kindLabel,
+          event.id,
+        );
       });
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
-            'Received MusicBrainz ${event.kindLabel} (${event.id}), but there is no reviewable item in the queue.',
+            l10n.setATagMbReceivedNoTargetSnack(event.kindLabel, event.id),
           ),
         ),
       );
@@ -589,8 +603,11 @@ class _TaggingSettingsSectionState
     setState(() {
       _busyQueueItems.add(target.id);
       _actionError = null;
-      _mbLastReceivedSummary =
-          'Loading ${event.kindLabel} ${event.id} into "${_queueItemTitle(target)}"…';
+      _mbLastReceivedSummary = l10n.setATagMbLoadingIntoTarget(
+        event.kindLabel,
+        event.id,
+        _queueItemTitle(target),
+      );
     });
 
     try {
@@ -605,27 +622,34 @@ class _TaggingSettingsSectionState
       );
       if (!mounted) return;
       final chosen = attached.candidate ?? attached.item.bestCandidate;
-      final chosenLabel = _candidateDisplayTitle(chosen);
+      final chosenLabel = _candidateDisplayTitle(chosen, l10n);
       setState(() {
-        _mbLastReceivedSummary =
-            'Attached ${chosenLabel.isNotEmpty ? '"$chosenLabel"' : event.id} to "${_queueItemTitle(target)}"';
+        _mbLastReceivedSummary = chosenLabel.isNotEmpty
+            ? l10n.setATagMbAttachedQuotedToTarget(
+                chosenLabel,
+                _queueItemTitle(target),
+              )
+            : l10n.setATagMbAttachedIdToTarget(
+                event.id,
+                _queueItemTitle(target),
+              );
       });
       _applyAttachedQueueResult(
         attached.item,
         attached.candidate,
-        sourceLabel: 'Received from MusicBrainz:',
+        sourceLabel: l10n.setATagSourceReceivedFromMb,
       );
     } on SubsonicException catch (e) {
       if (!mounted) return;
       setState(() {
         _actionError = e.message;
-        _mbLastReceivedSummary = 'Failed to load ${event.id}: ${e.message}';
+        _mbLastReceivedSummary = l10n.setATagMbFailedLoad(event.id, e.message);
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _actionError = '$e';
-        _mbLastReceivedSummary = 'Failed to load ${event.id}: $e';
+        _mbLastReceivedSummary = l10n.setATagMbFailedLoad(event.id, '$e');
       });
     } finally {
       if (mounted) setState(() => _busyQueueItems.remove(target.id));
@@ -674,22 +698,26 @@ class _TaggingSettingsSectionState
       launchUri: _launchExternalUri,
     );
     if (!mounted) return;
+    final l10n = context.l10n;
     final editorLabel = standaloneRecording
-        ? 'MusicBrainz Recording Editor'
-        : 'MusicBrainz Release Editor';
+        ? l10n.setATagMbRecordingEditor
+        : l10n.setATagMbReleaseEditor;
     if (opened) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
             _mbListenerActive
-                ? 'Opened $editorLabel for "${_queueItemTitle(item)}" (click [Tagger] after submitting to pull it straight back)'
-                : 'Opened $editorLabel for "${_queueItemTitle(item)}"',
+                ? l10n.setATagOpenedEditorWithListener(
+                    editorLabel,
+                    _queueItemTitle(item),
+                  )
+                : l10n.setATagOpenedEditor(editorLabel, _queueItemTitle(item)),
           ),
         ),
       );
     } else {
       setState(
-        () => _actionError = 'Could not open $editorLabel.',
+        () => _actionError = l10n.setATagCouldNotOpenEditor(editorLabel),
       );
     }
   }
@@ -727,8 +755,9 @@ class _TaggingSettingsSectionState
     final opened = await _launchExternalUri(uri);
     if (!mounted) return;
     if (!opened) {
+      final l10n = context.l10n;
       setState(
-        () => _actionError = 'Could not open MusicBrainz search in browser.',
+        () => _actionError = l10n.setATagCouldNotOpenMbSearch,
       );
     }
   }
@@ -763,11 +792,12 @@ class _TaggingSettingsSectionState
           ),
         );
     if (result == null || !mounted) return;
+    final l10n = context.l10n;
 
     _applyAttachedQueueResult(
       result.item,
       result.candidate,
-      sourceLabel: 'Attached',
+      sourceLabel: l10n.setATagSourceAttached,
     );
   }
 
@@ -783,9 +813,10 @@ class _TaggingSettingsSectionState
       ),
     );
     if (applied != true || !mounted) return;
+    final l10n = context.l10n;
     invalidateTagCaches(ref);
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('Tags applied successfully')),
+      SnackBar(content: Text(l10n.setATagAppliedSuccess)),
     );
     await _loadTagger();
   }
@@ -806,13 +837,16 @@ class _TaggingSettingsSectionState
         splitSingles: splitSingles,
       );
       if (!mounted) return;
+      final l10n = context.l10n;
       _selectedCandidates.remove(item.id);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
             splitSingles
-                ? 'Split into ${updated.isNotEmpty ? updated.length : item.files.length} single item(s) and re-identified'
-                : 'Re-identified "${_queueItemTitle(item)}"',
+                ? l10n.setATagSplitAndReidentified(
+                    updated.isNotEmpty ? updated.length : item.files.length,
+                  )
+                : l10n.setATagReidentified(_queueItemTitle(item)),
           ),
         ),
       );
@@ -921,24 +955,25 @@ class _TaggingSettingsSectionState
         artistId: artistId,
       );
       if (!mounted) return;
+      final l10n = context.l10n;
       final count = res.count > 0 ? res.count : 1;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
-          content: Text(
-            'Queued "$label" ($count ${count == 1 ? 'item' : 'items'}) for Beets auto-tagging',
-          ),
+          content: Text(l10n.setATagQueuedForBeets(count, label)),
         ),
       );
       await _loadTagger();
     } on SubsonicException catch (e) {
       if (!mounted) return;
+      final l10n = context.l10n;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Auto-tag failed: ${e.message}')),
+        SnackBar(content: Text(l10n.setATagAutoTagFailed(e.message))),
       );
     } catch (e) {
       if (!mounted) return;
+      final l10n = context.l10n;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Auto-tag failed: $e')),
+        SnackBar(content: Text(l10n.setATagAutoTagFailed('$e'))),
       );
     } finally {
       if (mounted) setState(() => _enqueuingKeys.remove(key));
@@ -947,23 +982,24 @@ class _TaggingSettingsSectionState
 
   (String, Color) _beetsStatusBadge(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (_loadingTagger && _status == null) {
-      return ('Checking…', c.dim);
+      return (l10n.setATagStatusChecking, c.dim);
     }
     final status = _status;
     if (status == null) {
-      return ('Not installed', c.dim);
+      return (l10n.setAStatusNotInstalled, c.dim);
     }
     if (status.installing) {
-      return ('Installing…', c.warn);
+      return (l10n.setAStatusInstalling, c.warn);
     }
     if (!status.installed) {
-      return ('Not installed', c.dim);
+      return (l10n.setAStatusNotInstalled, c.dim);
     }
     if (!status.config.enabled) {
-      return ('Disabled', c.warn);
+      return (l10n.setAStatusDisabled, c.warn);
     }
-    return ('Ready', c.ok);
+    return (l10n.setAStatusReady, c.ok);
   }
 
   String _queueItemTitle(TaggerQueueItem item) {
@@ -986,9 +1022,9 @@ class _TaggingSettingsSectionState
     return item.id;
   }
 
-  String _queueItemSubtitle(TaggerQueueItem item) {
+  String _queueItemSubtitle(TaggerQueueItem item, AppLocalizations l10n) {
     final parts = <String>[
-      '${item.files.length} ${item.files.length == 1 ? 'file' : 'files'}',
+      l10n.setATagFileCount(item.files.length),
     ];
     if (item.currentTags.isNotEmpty) {
       final first = item.currentTags.first;
@@ -1046,8 +1082,21 @@ class _TaggingSettingsSectionState
     );
   }
 
+  String _queueStatusLabel(String status, AppLocalizations l10n) =>
+      switch (status) {
+        'pending_review' => l10n.setATagQueueStatusPendingReview,
+        'needs_review' => l10n.setATagQueueStatusNeedsReview,
+        'applied' => l10n.setATagQueueStatusApplied,
+        'skipped' => l10n.setATagQueueStatusSkipped,
+        'error' => l10n.setATagQueueStatusError,
+        'pending' => l10n.setATagQueueStatusPending,
+        'identifying' => l10n.setATagQueueStatusIdentifying,
+        _ => status.replaceAll('_', ' ').toUpperCase(),
+      };
+
   Widget _buildQueueItemCard(BuildContext context, TaggerQueueItem item) {
     final c = context.colors;
+    final l10n = context.l10n;
     final busy = _busyQueueItems.contains(item.id);
     final selectedId =
         _selectedCandidates[item.id] ?? item.bestCandidate?.id ?? '';
@@ -1109,7 +1158,9 @@ class _TaggingSettingsSectionState
                           ),
                         ),
                         _buildPill(
-                          label: item.isLibraryItem ? 'Library' : 'Import',
+                          label: item.isLibraryItem
+                              ? l10n.libraryTitle
+                              : l10n.playlistImport,
                           color: item.isLibraryItem ? c.accent : c.ok,
                         ),
                         if (_mbListenerActive && _canManualReview(item.status))
@@ -1120,8 +1171,8 @@ class _TaggingSettingsSectionState
                                 setState(() => _targetQueueItemId = item.id),
                             child: _buildPill(
                               label: isBrowserTaggerTarget
-                                  ? 'Tagger target'
-                                  : 'Set as target',
+                                  ? l10n.setATagTaggerTarget
+                                  : l10n.setATagSetAsTarget,
                               color: isBrowserTaggerTarget ? c.accent : c.dim,
                               showDot: isBrowserTaggerTarget,
                             ),
@@ -1130,7 +1181,7 @@ class _TaggingSettingsSectionState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      _queueItemSubtitle(item),
+                      _queueItemSubtitle(item, l10n),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: c.dim, fontSize: 12.5),
@@ -1140,7 +1191,7 @@ class _TaggingSettingsSectionState
               ),
               const SizedBox(width: 8),
               _buildPill(
-                label: item.status.replaceAll('_', ' ').toUpperCase(),
+                label: _queueStatusLabel(item.status, l10n),
                 color: statusColor,
               ),
             ],
@@ -1174,7 +1225,7 @@ class _TaggingSettingsSectionState
                 border: Border.all(color: c.line.withValues(alpha: 0.7)),
               ),
               child: Text(
-                'No automatic matches found. Use "Search / MBID…" to look up a MusicBrainz release, or "Edit Tags" to tag manually.',
+                l10n.setATagNoAutoMatchesHint,
                 style: TextStyle(color: c.dim, fontSize: 12),
               ),
             ),
@@ -1187,12 +1238,12 @@ class _TaggingSettingsSectionState
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Tooltip(
-                message: 'Remove from queue (keeps audio files on disk)',
+                message: l10n.setATagRemoveFromQueueTooltip,
                 child: TextButton.icon(
                   key: Key('tagger-remove-${item.id}'),
                   onPressed: busy ? null : () => unawaited(_deleteQueueItem(item)),
                   icon: Icon(LucideIcons.trash2, size: 14, color: c.err),
-                  label: Text('Remove', style: TextStyle(color: c.err)),
+                  label: Text(l10n.commonRemove, style: TextStyle(color: c.err)),
                 ),
               ),
               if (_canManualReview(item.status))
@@ -1202,12 +1253,11 @@ class _TaggingSettingsSectionState
                       ? null
                       : () => unawaited(_openManualSearchDialog(item)),
                   icon: const Icon(LucideIcons.search, size: 14),
-                  label: const Text('Search / MBID…'),
+                  label: Text(l10n.setATagSearchMbidButton),
                 ),
               if (_canManualReview(item.status))
                 Tooltip(
-                  message:
-                      'Open MusicBrainz Release Editor pre-filled with this item\'s metadata (via POST, like Picard)',
+                  message: l10n.setATagAddToMbTooltip,
                   child: OutlinedButton.icon(
                     key: Key('tagger-add-to-mb-${item.id}'),
                     onPressed: busy
@@ -1219,13 +1269,12 @@ class _TaggingSettingsSectionState
                               ),
                             ),
                     icon: const Icon(LucideIcons.filePlus2, size: 14),
-                    label: const Text('Add to MusicBrainz…'),
+                    label: Text(l10n.setATagAddToMbButton),
                   ),
                 ),
               if (_canManualReview(item.status) && _isSingleTrackItem(item))
                 Tooltip(
-                  message:
-                      'Open MusicBrainz Standalone Recording editor pre-filled with this track (like Picard)',
+                  message: l10n.setATagAddRecordingTooltip,
                   child: OutlinedButton.icon(
                     key: Key('tagger-add-recording-mb-${item.id}'),
                     onPressed: busy
@@ -1238,13 +1287,12 @@ class _TaggingSettingsSectionState
                               ),
                             ),
                     icon: const Icon(LucideIcons.disc3, size: 14),
-                    label: const Text('Add Recording…'),
+                    label: Text(l10n.setATagAddRecordingButton),
                   ),
                 ),
               if (_mbListenerActive && _canManualReview(item.status))
                 Tooltip(
-                  message:
-                      'Search on musicbrainz.org with the green [Tagger] button enabled',
+                  message: l10n.setATagBrowseMbTooltip,
                   child: OutlinedButton.icon(
                     key: Key('tagger-browse-mb-${item.id}'),
                     onPressed: busy
@@ -1253,7 +1301,7 @@ class _TaggingSettingsSectionState
                               _openMusicBrainzSearchInBrowser(item: item),
                             ),
                     icon: const Icon(LucideIcons.globe, size: 14),
-                    label: const Text('Browse MB'),
+                    label: Text(l10n.setATagBrowseMbButton),
                   ),
                 ),
               if (_canManualReview(item.status))
@@ -1265,7 +1313,7 @@ class _TaggingSettingsSectionState
                             _openManualTagEditDialog(item, activeCandidate),
                           ),
                   icon: const Icon(LucideIcons.pencil, size: 14),
-                  label: const Text('Edit Tags'),
+                  label: Text(l10n.setATagEditTagsButton),
                 ),
               if (item.status != 'applied')
                 OutlinedButton.icon(
@@ -1274,7 +1322,7 @@ class _TaggingSettingsSectionState
                       ? null
                       : () => unawaited(_reidentifyQueueItem(item)),
                   icon: const Icon(LucideIcons.refreshCw, size: 14),
-                  label: const Text('Re-identify'),
+                  label: Text(l10n.setATagReidentifyButton),
                 ),
               if (item.status != 'applied' && item.files.length > 1)
                 OutlinedButton.icon(
@@ -1285,14 +1333,14 @@ class _TaggingSettingsSectionState
                             _reidentifyQueueItem(item, splitSingles: true),
                           ),
                   icon: const Icon(LucideIcons.split, size: 14),
-                  label: const Text('Split to Singles'),
+                  label: Text(l10n.setATagSplitToSinglesButton),
                 ),
               if (item.status == 'pending_review')
                 OutlinedButton.icon(
                   key: Key('tagger-skip-${item.id}'),
                   onPressed: busy ? null : () => unawaited(_skipQueueItem(item)),
                   icon: const Icon(LucideIcons.skipForward, size: 14),
-                  label: const Text('Skip'),
+                  label: Text(l10n.setATagSkipButton),
                 ),
               if (item.status == 'pending_review' ||
                   item.status == 'needs_review')
@@ -1308,7 +1356,7 @@ class _TaggingSettingsSectionState
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(LucideIcons.check, size: 15),
-                  label: const Text('Apply'),
+                  label: Text(l10n.commonApply),
                 ),
             ],
           ),
@@ -1324,6 +1372,7 @@ class _TaggingSettingsSectionState
     required bool busy,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final candidates = item.candidates;
 
     Widget buildRow(int index) {
@@ -1331,13 +1380,17 @@ class _TaggingSettingsSectionState
       final isSelected = activeCandidate?.id == cand.id;
       final confidencePct = cand.confidencePercent;
       final confidenceColor = _confidenceColor(c, confidencePct);
-      final titleText = _candidateDisplayTitle(cand, fallbackIndex: index);
+      final titleText = _candidateDisplayTitle(
+        cand,
+        l10n,
+        fallbackIndex: index,
+      );
       final headline = [
         titleText,
         if (cand.artist.isNotEmpty) cand.artist,
         if (cand.year > 0) '${cand.year}',
       ].join(' · ');
-      final metaDetails = _candidateMetaDetails(cand);
+      final metaDetails = _candidateMetaDetails(cand, l10n);
 
       return Material(
         color: Colors.transparent,
@@ -1432,8 +1485,8 @@ class _TaggingSettingsSectionState
           padding: const EdgeInsets.only(bottom: 6),
           child: Text(
             candidates.length == 1
-                ? 'Match candidate'
-                : 'Match candidates (${candidates.length})',
+                ? l10n.setATagMatchCandidate
+                : l10n.setATagMatchCandidatesCount(candidates.length),
             style: TextStyle(
               color: c.dim,
               fontSize: 11.5,
@@ -1467,7 +1520,7 @@ class _TaggingSettingsSectionState
   }
 
   static List<({String field, String before, String after, bool changed})>
-  _computeTrackTagDiffs(TaggerTrackMatch match) {
+  _computeTrackTagDiffs(TaggerTrackMatch match, AppLocalizations l10n) {
     final b = match.before;
     final a = match.after;
 
@@ -1483,21 +1536,21 @@ class _TaggingSettingsSectionState
         id.length > 13 ? '${id.substring(0, 8)}…${id.substring(id.length - 4)}' : id;
 
     final entries = <(String, String, String)>[
-      ('Title', b.title.trim(), a.title.trim()),
-      ('Artist', b.artist.trim(), a.artist.trim()),
-      ('Album', b.album.trim(), a.album.trim()),
-      ('Album Artist', b.albumArtist.trim(), a.albumArtist.trim()),
-      ('Year', fmtYear(b.year), fmtYear(a.year)),
-      ('Track', fmtNumPair(b.track, b.trackTotal), fmtNumPair(a.track, a.trackTotal)),
-      ('Disc', fmtNumPair(b.disc, b.discTotal), fmtNumPair(a.disc, a.discTotal)),
-      ('Genre', b.genre.trim(), a.genre.trim()),
+      (l10n.librarySortTitle, b.title.trim(), a.title.trim()),
+      (l10n.librarySortArtist, b.artist.trim(), a.artist.trim()),
+      (l10n.librarySortAlbum, b.album.trim(), a.album.trim()),
+      (l10n.setATagFieldAlbumArtist, b.albumArtist.trim(), a.albumArtist.trim()),
+      (l10n.librarySortYear, fmtYear(b.year), fmtYear(a.year)),
+      (l10n.tagEditorTrack, fmtNumPair(b.track, b.trackTotal), fmtNumPair(a.track, a.trackTotal)),
+      (l10n.tagEditorDisc, fmtNumPair(b.disc, b.discTotal), fmtNumPair(a.disc, a.discTotal)),
+      (l10n.tagEditorGenre, b.genre.trim(), a.genre.trim()),
       (
-        'MB Track ID',
+        l10n.setATagFieldMbTrackId,
         shortId(b.mbRecordingId.trim()),
         shortId(a.mbRecordingId.trim()),
       ),
       (
-        'MB Release ID',
+        l10n.setATagFieldMbReleaseId,
         shortId(b.mbReleaseId.trim()),
         shortId(a.mbReleaseId.trim()),
       ),
@@ -1521,9 +1574,10 @@ class _TaggingSettingsSectionState
     TaggerCandidate candidate,
   ) {
     final c = context.colors;
+    final l10n = context.l10n;
     final tracks = candidate.tracks;
     final trackDiffs = [
-      for (final t in tracks) _computeTrackTagDiffs(t),
+      for (final t in tracks) _computeTrackTagDiffs(t, l10n),
     ];
     var totalChangedFields = 0;
     var tracksWithChanges = 0;
@@ -1548,7 +1602,7 @@ class _TaggingSettingsSectionState
     final confidenceColor = _confidenceColor(c, confidencePct);
     final metaDetails = <String>[
       if (candidate.dataSource.isNotEmpty) candidate.dataSource,
-      if (candidate.trackCount > 0) '${candidate.trackCount} tracks',
+      if (candidate.trackCount > 0) l10n.trackCountLabel(candidate.trackCount),
       if (candidate.country.isNotEmpty) candidate.country,
       if (candidate.media.isNotEmpty) candidate.media,
       if (candidate.label.isNotEmpty) candidate.label,
@@ -1590,7 +1644,7 @@ class _TaggingSettingsSectionState
                         ),
                         _buildPill(
                           key: Key('tagger-confidence-${item.id}-${candidate.id}'),
-                          label: '$confidencePct% match',
+                          label: l10n.setATagMatchPercent(confidencePct),
                           color: confidenceColor,
                           showDot: true,
                         ),
@@ -1610,8 +1664,12 @@ class _TaggingSettingsSectionState
                 const SizedBox(width: 8),
                 _buildPill(
                   label: totalChangedFields > 0
-                      ? '$totalChangedFields ${totalChangedFields == 1 ? 'change' : 'changes'} ($tracksWithChanges/${tracks.length})'
-                      : 'No tag changes',
+                      ? l10n.setATagChangesSummary(
+                          totalChangedFields,
+                          tracksWithChanges,
+                          tracks.length,
+                        )
+                      : l10n.setATagNoTagChanges,
                   color: totalChangedFields > 0 ? c.accent : c.ok,
                 ),
               ],
@@ -1644,8 +1702,8 @@ class _TaggingSettingsSectionState
                         const SizedBox(width: 4),
                         Text(
                           isExpanded
-                              ? 'Hide track changes (${tracks.length})'
-                              : 'Show track changes (${tracks.length})',
+                              ? l10n.setATagHideTrackChanges(tracks.length)
+                              : l10n.setATagShowTrackChanges(tracks.length),
                           style: TextStyle(
                             color: c.accent,
                             fontSize: 12,
@@ -1673,7 +1731,9 @@ class _TaggingSettingsSectionState
                         vertical: 2,
                       ),
                       child: Text(
-                        showAllFields ? 'Changes only' : 'Show all tags',
+                        showAllFields
+                            ? l10n.setATagChangesOnly
+                            : l10n.setATagShowAllTags,
                         style: TextStyle(
                           color: c.dim,
                           fontSize: 11.5,
@@ -1724,6 +1784,7 @@ class _TaggingSettingsSectionState
     required bool showAllFields,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final changedDiffs = diffs.where((d) => d.changed).toList(growable: false);
     final visibleDiffs = showAllFields ? diffs : changedDiffs;
     final fileName = match.before.filename.isNotEmpty
@@ -1784,8 +1845,11 @@ class _TaggingSettingsSectionState
             const SizedBox(width: 6),
             Text(
               changedDiffs.isEmpty
-                  ? 'Unchanged · $trackMatchPct%'
-                  : '${changedDiffs.length} ${changedDiffs.length == 1 ? 'tag' : 'tags'} · $trackMatchPct%',
+                  ? l10n.setATagTrackUnchangedPct(trackMatchPct)
+                  : l10n.setATagTrackChangedTagsPct(
+                      changedDiffs.length,
+                      trackMatchPct,
+                    ),
               style: TextStyle(
                 color: changedDiffs.isEmpty ? c.dim : c.warn,
                 fontSize: 11,
@@ -1835,7 +1899,7 @@ class _TaggingSettingsSectionState
                               children: [
                                 TextSpan(
                                   text: d.before.isEmpty
-                                      ? '(empty)'
+                                      ? l10n.setATagDiffEmpty
                                       : d.before,
                                   style: TextStyle(
                                     color: d.before.isEmpty
@@ -1858,7 +1922,9 @@ class _TaggingSettingsSectionState
                                   ),
                                 ),
                                 TextSpan(
-                                  text: d.after.isEmpty ? '(clear)' : d.after,
+                                  text: d.after.isEmpty
+                                      ? l10n.setATagDiffClear
+                                      : d.after,
                                   style: TextStyle(
                                     color: d.after.isEmpty ? c.warn : c.ok,
                                     fontSize: 11.5,
@@ -1882,7 +1948,7 @@ class _TaggingSettingsSectionState
         ] else if (changedDiffs.isEmpty) ...[
           const SizedBox(height: 4),
           Text(
-            'All existing tags already match this release.',
+            l10n.setATagAllTagsMatch,
             style: TextStyle(color: c.faint, fontSize: 11),
           ),
         ],
@@ -1900,6 +1966,7 @@ class _TaggingSettingsSectionState
     required VoidCallback onAutoTag,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final enqueuing = _enqueuingKeys.contains(enqueueKey);
 
     return Padding(
@@ -1943,7 +2010,7 @@ class _TaggingSettingsSectionState
               OutlinedButton.icon(
                 onPressed: onEditTags,
                 icon: const Icon(LucideIcons.tags, size: 14),
-                label: const Text('Edit tags'),
+                label: Text(l10n.actionEditTags),
               ),
               FilledButton.tonalIcon(
                 onPressed: (_beetsReady && !enqueuing) ? onAutoTag : null,
@@ -1954,7 +2021,7 @@ class _TaggingSettingsSectionState
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(LucideIcons.sparkles, size: 14),
-                label: const Text('Auto-tag'),
+                label: Text(l10n.setATagAutoTagButton),
               ),
             ],
           ),
@@ -1965,6 +2032,7 @@ class _TaggingSettingsSectionState
 
   Widget _buildSearchResults(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (_searching) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 20),
@@ -1990,7 +2058,7 @@ class _TaggingSettingsSectionState
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Text(
-          'Search for a song, album, or artist to edit tags or send to Beets.',
+          l10n.setATagSearchEmptyHint,
           style: TextStyle(color: c.dim, fontSize: 12.5),
         ),
       );
@@ -2043,8 +2111,7 @@ class _TaggingSettingsSectionState
           final subtitle = [
             if (album.formattedArtist.isNotEmpty) album.formattedArtist,
             if (album.year > 0) '${album.year}',
-            if (album.songCount > 0)
-              '${album.songCount} ${album.songCount == 1 ? 'track' : 'tracks'}',
+            if (album.songCount > 0) l10n.trackCountLabel(album.songCount),
           ].join(' · ');
           rows.add(
             _buildLibraryResultRow(
@@ -2076,8 +2143,7 @@ class _TaggingSettingsSectionState
         }
       case _LibraryTagFilter.artists:
         for (final artist in result.artists) {
-          final subtitle =
-              '${artist.albumCount} ${artist.albumCount == 1 ? 'album' : 'albums'}';
+          final subtitle = l10n.albumCountLabel(artist.albumCount);
           rows.add(
             _buildLibraryResultRow(
               context: context,
@@ -2112,7 +2178,10 @@ class _TaggingSettingsSectionState
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 14),
         child: Text(
-          'No matching ${_filter.label.toLowerCase()} found for "${_searchQuery.trim()}".',
+          l10n.setATagNoMatchingFilterFound(
+            _filter.localizedLabel(l10n).toLowerCase(),
+            _searchQuery.trim(),
+          ),
           style: TextStyle(color: c.dim, fontSize: 12.5),
         ),
       );
@@ -2132,6 +2201,7 @@ class _TaggingSettingsSectionState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final srv = ref.watch(activeServerProvider);
     final uploadSupported =
@@ -2154,14 +2224,14 @@ class _TaggingSettingsSectionState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsEditorialList(
-          subheading: 'Import Tagging & Uploads',
+          subheading: l10n.setATagImportHeading,
           topPadding: 12,
           children: [
             if (uploadSupported)
               SettingsActionRow(
                 icon: LucideIcons.upload,
-                title: 'Upload music',
-                subtitle: 'Send audio files or archives to import and tag',
+                title: l10n.settingsUploadMusic,
+                subtitle: l10n.setATagUploadSubtitle,
                 onTap: () => unawaited(_openUploadDialog()),
               ),
             Padding(
@@ -2178,7 +2248,7 @@ class _TaggingSettingsSectionState
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              'Beets Tagging Queue',
+                              l10n.setATagBeetsQueueTitle,
                               style: TextStyle(
                                 color: c.text,
                                 fontSize: 14,
@@ -2192,7 +2262,7 @@ class _TaggingSettingsSectionState
                               showDot: true,
                             ),
                             Text(
-                              '${_queue.length} ${_queue.length == 1 ? 'item' : 'items'}',
+                              l10n.setATagItemCount(_queue.length),
                               style: TextStyle(color: c.dim, fontSize: 12.5),
                             ),
                           ],
@@ -2201,8 +2271,7 @@ class _TaggingSettingsSectionState
                       const SizedBox(width: 8),
                       if (_queue.any((q) => _isFinishedStatus(q.status))) ...[
                         Tooltip(
-                          message:
-                              'Remove all applied, skipped, and errored items from queue (keeps files on disk)',
+                          message: l10n.setATagClearFinishedTooltip,
                           child: TextButton.icon(
                             key: const Key(
                               'tagging-queue-clear-finished-button',
@@ -2224,7 +2293,7 @@ class _TaggingSettingsSectionState
                                     color: c.dim,
                                   ),
                             label: Text(
-                              'Clear finished',
+                              l10n.setATagClearFinishedButton,
                               style: TextStyle(color: c.dim, fontSize: 12),
                             ),
                           ),
@@ -2233,7 +2302,7 @@ class _TaggingSettingsSectionState
                       ],
                       IconButton(
                         key: const Key('tagging-queue-refresh-button'),
-                        tooltip: 'Refresh tagging queue',
+                        tooltip: l10n.setATagRefreshQueueTooltip,
                         visualDensity: VisualDensity.compact,
                         onPressed: _loadingTagger
                             ? null
@@ -2307,8 +2376,7 @@ class _TaggingSettingsSectionState
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Beets is not installed on this server yet. '
-                            'You can still edit tags manually below, or install Beets for automatic matching.',
+                            l10n.setATagBeetsNotInstalledHint,
                             style: TextStyle(
                               color: c.dim,
                               fontSize: 12.5,
@@ -2320,7 +2388,7 @@ class _TaggingSettingsSectionState
                             OutlinedButton.icon(
                               onPressed: () => context.push('/admin'),
                               icon: const Icon(LucideIcons.shield, size: 14),
-                              label: const Text('Open Server Admin'),
+                              label: Text(l10n.setATagOpenServerAdmin),
                             ),
                           ],
                         ],
@@ -2343,7 +2411,7 @@ class _TaggingSettingsSectionState
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(
-                        'No items in the tagging queue.',
+                        l10n.setATagQueueEmpty,
                         style: TextStyle(color: c.dim, fontSize: 12.5),
                       ),
                     )
@@ -2363,7 +2431,7 @@ class _TaggingSettingsSectionState
           ],
         ),
         SettingsEditorialList(
-          subheading: 'Existing Library Tagging',
+          subheading: l10n.setATagExistingLibraryHeading,
           topPadding: 24,
           children: [
             Padding(
@@ -2378,7 +2446,7 @@ class _TaggingSettingsSectionState
                     onSubmitted: (v) => unawaited(_runSearch(v.trim())),
                     decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'Search songs, albums, or artists…',
+                      hintText: l10n.setATagLibrarySearchHint,
                       prefixIcon: Icon(
                         LucideIcons.search,
                         size: 16,
@@ -2386,7 +2454,7 @@ class _TaggingSettingsSectionState
                       ),
                       suffixIcon: _searchQuery.isNotEmpty
                           ? IconButton(
-                              tooltip: 'Clear search',
+                              tooltip: l10n.setAClearSearch,
                               onPressed: () {
                                 _searchCtrl.clear();
                                 _onSearchChanged('');
@@ -2406,7 +2474,7 @@ class _TaggingSettingsSectionState
                       for (final f in _LibraryTagFilter.values)
                         ButtonSegment<_LibraryTagFilter>(
                           value: f,
-                          label: Text(_filterLabel(f)),
+                          label: Text(_filterLabel(f, l10n)),
                         ),
                     ],
                     selected: {_filter},
@@ -2425,15 +2493,14 @@ class _TaggingSettingsSectionState
         ),
         if (srv?.canOpenAdmin == true)
           SettingsEditorialList(
-            subheading: 'Server Tagger Settings',
+            subheading: l10n.setATagServerTaggerHeading,
             topPadding: 24,
             children: [
               SettingsActionRow(
                 icon: LucideIcons.shield,
                 iconColor: c.accent,
-                title: 'Beets setup & path templates',
-                subtitle:
-                    'Manage Beets installation, auto-tag config, and path templates',
+                title: l10n.setATagBeetsSetupTitle,
+                subtitle: l10n.setATagBeetsSetupSubtitle,
                 onTap: () => context.push('/admin'),
               ),
             ],
@@ -2442,19 +2509,21 @@ class _TaggingSettingsSectionState
     );
   }
 
-  String _filterLabel(_LibraryTagFilter f) {
+  String _filterLabel(_LibraryTagFilter f, AppLocalizations l10n) {
     final res = _searchResult;
-    if (res == null) return f.label;
+    final label = f.localizedLabel(l10n);
+    if (res == null) return label;
     final count = switch (f) {
       _LibraryTagFilter.songs => res.songs.length,
       _LibraryTagFilter.albums => res.albums.length,
       _LibraryTagFilter.artists => res.artists.length,
     };
-    return '${f.label} ($count)';
+    return '$label ($count)';
   }
 
   Widget _buildMusicBrainzBrowserIntegrationBar(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final target = _mbListenerActive ? _effectiveTargetQueueItem() : null;
 
     return Container(
@@ -2489,7 +2558,7 @@ class _TaggingSettingsSectionState
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      'MusicBrainz Browser Integration',
+                      l10n.setATagMbBrowserIntegrationTitle,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 12.5,
@@ -2499,10 +2568,10 @@ class _TaggingSettingsSectionState
                     _buildPill(
                       key: const Key('tagger-mb-listener-status'),
                       label: _mbListenerStarting
-                          ? 'Starting…'
+                          ? l10n.setATagStarting
                           : (_mbListenerActive
-                                ? 'Listening :$_mbListenerPort'
-                                : 'Off'),
+                                ? l10n.setATagListeningPort(_mbListenerPort)
+                                : l10n.ambienceOff),
                       color: _mbListenerActive ? c.ok : c.dim,
                       showDot: _mbListenerActive,
                     ),
@@ -2525,10 +2594,10 @@ class _TaggingSettingsSectionState
                     fontSize: 12,
                     color: _mbListenerActive ? c.dim : c.text,
                   ),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'Port',
-                    contentPadding: EdgeInsets.symmetric(
+                    labelText: l10n.setATagPortLabel,
+                    contentPadding: const EdgeInsets.symmetric(
                       horizontal: 8,
                       vertical: 6,
                     ),
@@ -2548,9 +2617,8 @@ class _TaggingSettingsSectionState
           const SizedBox(height: 6),
           Text(
             _mbListenerActive
-                ? 'Listening on 127.0.0.1:$_mbListenerPort (Picard-compatible tport). '
-                      'Click the green [Tagger] button on musicbrainz.org to attach releases directly here.'
-                : 'Enable to receive releases directly from musicbrainz.org\'s green [Tagger] button while in this menu (stops automatically when you leave).',
+                ? l10n.setATagMbListenerActiveDesc(_mbListenerPort)
+                : l10n.setATagMbListenerInactiveDesc,
             style: TextStyle(color: c.dim, fontSize: 11.5, height: 1.35),
           ),
           if (_mbListenerActive) ...[
@@ -2562,8 +2630,8 @@ class _TaggingSettingsSectionState
               children: [
                 Text(
                   target != null
-                      ? 'Target: ${_queueItemTitle(target)}'
-                      : 'No reviewable queue item targeted',
+                      ? l10n.setATagMbTargetLabel(_queueItemTitle(target))
+                      : l10n.setATagMbNoTarget,
                   style: TextStyle(
                     color: target != null ? c.text : c.warn,
                     fontSize: 11.5,
@@ -2576,7 +2644,7 @@ class _TaggingSettingsSectionState
                     _openMusicBrainzSearchInBrowser(item: target),
                   ),
                   icon: const Icon(LucideIcons.externalLink, size: 13),
-                  label: const Text('Open MusicBrainz'),
+                  label: Text(l10n.setATagOpenMusicBrainz),
                 ),
               ],
             ),
@@ -2608,6 +2676,7 @@ class _TaggingSettingsSectionState
 
   Widget _buildMusicBrainzAccountBar(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final st = _mbOAuthState;
 
     return Container(
@@ -2642,7 +2711,7 @@ class _TaggingSettingsSectionState
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      'MusicBrainz Account',
+                      l10n.setATagMbAccountTitle,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 12.5,
@@ -2652,10 +2721,10 @@ class _TaggingSettingsSectionState
                     _buildPill(
                       key: const Key('tagger-mb-account-status'),
                       label: st.isLoggedIn
-                          ? 'Logged in as ${st.username}'
+                          ? l10n.setATagMbLoggedInAs(st.username)
                           : (st.isLoggingIn
-                                ? 'Waiting for browser…'
-                                : 'Signed out'),
+                                ? l10n.setATagMbWaitingForBrowser
+                                : l10n.setATagMbSignedOut),
                       color: st.isLoggedIn
                           ? c.ok
                           : (st.isLoggingIn ? c.accent : c.dim),
@@ -2672,14 +2741,18 @@ class _TaggingSettingsSectionState
                       ? null
                       : () => unawaited(_logoutMusicBrainzOAuth()),
                   icon: const Icon(LucideIcons.logOut, size: 13),
-                  label: Text(st.isLoggingOut ? 'Logging out…' : 'Log out'),
+                  label: Text(
+                    st.isLoggingOut
+                        ? l10n.setATagLoggingOut
+                        : l10n.setATagLogOut,
+                  ),
                 )
               else if (st.isLoggingIn)
                 OutlinedButton.icon(
                   key: const Key('tagger-mb-oauth-cancel'),
                   onPressed: () => unawaited(_cancelMusicBrainzOAuthLogin()),
                   icon: const Icon(LucideIcons.x, size: 13),
-                  label: const Text('Cancel'),
+                  label: Text(l10n.commonCancel),
                 )
               else
                 Wrap(
@@ -2687,7 +2760,7 @@ class _TaggingSettingsSectionState
                   runSpacing: 6,
                   children: [
                     Tooltip(
-                      message: 'Configure MetaBrainz OAuth Client ID',
+                      message: l10n.setATagMbOAuthConfigTooltip,
                       child: OutlinedButton.icon(
                         key: const Key('tagger-mb-oauth-config-toggle'),
                         onPressed: () => setState(
@@ -2695,14 +2768,14 @@ class _TaggingSettingsSectionState
                               !_mbOAuthConfigExpanded,
                         ),
                         icon: const Icon(LucideIcons.keyRound, size: 13),
-                        label: const Text('App ID'),
+                        label: Text(l10n.setATagAppIdButton),
                       ),
                     ),
                     FilledButton.tonalIcon(
                       key: const Key('tagger-mb-oauth-login'),
                       onPressed: () => unawaited(_startMusicBrainzOAuthLogin()),
                       icon: const Icon(LucideIcons.logIn, size: 13),
-                      label: const Text('Log in…'),
+                      label: Text(l10n.setATagLogInButton),
                     ),
                   ],
                 ),
@@ -2711,14 +2784,14 @@ class _TaggingSettingsSectionState
           const SizedBox(height: 6),
           Text(
             st.isLoggedIn
-                ? 'Authorized via MetaBrainz OAuth2 (PKCE). Tokens are stored in Kikite\'s encrypted credential store.'
-                : 'Sign in with your MusicBrainz account via browser OAuth2 (PKCE + loopback redirect, matching Picard).',
+                ? l10n.setATagMbOAuthAuthorizedDesc
+                : l10n.setATagMbOAuthSignedOutDesc,
             style: TextStyle(color: c.dim, fontSize: 11.5, height: 1.35),
           ),
           if (_mbOAuthConfigExpanded && !st.isLoggedIn) ...[
             const SizedBox(height: 10),
             Text(
-              'Register an application on MetaBrainz with Redirect URIs http://127.0.0.1:8000/auth (plus 8001–8004 as fallbacks), then paste its Client ID & Secret below.',
+              l10n.setATagMbOAuthRegisterHint,
               style: TextStyle(color: c.dim, fontSize: 11.5, height: 1.35),
             ),
             const SizedBox(height: 8),
@@ -2729,10 +2802,10 @@ class _TaggingSettingsSectionState
                     key: const Key('tagger-mb-oauth-client-id'),
                     controller: _mbOAuthClientIdCtrl,
                     style: TextStyle(fontSize: 12, color: c.text),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      labelText: 'MetaBrainz OAuth Client ID',
-                      contentPadding: EdgeInsets.symmetric(
+                      labelText: l10n.setATagMbOAuthClientIdLabel,
+                      contentPadding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 8,
                       ),
@@ -2746,10 +2819,10 @@ class _TaggingSettingsSectionState
                     controller: _mbOAuthClientSecretCtrl,
                     obscureText: true,
                     style: TextStyle(fontSize: 12, color: c.text),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      labelText: 'Client Secret',
-                      contentPadding: EdgeInsets.symmetric(
+                      labelText: l10n.setATagClientSecretLabel,
+                      contentPadding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 8,
                       ),
@@ -2768,7 +2841,7 @@ class _TaggingSettingsSectionState
                   onPressed: () =>
                       unawaited(_saveMusicBrainzOAuthClientCredentials()),
                   icon: const Icon(LucideIcons.save, size: 13),
-                  label: const Text('Save App ID'),
+                  label: Text(l10n.setATagSaveAppIdButton),
                 ),
                 OutlinedButton.icon(
                   key: const Key('tagger-mb-oauth-register-link'),
@@ -2776,7 +2849,7 @@ class _TaggingSettingsSectionState
                     _launchExternalUri(Uri.parse(kMetaBrainzApplicationsUrl)),
                   ),
                   icon: const Icon(LucideIcons.externalLink, size: 13),
-                  label: const Text('Register on MetaBrainz'),
+                  label: Text(l10n.setATagRegisterOnMetaBrainz),
                 ),
               ],
             ),
@@ -2800,7 +2873,8 @@ class _TaggingSettingsSectionState
 // =============================================================================
 
 String _candidateDisplayTitle(
-  TaggerCandidate? cand, {
+  TaggerCandidate? cand,
+  AppLocalizations l10n, {
   int fallbackIndex = 0,
 }) {
   if (cand == null) return '';
@@ -2808,13 +2882,15 @@ String _candidateDisplayTitle(
   for (final t in cand.tracks) {
     if (t.after.title.trim().isNotEmpty) return t.after.title.trim();
   }
-  return 'Match ${fallbackIndex + 1}';
+  return l10n.setATagMatchNumber(fallbackIndex + 1);
 }
 
-List<String> _candidateMetaDetails(TaggerCandidate cand) => <String>[
+List<String> _candidateMetaDetails(
+  TaggerCandidate cand,
+  AppLocalizations l10n,
+) => <String>[
   if (cand.dataSource.trim().isNotEmpty) cand.dataSource.trim(),
-  if (cand.trackCount > 0)
-    '${cand.trackCount} ${cand.trackCount == 1 ? 'track' : 'tracks'}',
+  if (cand.trackCount > 0) l10n.trackCountLabel(cand.trackCount),
   if (cand.country.trim().isNotEmpty) cand.country.trim(),
   if (cand.media.trim().isNotEmpty) cand.media.trim(),
   if (cand.label.trim().isNotEmpty) cand.label.trim(),
@@ -2962,20 +3038,25 @@ class _CandidateCoverThumbnail extends StatelessWidget {
 // =============================================================================
 
 enum _ManualLookupMode {
-  search('Search MusicBrainz'),
-  mbid('MusicBrainz ID / URL');
+  search,
+  mbid;
 
-  const _ManualLookupMode(this.label);
-  final String label;
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    _ManualLookupMode.search => l10n.setATagModeSearchMb,
+    _ManualLookupMode.mbid => l10n.setATagModeMbidUrl,
+  };
 }
 
 enum _MbidKind {
-  auto('Auto'),
-  release('Release'),
-  recording('Recording');
+  auto,
+  release,
+  recording;
 
-  const _MbidKind(this.label);
-  final String label;
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    _MbidKind.auto => l10n.commonAuto,
+    _MbidKind.release => l10n.setATagKindRelease,
+    _MbidKind.recording => l10n.setATagKindRecording,
+  };
 }
 
 class _TaggerManualSearchDialog extends ConsumerStatefulWidget {
@@ -3120,12 +3201,10 @@ class _TaggerManualSearchDialogState
 
   Future<void> _runMbidPreview() async {
     if (_searching || _isAttaching) return;
+    final l10n = context.l10n;
     final resolved = _resolvedMbidParams();
     if (resolved == null) {
-      setState(
-        () => _error =
-            'Enter a valid MusicBrainz UUID or musicbrainz.org release/recording URL.',
-      );
+      setState(() => _error = l10n.setATagInvalidMbidError);
       return;
     }
     final client = ref.read(subsonicClientProvider);
@@ -3165,12 +3244,10 @@ class _TaggerManualSearchDialogState
 
   Future<void> _lookupAndAttachMbid() async {
     if (_searching || _isAttaching) return;
+    final l10n = context.l10n;
     final resolved = _resolvedMbidParams();
     if (resolved == null) {
-      setState(
-        () => _error =
-            'Enter a valid MusicBrainz UUID or musicbrainz.org release/recording URL.',
-      );
+      setState(() => _error = l10n.setATagInvalidMbidError);
       return;
     }
     final client = ref.read(subsonicClientProvider);
@@ -3236,14 +3313,15 @@ class _TaggerManualSearchDialogState
 
   Widget _buildResultCard(BuildContext context, TaggerCandidate cand, int idx) {
     final c = context.colors;
+    final l10n = context.l10n;
     final confidencePct = cand.confidencePercent;
     final confidenceColor = _confidenceBadgeColor(c, confidencePct);
-    final titleText = _candidateDisplayTitle(cand, fallbackIndex: idx);
+    final titleText = _candidateDisplayTitle(cand, l10n, fallbackIndex: idx);
     final subtitleParts = <String>[
       if (cand.artist.isNotEmpty) cand.artist,
       if (cand.year > 0) '${cand.year}',
     ];
-    final metaDetails = _candidateMetaDetails(cand);
+    final metaDetails = _candidateMetaDetails(cand, l10n);
     final selectingThis = _attachingCandidateId == cand.id;
 
     return Container(
@@ -3347,7 +3425,7 @@ class _TaggerManualSearchDialogState
                     height: 14,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Select'),
+                : Text(l10n.setATagSelectButton),
           ),
         ],
       ),
@@ -3355,6 +3433,7 @@ class _TaggerManualSearchDialogState
   }
 
   Widget _buildSearchForm(BuildContext context) {
+    final l10n = context.l10n;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -3367,10 +3446,10 @@ class _TaggerManualSearchDialogState
               textInputAction: TextInputAction.search,
               onChanged: (_) => setState(() {}),
               onSubmitted: (_) => unawaited(_runSearch()),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                labelText: 'Artist',
-                hintText: 'e.g. Daft Punk',
+                labelText: l10n.librarySortArtist,
+                hintText: l10n.setATagArtistHint,
               ),
             );
             final albumField = TextField(
@@ -3379,10 +3458,10 @@ class _TaggerManualSearchDialogState
               textInputAction: TextInputAction.search,
               onChanged: (_) => setState(() {}),
               onSubmitted: (_) => unawaited(_runSearch()),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                labelText: 'Album',
-                hintText: 'e.g. Discovery',
+                labelText: l10n.librarySortAlbum,
+                hintText: l10n.setATagAlbumHint,
               ),
             );
             final titleField = TextField(
@@ -3391,10 +3470,10 @@ class _TaggerManualSearchDialogState
               textInputAction: TextInputAction.search,
               onChanged: (_) => setState(() {}),
               onSubmitted: (_) => unawaited(_runSearch()),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                labelText: 'Title',
-                hintText: 'Optional track title',
+                labelText: l10n.librarySortTitle,
+                hintText: l10n.setATagTitleHint,
               ),
             );
             final queryField = TextField(
@@ -3403,10 +3482,10 @@ class _TaggerManualSearchDialogState
               textInputAction: TextInputAction.search,
               onChanged: (_) => setState(() {}),
               onSubmitted: (_) => unawaited(_runSearch()),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                labelText: 'Freeform Query',
-                hintText: 'Any MusicBrainz query or catalog #',
+                labelText: l10n.setATagFreeformQueryLabel,
+                hintText: l10n.setATagFreeformQueryHint,
               ),
             );
 
@@ -3458,7 +3537,7 @@ class _TaggerManualSearchDialogState
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(LucideIcons.search, size: 15),
-            label: const Text('Search'),
+            label: Text(l10n.commonSearch),
           ),
         ),
       ],
@@ -3467,6 +3546,7 @@ class _TaggerManualSearchDialogState
 
   Widget _buildMbidForm(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final raw = _mbidCtrl.text.trim();
     final parsed = _parsedMbid;
     final hasValidMbid = parsed != null;
@@ -3475,20 +3555,19 @@ class _TaggerManualSearchDialogState
     Color helperColor = c.dim;
     if (raw.isNotEmpty) {
       if (parsed == null) {
-        helperText =
-            'Enter a valid UUID or https://musicbrainz.org/release/... or /recording/... URL';
+        helperText = l10n.setATagMbidHelperInvalid;
         helperColor = c.err;
       } else if (parsed.kind == 'release') {
-        helperText = 'Detected Release MBID: ${parsed.id}';
+        helperText = l10n.setATagMbidDetectedRelease(parsed.id);
         helperColor = c.ok;
       } else if (parsed.kind == 'recording') {
-        helperText = 'Detected Recording MBID: ${parsed.id}';
+        helperText = l10n.setATagMbidDetectedRecording(parsed.id);
         helperColor = c.ok;
       } else {
         final effective = _mbidKind == _MbidKind.recording
-            ? 'Recording'
-            : 'Release';
-        helperText = 'Valid MBID (${parsed.id}) — will look up as $effective';
+            ? l10n.setATagKindRecording
+            : l10n.setATagKindRelease;
+        helperText = l10n.setATagMbidValidAs(parsed.id, effective);
         helperColor = c.ok;
       }
     }
@@ -3501,12 +3580,11 @@ class _TaggerManualSearchDialogState
           controller: _mbidCtrl,
           onChanged: _onMbidInputChanged,
           onSubmitted: (_) => unawaited(_runMbidPreview()),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             isDense: true,
-            labelText: 'MusicBrainz Release / Recording ID or URL',
-            hintText:
-                'https://musicbrainz.org/release/<uuid> or bare UUID',
-            prefixIcon: Icon(LucideIcons.link, size: 15),
+            labelText: l10n.setATagMbidInputLabel,
+            hintText: l10n.setATagMbidInputHint,
+            prefixIcon: const Icon(LucideIcons.link, size: 15),
           ),
         ),
         if (helperText != null) ...[
@@ -3527,7 +3605,10 @@ class _TaggerManualSearchDialogState
               key: const Key('mb-mbid-kind-selector'),
               segments: [
                 for (final k in _MbidKind.values)
-                  ButtonSegment<_MbidKind>(value: k, label: Text(k.label)),
+                  ButtonSegment<_MbidKind>(
+                    value: k,
+                    label: Text(k.localizedLabel(l10n)),
+                  ),
               ],
               selected: {_mbidKind},
               onSelectionChanged: (sel) {
@@ -3552,7 +3633,7 @@ class _TaggerManualSearchDialogState
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(LucideIcons.search, size: 14),
-                  label: const Text('Preview'),
+                  label: Text(l10n.setATagPreviewButton),
                 ),
                 FilledButton.icon(
                   key: const Key('mb-mbid-attach'),
@@ -3566,7 +3647,7 @@ class _TaggerManualSearchDialogState
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(LucideIcons.check, size: 15),
-                  label: const Text('Lookup & Attach'),
+                  label: Text(l10n.setATagLookupAttachButton),
                 ),
               ],
             ),
@@ -3579,6 +3660,7 @@ class _TaggerManualSearchDialogState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final itemLabel = widget.item.label.trim().isNotEmpty
         ? widget.item.label.trim()
         : (widget.item.files.isNotEmpty
@@ -3604,7 +3686,7 @@ class _TaggerManualSearchDialogState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Search MusicBrainz / MBID',
+                          l10n.setATagSearchDialogTitle,
                           style: TextStyle(
                             color: c.text,
                             fontSize: 16,
@@ -3612,7 +3694,7 @@ class _TaggerManualSearchDialogState
                           ),
                         ),
                         Text(
-                          '$itemLabel · ${widget.item.files.length} ${widget.item.files.length == 1 ? 'file' : 'files'}',
+                          '$itemLabel · ${l10n.setATagFileCount(widget.item.files.length)}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(color: c.dim, fontSize: 12),
@@ -3621,7 +3703,7 @@ class _TaggerManualSearchDialogState
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: l10n.commonClose,
                     onPressed: _isAttaching
                         ? null
                         : () => Navigator.of(context).pop(),
@@ -3632,16 +3714,16 @@ class _TaggerManualSearchDialogState
               const SizedBox(height: 12),
               SegmentedButton<_ManualLookupMode>(
                 key: const Key('mb-lookup-mode-selector'),
-                segments: const [
+                segments: [
                   ButtonSegment<_ManualLookupMode>(
                     value: _ManualLookupMode.search,
-                    icon: Icon(LucideIcons.search, size: 14),
-                    label: Text('Search MusicBrainz'),
+                    icon: const Icon(LucideIcons.search, size: 14),
+                    label: Text(_ManualLookupMode.search.localizedLabel(l10n)),
                   ),
                   ButtonSegment<_ManualLookupMode>(
                     value: _ManualLookupMode.mbid,
-                    icon: Icon(LucideIcons.link, size: 14),
-                    label: Text('MusicBrainz ID / URL'),
+                    icon: const Icon(LucideIcons.link, size: 14),
+                    label: Text(_ManualLookupMode.mbid.localizedLabel(l10n)),
                   ),
                 ],
                 selected: {_mode},
@@ -3689,10 +3771,10 @@ class _TaggerManualSearchDialogState
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         child: Text(
                           _hasSearched
-                              ? 'No MusicBrainz matches found. Try adjusting your search terms or pasting an MBID / URL.'
+                              ? l10n.setATagNoMbMatchesFound
                               : _mode == _ManualLookupMode.search
-                              ? 'Adjust Artist, Album, Title, or Freeform Query and press Enter or click Search.'
-                              : 'Paste a MusicBrainz release or recording URL / UUID, then click Preview or Lookup & Attach.',
+                              ? l10n.setATagSearchModePrompt
+                              : l10n.setATagMbidModePrompt,
                           style: TextStyle(color: c.dim, fontSize: 12.5),
                         ),
                       )
@@ -3701,7 +3783,7 @@ class _TaggerManualSearchDialogState
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            'Results (${_results.length})',
+                            l10n.setATagResultsCount(_results.length),
                             style: TextStyle(
                               color: c.dim,
                               fontSize: 11.5,
@@ -3751,7 +3833,7 @@ class _TaggerManualSearchDialogState
                                     ),
                                   ),
                           icon: const Icon(LucideIcons.filePlus2, size: 14),
-                          label: const Text('Add to MusicBrainz…'),
+                          label: Text(l10n.setATagAddToMbButton),
                         ),
                       if (widget.onOpenInBrowser != null)
                         OutlinedButton.icon(
@@ -3769,8 +3851,10 @@ class _TaggerManualSearchDialogState
                           icon: const Icon(LucideIcons.globe, size: 14),
                           label: Text(
                             widget.activeTaggerPort != null
-                                ? 'Open in Browser (Tagger :${widget.activeTaggerPort})'
-                                : 'Open in Browser',
+                                ? l10n.setATagOpenInBrowserPort(
+                                    widget.activeTaggerPort!,
+                                  )
+                                : l10n.setATagOpenInBrowser,
                           ),
                         ),
                     ],
@@ -3779,7 +3863,7 @@ class _TaggerManualSearchDialogState
                     onPressed: _isAttaching
                         ? null
                         : () => Navigator.of(context).pop(),
-                    child: const Text('Cancel'),
+                    child: Text(l10n.commonCancel),
                   ),
                 ],
               ),
@@ -4013,7 +4097,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
     }
   }
 
-  String _trackDropdownLabel(int index) {
+  String _trackDropdownLabel(int index, AppLocalizations l10n) {
     final t = _tracks[index];
     final numLabel = t.track > 0
         ? t.track.toString().padLeft(2, '0')
@@ -4024,7 +4108,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
               ? t.filename
               : (t.path.isNotEmpty
                     ? t.path.split('/').last
-                    : 'Track ${index + 1}'));
+                    : l10n.setATagTrackNumber(index + 1)));
     return '$numLabel · $name';
   }
 
@@ -4045,6 +4129,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final activeTrack = _tracks[_selectedTrackIndex];
     final fileCaption = activeTrack.filename.isNotEmpty
         ? activeTrack.filename
@@ -4069,7 +4154,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Edit Tags Manually',
+                          l10n.setATagEditManuallyTitle,
                           style: TextStyle(
                             color: c.text,
                             fontSize: 16,
@@ -4091,7 +4176,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: l10n.commonClose,
                     onPressed: _saving
                         ? null
                         : () => Navigator.of(context).pop(false),
@@ -4110,15 +4195,17 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                         isExpanded: true,
                         decoration: InputDecoration(
                           isDense: true,
-                          labelText:
-                              'Track (${_selectedTrackIndex + 1} of ${_tracks.length})',
+                          labelText: l10n.setATagTrackOfTotal(
+                            _selectedTrackIndex + 1,
+                            _tracks.length,
+                          ),
                         ),
                         items: [
                           for (var i = 0; i < _tracks.length; i++)
                             DropdownMenuItem<int>(
                               value: i,
                               child: Text(
-                                _trackDropdownLabel(i),
+                                _trackDropdownLabel(i, l10n),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -4133,12 +4220,11 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                     ),
                     const SizedBox(width: 8),
                     Tooltip(
-                      message:
-                          'Copy Artist, Album, Album Artist, Year, Genre, Disc & Release ID to all tracks',
+                      message: l10n.setATagCopyAlbumTooltip,
                       child: OutlinedButton(
                         key: const Key('manual-tag-copy-album'),
                         onPressed: _saving ? null : _copyAlbumFieldsToAllTracks,
-                        child: const Text('Copy album to all'),
+                        child: Text(l10n.setATagCopyAlbumButton),
                       ),
                     ),
                   ],
@@ -4153,9 +4239,9 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                       TextField(
                         key: const Key('manual-tag-title'),
                         controller: _titleCtrl,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          labelText: 'Title',
+                          labelText: l10n.librarySortTitle,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -4165,9 +4251,9 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: TextField(
                               key: const Key('manual-tag-artist'),
                               controller: _artistCtrl,
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 isDense: true,
-                                labelText: 'Artist',
+                                labelText: l10n.librarySortArtist,
                               ),
                             ),
                           ),
@@ -4176,9 +4262,9 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: TextField(
                               key: const Key('manual-tag-album-artist'),
                               controller: _albumArtistCtrl,
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 isDense: true,
-                                labelText: 'Album Artist',
+                                labelText: l10n.setATagFieldAlbumArtist,
                               ),
                             ),
                           ),
@@ -4188,9 +4274,9 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                       TextField(
                         key: const Key('manual-tag-album'),
                         controller: _albumCtrl,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          labelText: 'Album',
+                          labelText: l10n.librarySortAlbum,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -4201,7 +4287,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: _numField(
                               key: const Key('manual-tag-year'),
                               controller: _yearCtrl,
-                              label: 'Year',
+                              label: l10n.librarySortYear,
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -4209,9 +4295,9 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: TextField(
                               key: const Key('manual-tag-genre'),
                               controller: _genreCtrl,
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 isDense: true,
-                                labelText: 'Genre',
+                                labelText: l10n.tagEditorGenre,
                               ),
                             ),
                           ),
@@ -4224,7 +4310,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: _numField(
                               key: const Key('manual-tag-track'),
                               controller: _trackCtrl,
-                              label: 'Track',
+                              label: l10n.tagEditorTrack,
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -4232,7 +4318,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: _numField(
                               key: const Key('manual-tag-track-total'),
                               controller: _trackTotalCtrl,
-                              label: 'Track Total',
+                              label: l10n.tagEditorTrackTotal,
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -4240,7 +4326,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: _numField(
                               key: const Key('manual-tag-disc'),
                               controller: _discCtrl,
-                              label: 'Disc',
+                              label: l10n.tagEditorDisc,
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -4248,7 +4334,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: _numField(
                               key: const Key('manual-tag-disc-total'),
                               controller: _discTotalCtrl,
-                              label: 'Disc Total',
+                              label: l10n.tagEditorDiscTotal,
                             ),
                           ),
                         ],
@@ -4260,9 +4346,9 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: TextField(
                               key: const Key('manual-tag-mb-recording-id'),
                               controller: _mbRecordingCtrl,
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 isDense: true,
-                                labelText: 'MB Recording ID',
+                                labelText: l10n.setATagFieldMbRecordingId,
                               ),
                             ),
                           ),
@@ -4271,9 +4357,9 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: TextField(
                               key: const Key('manual-tag-mb-release-id'),
                               controller: _mbReleaseCtrl,
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 isDense: true,
-                                labelText: 'MB Release ID',
+                                labelText: l10n.setATagFieldMbReleaseId,
                               ),
                             ),
                           ),
@@ -4309,7 +4395,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                     onPressed: _saving
                         ? null
                         : () => Navigator.of(context).pop(false),
-                    child: const Text('Cancel'),
+                    child: Text(l10n.commonCancel),
                   ),
                   const SizedBox(width: 8),
                   FilledButton.icon(
@@ -4324,7 +4410,7 @@ class _ManualTagEditDialogState extends ConsumerState<_ManualTagEditDialog> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(LucideIcons.check, size: 15),
-                    label: const Text('Apply Tags'),
+                    label: Text(l10n.setATagApplyTagsButton),
                   ),
                 ],
               ),

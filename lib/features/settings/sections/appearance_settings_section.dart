@@ -96,7 +96,7 @@ class AppearanceSettingsSection extends ConsumerWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                mode.label,
+                mode.localizedLabel(l10n),
                 style: TextStyle(
                   color: preview.text,
                   fontSize: 12.5,
@@ -107,22 +107,27 @@ class AppearanceSettingsSection extends ConsumerWidget {
           ),
         ),
       );
-      return mode.subtitle != null
-          ? Tooltip(message: mode.subtitle!, child: chip)
+      final modeSubtitle = mode.localizedSubtitle(l10n);
+      return modeSubtitle != null
+          ? Tooltip(message: modeSubtitle, child: chip)
           : chip;
     }
 
     String themeSubtitle(AppThemeMode mode, String fallback) {
       if (!mode.isMaterialYou) return fallback;
+      final sub = mode.localizedSubtitle(l10n) ?? fallback;
       if (systemPalette != null) {
-        return '${mode.subtitle!} · Active: ${systemPalette.sourceLabel}';
+        return l10n.setBThemeActiveSource(
+          sub,
+          systemPalette.sourceLabel,
+        );
       }
-      return mode.subtitle!;
+      return sub;
     }
 
     String ambienceStyleLabel(AmbienceStyle style) => switch (style) {
       AmbienceStyle.blur => l10n.ambienceBlur,
-      AmbienceStyle.coverBlur => style.label,
+      AmbienceStyle.coverBlur => l10n.setBAmbienceCoverBlur,
       AmbienceStyle.gradient => l10n.ambienceGradient,
       AmbienceStyle.solid => l10n.ambienceSolid,
       AmbienceStyle.none => l10n.ambienceOff,
@@ -287,9 +292,9 @@ class AppearanceSettingsSection extends ConsumerWidget {
             children: [
               for (final acc in AppAccent.values)
                 Tooltip(
-                  message: acc.label,
+                  message: acc.localizedLabel(l10n),
                   child: Semantics(
-                    label: acc.label,
+                    label: acc.localizedLabel(l10n),
                     button: true,
                     selected: settings.accent == acc,
                     child: InkWell(

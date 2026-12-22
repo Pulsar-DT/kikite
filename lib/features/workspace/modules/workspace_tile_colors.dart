@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
@@ -234,7 +235,9 @@ Future<void> toggleWorkspaceTrackFavorite(
     ctrl.updateTrackStarred(track.id, current);
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Could not update favorite: $e')),
+        SnackBar(
+          content: Text(context.l10n.wsCouldNotUpdateFavorite(e.toString())),
+        ),
       );
     }
   }
@@ -284,7 +287,43 @@ IconData workspaceActionDefaultIcon(
 }
 
 /// Short human-readable label for a [WorkspaceActionId] string.
-String workspaceActionShortLabel(String actionId, PlaybackState pb) {
+String workspaceActionShortLabel(
+  String actionId,
+  PlaybackState pb, {
+  AppLocalizations? l10n,
+}) {
+  if (l10n != null) {
+    return switch (actionId) {
+      'dismiss' => l10n.commonClose,
+      'playPause' => pb.playing ? l10n.commonPause : l10n.commonPlay,
+      'previous' => l10n.wsActionShortPrev,
+      'next' => l10n.commonNext,
+      'shuffle' => l10n.commonShuffle,
+      'repeat' => pb.queue.repeatMode == RepeatMode.one
+          ? l10n.wsActionShortRepeat1
+          : l10n.wsActionRepeat,
+      'skipBack15' => l10n.wsActionShortSkipBack15,
+      'skipForward15' => l10n.wsActionShortSkipForward15,
+      'favorite' => l10n.wsActionShortLike,
+      'more' => l10n.wsActionShortMore,
+      'queue' => l10n.wsActionShortUpNext,
+      'lyrics' => l10n.playerLyrics,
+      'devices' => l10n.wsActionShortDevices,
+      'cast' => l10n.playerCast,
+      'speed' =>
+        '${pb.playbackSpeed.toStringAsFixed(pb.playbackSpeed == pb.playbackSpeed.roundToDouble() ? 1 : 2)}×',
+      'sleepTimer' => l10n.wsActionShortSleep,
+      'quality' => l10n.wsActionShortQuality,
+      'equalizer' => l10n.wsActionShortEq,
+      'addToPlaylist' => l10n.wsActionShortPlaylist,
+      'share' => l10n.commonShare,
+      'mute' => pb.volume <= 0.01 ? l10n.playerUnmute : l10n.playerMute,
+      'layoutSwitch' => l10n.wsActionShortLayout,
+      'layoutBack' => l10n.commonBack,
+      'editLayout' => l10n.commonEdit,
+      _ => WorkspaceActionId.fromId(actionId)?.localizedLabel(l10n) ?? actionId,
+    };
+  }
   return switch (actionId) {
     'dismiss' => 'Close',
     'playPause' => pb.playing ? 'Pause' : 'Play',
@@ -501,6 +540,7 @@ Future<void> showWorkspaceSpeedSheet(
     showDragHandle: true,
     builder: (ctx) => Consumer(
       builder: (ctx, sheetRef, _) {
+        final l10n = ctx.l10n;
         final c = ctx.colors;
         final pb = sheetRef.watch(playbackProvider);
         final ctrl = sheetRef.read(playbackControllerProvider);
@@ -518,7 +558,7 @@ Future<void> showWorkspaceSpeedSheet(
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Playback Speed',
+                        l10n.wsActionSpeed,
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
@@ -539,7 +579,7 @@ Future<void> showWorkspaceSpeedSheet(
                 if (locked) ...[
                   const SizedBox(height: 8),
                   Text(
-                    'Playback speed is locked to 1.0× during shared sessions.',
+                    l10n.wsSpeedLockedBySession,
                     style: TextStyle(fontSize: 12, color: c.dim),
                   ),
                 ],

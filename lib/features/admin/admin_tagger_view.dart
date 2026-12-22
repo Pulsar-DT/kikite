@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -102,22 +103,23 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
   Future<void> _uninstall() async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Uninstall Beets Tagger?'),
-        content: const Text(
-          'This removes the server-managed Beets virtual environment. Your music library files will not be touched.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Uninstall'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final dialogL10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(dialogL10n.admUninstallBeetsTitle),
+          content: Text(dialogL10n.admUninstallBeetsBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(dialogL10n.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(dialogL10n.admUninstall),
+            ),
+          ],
+        );
+      },
     );
     if (confirm != true || !mounted) return;
     setState(() {
@@ -148,7 +150,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
       await widget.onRefresh();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Tagger settings saved')),
+          SnackBar(content: Text(context.l10n.admTaggerSettingsSaved)),
         );
       }
     } catch (e) {
@@ -180,6 +182,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final status = widget.status;
     final presets = status?.presets ?? const <TaggerTemplatePreset>[];
 
@@ -194,9 +197,9 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
           const SizedBox(height: AppTokens.spaceMd),
         ],
         AdminSectionCard(
-          title: 'Beets Backend',
+          title: l10n.admBeetsBackend,
           trailing: IconButton(
-            tooltip: 'Refresh tagger',
+            tooltip: l10n.admRefreshTagger,
             onPressed: () => unawaited(widget.onRefresh()),
             icon: const Icon(LucideIcons.refreshCw, size: 16),
           ),
@@ -209,26 +212,26 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                 children: [
                   _StatusChip(
                     label: status?.pythonAvailable == true
-                        ? 'Python 3 Ready'
-                        : 'Python 3 Missing',
+                        ? l10n.admPython3Ready
+                        : l10n.admPython3Missing,
                     color: status?.pythonAvailable == true ? c.ok : c.err,
                     icon: LucideIcons.terminal,
                   ),
                   _StatusChip(
                     label: status?.fpcalcAvailable == true
-                        ? 'fpcalc Ready'
-                        : 'fpcalc Missing',
+                        ? l10n.admFpcalcReady
+                        : l10n.admFpcalcMissing,
                     color: status?.fpcalcAvailable == true ? c.ok : c.warn,
                     icon: LucideIcons.audioWaveform,
                   ),
                   _StatusChip(
                     label: status?.installing == true
-                        ? 'Installing Beets…'
+                        ? l10n.admInstallingBeetsEllipsis
                         : status?.installed == true
                         ? (status!.beetsVersion.isNotEmpty
-                              ? 'Beets ${status.beetsVersion}'
-                              : 'Beets Installed')
-                        : 'Beets Not Installed',
+                              ? l10n.admBeetsVersion(status.beetsVersion)
+                              : l10n.admBeetsInstalled)
+                        : l10n.admBeetsNotInstalled,
                     color: status?.installing == true
                         ? c.warn
                         : status?.installed == true
@@ -255,8 +258,8 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                     Expanded(
                       child: Text(
                         status?.installing == true
-                            ? 'Installing Beets in server virtual environment…'
-                            : 'Working…',
+                            ? l10n.admInstallingBeetsVenv
+                            : l10n.admWorkingEllipsis,
                         style: TextStyle(color: c.dim, fontSize: 13),
                       ),
                     ),
@@ -265,7 +268,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                       onPressed: _uninstall,
                       icon: Icon(LucideIcons.trash2, size: 15, color: c.err),
                       label: Text(
-                        'Uninstall Beets',
+                        l10n.admUninstallBeets,
                         style: TextStyle(color: c.err),
                       ),
                     ),
@@ -275,7 +278,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                           ? _install
                           : null,
                       icon: const Icon(LucideIcons.download, size: 15),
-                      label: const Text('Install Beets'),
+                      label: Text(l10n.admInstallBeets),
                     ),
                   ],
                 ],
@@ -285,7 +288,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
         ),
         const SizedBox(height: AppTokens.spaceLg),
         AdminSectionCard(
-          title: 'Tagger Settings',
+          title: l10n.admTaggerSettings,
           trailing: FilledButton.icon(
             onPressed: _saving ? null : _saveConfig,
             icon: _saving
@@ -295,16 +298,16 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(LucideIcons.save, size: 15),
-            label: const Text('Save'),
+            label: Text(l10n.commonSave),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Auto-tag uploads'),
+                title: Text(l10n.admAutoTagUploads),
                 subtitle: Text(
-                  'Automatically identify newly uploaded tracks with Beets',
+                  l10n.admAutoTagUploadsSubtitle,
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
                 value: _draft.enabled,
@@ -312,9 +315,9 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
               ),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Always review'),
+                title: Text(l10n.admAlwaysReview),
                 subtitle: Text(
-                  'Hold all matches in the review queue before writing tags',
+                  l10n.admAlwaysReviewSubtitle,
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
                 value: _draft.reviewAll,
@@ -322,9 +325,9 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
               ),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Organize files'),
+                title: Text(l10n.admOrganizeFiles),
                 subtitle: Text(
-                  'Rename and move files using the path template on apply',
+                  l10n.admOrganizeFilesSubtitle,
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
                 value: _draft.organizeFiles,
@@ -333,9 +336,9 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
               ),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Fetch cover art'),
+                title: Text(l10n.admFetchCoverArt),
                 subtitle: Text(
-                  'Download and embed album artwork when available',
+                  l10n.admFetchCoverArtSubtitle,
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
                 value: _draft.fetchArt,
@@ -343,9 +346,9 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
               ),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('AcoustID fingerprinting'),
+                title: Text(l10n.admAcoustIdFingerprinting),
                 subtitle: Text(
-                  'Use fpcalc acoustic fingerprints for untagged audio',
+                  l10n.admAcoustIdFingerprintingSubtitle,
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
                 value: _draft.useAcoustID,
@@ -358,8 +361,8 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                     child: TextField(
                       controller: _pathTemplateCtrl,
                       onChanged: (_) => _dirty = true,
-                      decoration: const InputDecoration(
-                        labelText: 'Path template',
+                      decoration: InputDecoration(
+                        labelText: l10n.admPathTemplate,
                         hintText: r'$albumartist/$album ($year)/$track - $title',
                       ),
                     ),
@@ -367,7 +370,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                   const SizedBox(width: 8),
                   OutlinedButton(
                     onPressed: _previewing ? null : _previewPath,
-                    child: Text(_previewing ? '…' : 'Preview'),
+                    child: Text(_previewing ? '…' : l10n.admPreview),
                   ),
                 ],
               ),
@@ -420,7 +423,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
         ),
         const SizedBox(height: AppTokens.spaceLg),
         AdminSectionCard(
-          title: 'Library Tagging & Review Queue',
+          title: l10n.admLibraryTaggingReviewQueue,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -428,7 +431,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Review queued Beets matches and edit song, album, or artist tags in Onzoku Manager → Tagging.',
+                  l10n.admLibraryTaggingReviewQueueBody,
                   style: TextStyle(color: c.dim, fontSize: 13, height: 1.35),
                 ),
               ),
@@ -441,7 +444,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                   }
                 },
                 icon: const Icon(LucideIcons.arrowUpRight, size: 14),
-                label: const Text('Open Tagging'),
+                label: Text(l10n.tagEditorOpenTagging),
               ),
             ],
           ),

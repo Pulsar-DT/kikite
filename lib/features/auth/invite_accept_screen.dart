@@ -12,6 +12,7 @@ import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 
 /// Public screen for redeeming a one-time Onzoku invite or password-reset link
 /// (`/invite/:token?server=...`).
@@ -41,6 +42,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
   bool _obscurePass = true;
   bool _obscureConfirm = true;
   String? _loadError;
+  bool _missingServerUrl = false;
   String? _submitError;
   OnzokuInviteInfo? _info;
   String _effectiveServerUrl = '';
@@ -96,8 +98,8 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
       setState(() {
         _loading = false;
         _info = null;
-        _loadError =
-            'Server URL is missing from this invite link. Enter your Onzoku server URL below to continue.';
+        _loadError = null;
+        _missingServerUrl = true;
       });
       return;
     }
@@ -106,6 +108,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
       _effectiveServerUrl = targetServer;
       _loading = true;
       _loadError = null;
+      _missingServerUrl = false;
       _submitError = null;
     });
 
@@ -133,12 +136,13 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
       setState(() {
         _info = null;
         _loading = false;
-        _loadError = 'Could not load invite: $e';
+        _loadError = context.l10n.miscInviteLoadError('$e');
       });
     }
   }
 
   Future<void> _submit() async {
+    final l10n = context.l10n;
     final info = _info;
     if (info == null) return;
     final newUsername = _userCtrl.text.trim();
@@ -147,15 +151,15 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
     final confirm = _confirmCtrl.text;
 
     if (newUsername.isEmpty) {
-      setState(() => _submitError = 'Username cannot be empty.');
+      setState(() => _submitError = l10n.miscInviteUsernameEmpty);
       return;
     }
     if (password.isEmpty) {
-      setState(() => _submitError = 'Please enter a new password.');
+      setState(() => _submitError = l10n.miscInviteEnterNewPassword);
       return;
     }
     if (password != confirm) {
-      setState(() => _submitError = 'Passwords do not match.');
+      setState(() => _submitError = l10n.miscInvitePasswordsMismatch);
       return;
     }
 
@@ -215,7 +219,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
       setState(() => _submitError = e.message);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _submitError = 'Failed to complete setup: $e');
+      setState(() => _submitError = l10n.miscInviteSetupFailed('$e'));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -232,6 +236,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final info = _info;
     final isReset = info?.isReset == true;
 
@@ -278,12 +283,12 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                             children: [
                               Text(
                                 _loading
-                                    ? 'Checking invite link…'
+                                    ? l10n.miscInviteChecking
                                     : (info == null
-                                          ? 'Invite link unavailable'
+                                          ? l10n.miscInviteUnavailable
                                           : (isReset
-                                                ? 'Reset your password'
-                                                : 'Set up your account')),
+                                                ? l10n.miscInviteResetPasswordTitle
+                                                : l10n.miscInviteSetupAccountTitle)),
                                 style: Theme.of(context).textTheme.titleMedium
                                     ?.copyWith(
                                       color: c.text,
@@ -325,8 +330,9 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                           ),
                         ),
                         child: Text(
-                          _loadError ??
-                              'This invite link is invalid, expired, or has already been used.',
+                          _missingServerUrl
+                              ? l10n.miscInviteServerUrlMissing
+                              : (_loadError ?? l10n.miscInviteInvalidDefault),
                           style: TextStyle(color: c.err, fontSize: 13),
                         ),
                       ),
@@ -335,8 +341,8 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                         TextField(
                           controller: _serverCtrl,
                           keyboardType: TextInputType.url,
-                          decoration: const InputDecoration(
-                            labelText: 'Server URL',
+                          decoration: InputDecoration(
+                            labelText: l10n.onboardingServerUrl,
                             hintText: 'https://music.example.com',
                           ),
                         ),
@@ -345,7 +351,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                           onPressed: () => _loadInviteInfo(
                             overrideServer: _serverCtrl.text.trim(),
                           ),
-                          child: const Text('Continue'),
+                          child: Text(l10n.commonContinue),
                         ),
                       ] else ...[
                         const SizedBox(height: AppTokens.spaceMd),
@@ -354,12 +360,12 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                           children: [
                             TextButton(
                               onPressed: () => _loadInviteInfo(),
-                              child: const Text('Retry'),
+                              child: Text(l10n.commonRetry),
                             ),
                             const SizedBox(width: 8),
                             FilledButton(
                               onPressed: () => context.go('/'),
-                              child: const Text('Go to Kikite'),
+                              child: Text(l10n.miscGoToKikite),
                             ),
                           ],
                         ),
@@ -384,8 +390,12 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                             Expanded(
                               child: Text(
                                 isReset
-                                    ? 'Password reset for ${info.username}'
-                                    : 'Assigned account: ${info.username}',
+                                    ? l10n.miscInvitePasswordResetFor(
+                                        info.username,
+                                      )
+                                    : l10n.miscInviteAssignedAccount(
+                                        info.username,
+                                      ),
                                 style: TextStyle(
                                   color: c.text,
                                   fontSize: 13,
@@ -401,8 +411,8 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                         controller: _userCtrl,
                         enabled: !_submitting,
                         textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(
-                          labelText: 'Username',
+                        decoration: InputDecoration(
+                          labelText: l10n.onboardingUsername,
                         ),
                       ),
                       const SizedBox(height: AppTokens.spaceSm),
@@ -411,8 +421,8 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                         enabled: !_submitting,
                         keyboardType: TextInputType.emailAddress,
                         textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(
-                          labelText: 'Email (optional)',
+                        decoration: InputDecoration(
+                          labelText: l10n.miscEmailOptional,
                         ),
                       ),
                       const SizedBox(height: AppTokens.spaceSm),
@@ -422,7 +432,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                         obscureText: _obscurePass,
                         textInputAction: TextInputAction.next,
                         decoration: InputDecoration(
-                          labelText: 'New password',
+                          labelText: l10n.miscNewPassword,
                           suffixIcon: IconButton(
                             onPressed: () =>
                                 setState(() => _obscurePass = !_obscurePass),
@@ -445,7 +455,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                           if (!_submitting) unawaited(_submit());
                         },
                         decoration: InputDecoration(
-                          labelText: 'Confirm password',
+                          labelText: l10n.miscConfirmPassword,
                           suffixIcon: IconButton(
                             onPressed: () => setState(
                               () => _obscureConfirm = !_obscureConfirm,
@@ -479,8 +489,8 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                               )
                             : Text(
                                 isReset
-                                    ? 'Reset password & sign in'
-                                    : 'Complete setup & sign in',
+                                    ? l10n.miscResetPasswordAndSignIn
+                                    : l10n.miscCompleteSetupAndSignIn,
                               ),
                       ),
                     ],

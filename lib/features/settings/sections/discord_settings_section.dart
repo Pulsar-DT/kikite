@@ -113,10 +113,19 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
                   vertical: 10,
                 ),
               ),
-              items: const [
-                DropdownMenuItem(value: 0, child: Text('App name')),
-                DropdownMenuItem(value: 2, child: Text('Song title')),
-                DropdownMenuItem(value: 1, child: Text('Artist name')),
+              items: [
+                DropdownMenuItem(
+                  value: 0,
+                  child: Text(l10n.setBDiscordDisplayAppName),
+                ),
+                DropdownMenuItem(
+                  value: 2,
+                  child: Text(l10n.setBDiscordDisplaySongTitle),
+                ),
+                DropdownMenuItem(
+                  value: 1,
+                  child: Text(l10n.setBDiscordDisplayArtistName),
+                ),
               ],
               onChanged: (v) {
                 if (v != null) {
@@ -138,11 +147,23 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
                   vertical: 10,
                 ),
               ),
-              items: const [
-                DropdownMenuItem(value: 2, child: Text('Listening')),
-                DropdownMenuItem(value: 0, child: Text('Playing')),
-                DropdownMenuItem(value: 3, child: Text('Watching')),
-                DropdownMenuItem(value: 5, child: Text('Competing')),
+              items: [
+                DropdownMenuItem(
+                  value: 2,
+                  child: Text(l10n.setBDiscordActivityListening),
+                ),
+                DropdownMenuItem(
+                  value: 0,
+                  child: Text(l10n.setBDiscordActivityPlaying),
+                ),
+                DropdownMenuItem(
+                  value: 3,
+                  child: Text(l10n.setBDiscordActivityWatching),
+                ),
+                DropdownMenuItem(
+                  value: 5,
+                  child: Text(l10n.setBDiscordActivityCompeting),
+                ),
               ],
               onChanged: (v) {
                 if (v != null) {
@@ -155,11 +176,10 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
             title: l10n.settingsCoverArtSource,
             subtitle: switch (settings.discordImagePriority) {
               DiscordImagePriority.server =>
-                'Uses public server art first; local/LAN servers fall back to MusicBrainz + CAA.',
+                l10n.setBDiscordCoverArtServerLocal,
               DiscordImagePriority.musicbrainz =>
-                'Looks up MusicBrainz + Cover Art Archive first, falling back to public server art.',
-              DiscordImagePriority.none =>
-                'Disable cover art in Discord and show the default Kikite icon.',
+                l10n.setBDiscordCoverArtMusicBrainz,
+              DiscordImagePriority.none => l10n.setBDiscordCoverArtNone,
             },
             desktopControlWidth: 240,
             control: DropdownButtonFormField<DiscordImagePriority>(
@@ -174,7 +194,16 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
               ),
               items: [
                 for (final p in DiscordImagePriority.values)
-                  DropdownMenuItem(value: p, child: Text(p.label)),
+                  DropdownMenuItem(
+                    value: p,
+                    child: Text(switch (p) {
+                      DiscordImagePriority.server =>
+                        l10n.setBDiscordImagePriorityServer,
+                      DiscordImagePriority.musicbrainz =>
+                        l10n.setBDiscordImagePriorityMbz,
+                      DiscordImagePriority.none => l10n.ambienceOff,
+                    }),
+                  ),
               ],
               onChanged: (v) {
                 if (v != null) {
@@ -428,11 +457,11 @@ class _ServerDiscordPresenceSectionState
     final statusLower = cfg.status.toLowerCase();
     final (statusLabel, statusColor) = switch (statusLower) {
       'connected' => (l10n.settingsConnected, c.ok),
-      'connecting' => ('Connecting...', c.warn),
-      'idle' => ('Idle — waiting for playback', c.dim),
-      'auth_failed' => ('Token rejected', c.err),
-      'error' => ('Connection error', c.err),
-      _ => ('Disabled', c.dim),
+      'connecting' => (l10n.setBDiscordStatusConnecting, c.warn),
+      'idle' => (l10n.setBDiscordStatusIdle, c.dim),
+      'auth_failed' => (l10n.setBDiscordStatusTokenRejected, c.err),
+      'error' => (l10n.setBDiscordStatusConnectionError, c.err),
+      _ => (l10n.setBDiscordStatusDisabled, c.dim),
     };
     final pillColor = _loading ? c.dim : statusColor;
     final imagePriority = cfg.effectiveImagePriority;
@@ -481,7 +510,9 @@ class _ServerDiscordPresenceSectionState
                               ),
                               const SizedBox(width: 7),
                               Text(
-                                _loading ? 'Checking status...' : statusLabel,
+                                _loading
+                                    ? l10n.setBDiscordCheckingStatus
+                                    : statusLabel,
                                 style: TextStyle(
                                   color: pillColor,
                                   fontSize: 12,
@@ -502,7 +533,7 @@ class _ServerDiscordPresenceSectionState
                               ),
                               const SizedBox(width: 4),
                               Text(
-                                'Token saved (encrypted)',
+                                l10n.setBDiscordTokenSaved,
                                 style: TextStyle(
                                   color: c.ok,
                                   fontSize: 12,
@@ -579,8 +610,8 @@ class _ServerDiscordPresenceSectionState
                       icon: const Icon(LucideIcons.qrCode, size: 16),
                       label: Text(
                         cfg.hasToken
-                            ? 'Reconnect with Discord QR'
-                            : 'Sign in with Discord QR',
+                            ? l10n.setBDiscordReconnectQr
+                            : l10n.setBDiscordSignInQr,
                       ),
                     ),
                     if (cfg.hasToken)
@@ -611,11 +642,12 @@ class _ServerDiscordPresenceSectionState
                         decoration: InputDecoration(
                           isDense: true,
                           hintText: cfg.hasToken
-                              ? 'Or paste a new Discord token to replace'
-                              : 'Or paste Discord user token manually',
+                              ? l10n.setBDiscordTokenHintReplace
+                              : l10n.setBDiscordTokenHintManual,
                           suffixIcon: IconButton(
-                            tooltip:
-                                _obscureToken ? 'Show token' : 'Hide token',
+                            tooltip: _obscureToken
+                                ? l10n.setBDiscordShowToken
+                                : l10n.setBDiscordHideToken,
                             onPressed: () =>
                                 setState(() => _obscureToken = !_obscureToken),
                             icon: Icon(
@@ -635,7 +667,7 @@ class _ServerDiscordPresenceSectionState
                       onPressed: _saving
                           ? null
                           : () => unawaited(_pasteTokenFromClipboard()),
-                      child: const Text('Paste'),
+                      child: Text(l10n.setBPaste),
                     ),
                     const SizedBox(width: 8),
                     FilledButton.tonal(
@@ -663,7 +695,7 @@ class _ServerDiscordPresenceSectionState
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          'How to get your token',
+                          l10n.setBDiscordHowToGetToken,
                           style: TextStyle(
                             color: c.dim,
                             fontSize: 12,
@@ -687,9 +719,7 @@ class _ServerDiscordPresenceSectionState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '1. Open Discord in your web browser and open DevTools (F12 → Console).\n'
-                          '2. If prompted, type "allow pasting" and press Enter.\n'
-                          '3. Copy and run the snippet below, then tap Paste and Save above.',
+                          l10n.setBDiscordTokenHelpSteps,
                           style: TextStyle(
                             color: c.dim,
                             fontSize: 12,
@@ -710,8 +740,8 @@ class _ServerDiscordPresenceSectionState
                           ),
                           label: Text(
                             _copiedSnippet
-                                ? 'Copied DevTools snippet'
-                                : 'Copy DevTools snippet',
+                                ? l10n.setBDiscordCopiedSnippet
+                                : l10n.setBDiscordCopySnippet,
                           ),
                         ),
                       ],
@@ -720,9 +750,7 @@ class _ServerDiscordPresenceSectionState
                 ],
                 const SizedBox(height: 8),
                 Text(
-                  'Updates your Discord profile from any device (Web, Mobile, Desktop) '
-                  'using a Discord Gateway connection maintained by your Onzoku server. '
-                  'Your token is stored encrypted at rest.',
+                  l10n.setBDiscordServerExplanation,
                   style: TextStyle(color: c.dim, fontSize: 11.5, height: 1.35),
                 ),
               ],
@@ -761,10 +789,19 @@ class _ServerDiscordPresenceSectionState
                   vertical: 10,
                 ),
               ),
-              items: const [
-                DropdownMenuItem(value: 0, child: Text('App name')),
-                DropdownMenuItem(value: 2, child: Text('Song title')),
-                DropdownMenuItem(value: 1, child: Text('Artist name')),
+              items: [
+                DropdownMenuItem(
+                  value: 0,
+                  child: Text(l10n.setBDiscordDisplayAppName),
+                ),
+                DropdownMenuItem(
+                  value: 2,
+                  child: Text(l10n.setBDiscordDisplaySongTitle),
+                ),
+                DropdownMenuItem(
+                  value: 1,
+                  child: Text(l10n.setBDiscordDisplayArtistName),
+                ),
               ],
               onChanged: controlsDisabled
                   ? null
@@ -790,11 +827,23 @@ class _ServerDiscordPresenceSectionState
                   vertical: 10,
                 ),
               ),
-              items: const [
-                DropdownMenuItem(value: 2, child: Text('Listening')),
-                DropdownMenuItem(value: 0, child: Text('Playing')),
-                DropdownMenuItem(value: 3, child: Text('Watching')),
-                DropdownMenuItem(value: 5, child: Text('Competing')),
+              items: [
+                DropdownMenuItem(
+                  value: 2,
+                  child: Text(l10n.setBDiscordActivityListening),
+                ),
+                DropdownMenuItem(
+                  value: 0,
+                  child: Text(l10n.setBDiscordActivityPlaying),
+                ),
+                DropdownMenuItem(
+                  value: 3,
+                  child: Text(l10n.setBDiscordActivityWatching),
+                ),
+                DropdownMenuItem(
+                  value: 5,
+                  child: Text(l10n.setBDiscordActivityCompeting),
+                ),
               ],
               onChanged: controlsDisabled
                   ? null
@@ -809,11 +858,10 @@ class _ServerDiscordPresenceSectionState
             title: l10n.settingsCoverArtSource,
             subtitle: switch (imagePriority) {
               DiscordImagePriority.server =>
-                'Uses public server art first; falls back to MusicBrainz + CAA.',
+                l10n.setBDiscordCoverArtServerRemote,
               DiscordImagePriority.musicbrainz =>
-                'Looks up MusicBrainz + Cover Art Archive first, falling back to public server art.',
-              DiscordImagePriority.none =>
-                'Disable cover art in Discord and show the default Kikite icon.',
+                l10n.setBDiscordCoverArtMusicBrainz,
+              DiscordImagePriority.none => l10n.setBDiscordCoverArtNone,
             },
             desktopControlWidth: 240,
             control: DropdownButtonFormField<DiscordImagePriority>(
@@ -828,7 +876,16 @@ class _ServerDiscordPresenceSectionState
               ),
               items: [
                 for (final p in DiscordImagePriority.values)
-                  DropdownMenuItem(value: p, child: Text(p.label)),
+                  DropdownMenuItem(
+                    value: p,
+                    child: Text(switch (p) {
+                      DiscordImagePriority.server =>
+                        l10n.setBDiscordImagePriorityServer,
+                      DiscordImagePriority.musicbrainz =>
+                        l10n.setBDiscordImagePriorityMbz,
+                      DiscordImagePriority.none => l10n.ambienceOff,
+                    }),
+                  ),
               ],
               onChanged: controlsDisabled
                   ? null
@@ -857,8 +914,7 @@ class _ServerDiscordPresenceSectionState
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Listen-Along Rich Presence (party size & join button) is '
-                    'toggled per session inside the Listen Along sheet (off by default).',
+                    l10n.setBDiscordListenAlongHint,
                     style: TextStyle(color: c.dim, fontSize: 12, height: 1.35),
                   ),
                 ),
@@ -991,6 +1047,7 @@ class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final sess = _session;
     final statusLower = (sess?.status ?? '').toLowerCase();
     final isScanned =
@@ -1009,34 +1066,34 @@ class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
     final String statusMessage;
     final Color statusColor;
     if (_starting) {
-      statusMessage = 'Starting Discord QR login...';
+      statusMessage = l10n.setBDiscordQrStarting;
       statusColor = c.dim;
     } else if (isCompleted) {
       statusMessage = (sess?.username ?? '').isNotEmpty
-          ? 'Connected as ${sess!.username}!'
-          : 'Connected to Discord!';
+          ? l10n.setBDiscordQrConnectedAs(sess!.username)
+          : l10n.setBDiscordQrConnected;
       statusColor = c.ok;
     } else if (isScanned) {
       statusMessage = (sess?.username ?? '').isNotEmpty
-          ? 'Confirm login as ${sess!.username} in Discord...'
-          : 'Confirm login in Discord...';
+          ? l10n.setBDiscordQrConfirmAs(sess!.username)
+          : l10n.setBDiscordQrConfirm;
       statusColor = c.accent;
     } else if (isExpired) {
-      statusMessage = 'QR code expired. Generate a new one to try again.';
+      statusMessage = l10n.setBDiscordQrExpired;
       statusColor = c.warn;
     } else if (isFailed) {
       statusMessage = _error?.isNotEmpty == true
           ? _error!
-          : 'Discord QR login failed.';
+          : l10n.setBDiscordQrFailed;
       statusColor = c.err;
     } else {
-      statusMessage = 'Scan with the Discord mobile app';
+      statusMessage = l10n.setBDiscordQrScanPrompt;
       statusColor = c.text;
     }
 
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Sign in with Discord QR'),
+      title: Text(l10n.setBDiscordSignInQr),
       content: SizedBox(
         width: 320,
         child: Column(
@@ -1093,7 +1150,7 @@ class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
             if (!_starting && !isCompleted && !isExpired && !isFailed) ...[
               const SizedBox(height: 6),
               Text(
-                'Open Discord on your phone → Settings → Scan QR Code.',
+                l10n.setBDiscordQrInstructions,
                 textAlign: TextAlign.center,
                 style: TextStyle(color: c.dim, fontSize: 12),
               ),
@@ -1105,11 +1162,11 @@ class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
         if (isExpired || isFailed)
           FilledButton.tonal(
             onPressed: _starting ? null : () => unawaited(_start()),
-            child: const Text('Try again'),
+            child: Text(l10n.setBTryAgain),
           ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(_completed),
-          child: Text(isCompleted ? context.l10n.commonDone : context.l10n.commonCancel),
+          child: Text(isCompleted ? l10n.commonDone : l10n.commonCancel),
         ),
       ],
     );

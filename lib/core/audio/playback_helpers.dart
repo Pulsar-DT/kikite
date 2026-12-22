@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../l10n/l10n.dart';
 import '../api/subsonic_models.dart';
 
 /// Fetches (when [prefetchedTracks] is empty) and plays all tracks for the
@@ -19,9 +20,9 @@ Future<void> playAlbumById(
 }) async {
   final logger = ref.read(appLoggerProvider);
   final playback = ref.read(playbackControllerProvider);
-  final label = (albumName != null && albumName.isNotEmpty)
-      ? '"$albumName"'
-      : 'album';
+  String errorMessage(Object e) => (albumName != null && albumName.isNotEmpty)
+      ? context.l10n.finPlaybackCouldNotPlayNamed(albumName, '$e')
+      : context.l10n.finPlaybackCouldNotPlayAlbum('$e');
   var tracks = prefetchedTracks;
   if (tracks.isEmpty) {
     final localAlbumTracks = ref
@@ -44,7 +45,7 @@ Future<void> playAlbumById(
       );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not play $label: $e')),
+          SnackBar(content: Text(errorMessage(e))),
         );
       }
       return;
@@ -59,7 +60,7 @@ Future<void> playAlbumById(
     );
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not play $label: $e')),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }
@@ -80,9 +81,10 @@ Future<void> playPlaylistById(
 }) async {
   final logger = ref.read(appLoggerProvider);
   final playback = ref.read(playbackControllerProvider);
-  final label = (playlistName != null && playlistName.isNotEmpty)
-      ? '"$playlistName"'
-      : 'playlist';
+  String errorMessage(Object e) =>
+      (playlistName != null && playlistName.isNotEmpty)
+      ? context.l10n.finPlaybackCouldNotPlayNamed(playlistName, '$e')
+      : context.l10n.finPlaybackCouldNotPlayPlaylist('$e');
   var tracks = prefetchedTracks;
   if (tracks.isEmpty) {
     final localPlaylistTracks = ref
@@ -105,7 +107,7 @@ Future<void> playPlaylistById(
       );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not play $label: $e')),
+          SnackBar(content: Text(errorMessage(e))),
         );
       }
       return;
@@ -120,7 +122,7 @@ Future<void> playPlaylistById(
     );
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not play $label: $e')),
+        SnackBar(content: Text(errorMessage(e))),
       );
     }
   }

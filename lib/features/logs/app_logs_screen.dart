@@ -13,6 +13,7 @@ import '../../app/providers.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/persistence/app_database.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 
 /// Client diagnostics ring-buffer log viewer.
 class AppLogsScreen extends ConsumerStatefulWidget {
@@ -41,6 +42,7 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
     List<AppLog> allEntries, {
     String? serverSummary,
   }) async {
+    final l10n = context.l10n;
     try {
       final text = AppLogger.formatExport(
         allEntries,
@@ -48,21 +50,24 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
       );
       final loc = await getSaveLocation(
         suggestedName: 'kikite-logs.txt',
-        acceptedTypeGroups: const [
-          XTypeGroup(label: 'Log / Text files', extensions: ['txt', 'log']),
+        acceptedTypeGroups: [
+          XTypeGroup(
+            label: l10n.miscLogsFileTypeLabel,
+            extensions: const ['txt', 'log'],
+          ),
         ],
       );
       if (loc == null) return;
       await File(loc.path).writeAsString(text);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Saved logs to ${loc.path}')),
+          SnackBar(content: Text(l10n.miscSavedLogsToPath(loc.path))),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save logs: $e')),
+          SnackBar(content: Text(l10n.miscFailedToSaveLogs('$e'))),
         );
       }
     }
@@ -72,6 +77,7 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
     List<AppLog> allEntries, {
     String? serverSummary,
   }) async {
+    final l10n = context.l10n;
     try {
       final text = AppLogger.formatExport(
         allEntries,
@@ -92,14 +98,14 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path, mimeType: 'text/plain')],
-          subject: 'Kikite App Logs',
+          subject: l10n.miscLogsShareSubject,
           sharePositionOrigin: shareOrigin,
         ),
       );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to share logs: $e')),
+          SnackBar(content: Text(l10n.miscFailedToShareLogs('$e'))),
         );
       }
     }
@@ -109,22 +115,24 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
       '[${entry.createdAt.toUtc().toIso8601String()}] [${entry.level.toUpperCase()}] ${entry.message}';
 
   Future<void> _copySingleEntry(AppLog entry) async {
+    final l10n = context.l10n;
     await Clipboard.setData(ClipboardData(text: _formatSingleEntry(entry)));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Copied log entry to clipboard')),
+      SnackBar(content: Text(l10n.miscCopiedLogEntry)),
     );
   }
 
-  String _filterLabel() => switch (_levelFilter) {
-    'warn' => 'warn',
-    'error' => 'error',
-    _ => 'all',
+  String _filterLabel(AppLocalizations l10n) => switch (_levelFilter) {
+    'warn' => l10n.miscLogLevelWarnLower,
+    'error' => l10n.miscLogLevelErrorLower,
+    _ => l10n.miscLogLevelAllLower,
   };
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final allEntries = ref.watch(appLogsProvider);
     final srv = ref.watch(activeServerProvider);
     final serverSummary = srv == null
@@ -133,20 +141,20 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
     final entries = _levelFilter == 'all'
         ? allEntries
         : allEntries.where((e) => e.level == _levelFilter).toList();
-    final filterLabel = _filterLabel();
+    final filterLabel = _filterLabel(l10n);
     final compact = MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax;
 
     return Scaffold(
       appBar: AppBar(
         backgroundColor: c.bg,
         surfaceTintColor: Colors.transparent,
-        title: const Text('App logs'),
+        title: Text(l10n.settingsAppLogs),
         actions: [
           if (_isDesktop)
             IconButton(
               tooltip: _levelFilter == 'all'
-                  ? 'Save all logs to file'
-                  : 'Save $filterLabel logs to file',
+                  ? l10n.miscSaveAllLogsTooltip
+                  : l10n.miscSaveFilteredLogsTooltip(filterLabel),
               onPressed: entries.isEmpty
                   ? null
                   : () => _saveExportToFile(
@@ -158,8 +166,8 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
           if (_isMobile)
             IconButton(
               tooltip: _levelFilter == 'all'
-                  ? 'Share all logs'
-                  : 'Share $filterLabel logs',
+                  ? l10n.miscShareAllLogsTooltip
+                  : l10n.miscShareFilteredLogsTooltip(filterLabel),
               onPressed: entries.isEmpty
                   ? null
                   : () => _shareExport(
@@ -170,8 +178,8 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
             ),
           IconButton(
             tooltip: _levelFilter == 'all'
-                ? 'Copy all logs'
-                : 'Copy $filterLabel logs',
+                ? l10n.miscCopyAllLogsTooltip
+                : l10n.miscCopyFilteredLogsTooltip(filterLabel),
             onPressed: entries.isEmpty
                 ? null
                 : () async {
@@ -181,18 +189,24 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
                     );
                     await Clipboard.setData(ClipboardData(text: text));
                     if (context.mounted) {
-                      final scope = _levelFilter == 'all'
-                          ? '${entries.length} log(s)'
-                          : '${entries.length} $filterLabel log(s)';
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Copied $scope to clipboard')),
+                        SnackBar(
+                          content: Text(
+                            _levelFilter == 'all'
+                                ? l10n.miscCopiedAllLogsCount(entries.length)
+                                : l10n.miscCopiedFilteredLogsCount(
+                                    entries.length,
+                                    filterLabel,
+                                  ),
+                          ),
+                        ),
                       );
                     }
                   },
             icon: const Icon(LucideIcons.copy, size: 18),
           ),
           IconButton(
-            tooltip: 'Clear logs',
+            tooltip: l10n.miscClearLogsTooltip,
             onPressed: () {
               setState(() => _expandedIds.clear());
               ref.read(appLogsProvider.notifier).clear();
@@ -212,10 +226,13 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
               alignment: Alignment.centerLeft,
               child: SegmentedButton<String>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: 'all', label: Text('All')),
-                  ButtonSegment(value: 'warn', label: Text('Warn')),
-                  ButtonSegment(value: 'error', label: Text('Error')),
+                segments: [
+                  ButtonSegment(value: 'all', label: Text(l10n.commonAll)),
+                  ButtonSegment(
+                    value: 'warn',
+                    label: Text(l10n.miscLogLevelWarn),
+                  ),
+                  ButtonSegment(value: 'error', label: Text(l10n.commonError)),
                 ],
                 selected: {_levelFilter},
                 onSelectionChanged: (sel) =>
@@ -227,7 +244,7 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
             child: entries.isEmpty
                 ? Center(
                     child: Text(
-                      'No log entries',
+                      l10n.miscNoLogEntries,
                       style: TextStyle(color: c.dim),
                     ),
                   )
@@ -310,7 +327,7 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
                               ],
                               const SizedBox(width: 4),
                               IconButton(
-                                tooltip: 'Copy entry',
+                                tooltip: l10n.miscCopyEntry,
                                 visualDensity: VisualDensity.compact,
                                 constraints: const BoxConstraints(
                                   minWidth: 28,

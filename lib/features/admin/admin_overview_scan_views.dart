@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -47,6 +48,7 @@ class AdminOverviewTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (loading && info == null) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -61,11 +63,11 @@ class AdminOverviewTab extends StatelessWidget {
           ],
           if (scan != null) ...[
             AdminSectionCard(
-              title: 'Live scan status',
+              title: l10n.admLiveScanStatus,
               trailing: TextButton.icon(
                 onPressed: onOpenScan,
                 icon: const Icon(LucideIcons.arrowRight, size: 15),
-                label: const Text('Manage scans'),
+                label: Text(l10n.admManageScans),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -86,8 +88,8 @@ class AdminOverviewTab extends StatelessWidget {
                       const SizedBox(width: 8),
                       Text(
                         scan!.scanning
-                            ? 'Scanning in progress'
-                            : (scan!.paused ? 'Scan paused' : 'Idle'),
+                            ? l10n.admScanningInProgress
+                            : (scan!.paused ? l10n.admScanPaused : l10n.admIdle),
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           color: c.text,
@@ -110,7 +112,7 @@ class AdminOverviewTab extends StatelessWidget {
                   if (scan!.lastScan.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     AdminKvRow(
-                      label: 'Last completed scan',
+                      label: l10n.admLastCompletedScan,
                       value: _formatAdminTimestamp(scan!.lastScan),
                     ),
                   ],
@@ -121,24 +123,24 @@ class AdminOverviewTab extends StatelessWidget {
           ],
           if (info != null) ...[
             AdminSectionCard(
-              title: 'Server info',
+              title: l10n.admServerInfo,
               trailing: IconButton(
-                tooltip: 'Refresh',
+                tooltip: l10n.commonRefresh,
                 onPressed: onRefresh,
                 icon: const Icon(LucideIcons.refreshCw, size: 16),
               ),
               child: Column(
                 children: [
                   AdminKvRow(
-                    label: 'Version',
+                    label: l10n.admVersion,
                     value: info!.version.isEmpty ? 'dev' : info!.version,
                   ),
                   if (info!.gitCommit.isNotEmpty)
-                    AdminKvRow(label: 'Commit', value: info!.gitCommit),
+                    AdminKvRow(label: l10n.admCommit, value: info!.gitCommit),
                   if (info!.buildDate.isNotEmpty)
-                    AdminKvRow(label: 'Built', value: info!.buildDate),
+                    AdminKvRow(label: l10n.admBuilt, value: info!.buildDate),
                   AdminKvRow(
-                    label: 'Uptime',
+                    label: l10n.admUptime,
                     value: formatAdminUptime(info!.uptimeSec),
                   ),
                 ],
@@ -146,18 +148,18 @@ class AdminOverviewTab extends StatelessWidget {
             ),
             const SizedBox(height: AppTokens.spaceMd),
             AdminSectionCard(
-              title: 'Storage & transcode runtime',
+              title: l10n.admStorageTranscodeRuntime,
               child: Column(
                 children: [
                   AdminKvRow(
-                    label: 'Database engine',
+                    label: l10n.admDatabaseEngine,
                     value: '${info!.dbEngine} · ${formatAdminBytes(info!.dbSizeBytes)}',
                   ),
                   AdminKvRow(
-                    label: 'Search index (FTS)',
+                    label: l10n.admSearchIndexFts,
                     value: info!.ftsHealthy
-                        ? 'Healthy (${info!.ftsRows}/${info!.mediaFiles})'
-                        : 'Drift (${info!.ftsRows}/${info!.mediaFiles})',
+                        ? l10n.admFtsHealthy(info!.ftsRows, info!.mediaFiles)
+                        : l10n.admFtsDrift(info!.ftsRows, info!.mediaFiles),
                     valueColor: info!.ftsHealthy ? c.ok : c.warn,
                   ),
                   AdminKvRow(
@@ -166,7 +168,7 @@ class AdminOverviewTab extends StatelessWidget {
                         ? (info!.ffmpegVersion.isNotEmpty
                               ? _formatFfmpegVersion(info!.ffmpegVersion)
                               : info!.ffmpegPath)
-                        : 'Not found (${info!.ffmpegPath})',
+                        : l10n.admNotFoundWithPath(info!.ffmpegPath),
                     valueColor: info!.ffmpegPresent ? c.ok : c.err,
                   ),
                 ],
@@ -174,22 +176,28 @@ class AdminOverviewTab extends StatelessWidget {
             ),
             const SizedBox(height: AppTokens.spaceMd),
             AdminSectionCard(
-              title: 'Library totals',
+              title: l10n.admLibraryTotals,
               child: Column(
                 children: [
                   AdminKvRow(
-                    label: 'Libraries',
+                    label: l10n.admLibraries,
                     value: '${info!.libraryCount}',
                   ),
-                  AdminKvRow(label: 'Tracks', value: '${info!.songs}'),
-                  AdminKvRow(label: 'Albums', value: '${info!.albums}'),
-                  AdminKvRow(label: 'Artists', value: '${info!.artists}'),
+                  AdminKvRow(label: l10n.admTracks, value: '${info!.songs}'),
                   AdminKvRow(
-                    label: 'Media size',
+                    label: l10n.libraryAlbums,
+                    value: '${info!.albums}',
+                  ),
+                  AdminKvRow(
+                    label: l10n.libraryArtists,
+                    value: '${info!.artists}',
+                  ),
+                  AdminKvRow(
+                    label: l10n.admMediaSize,
                     value: formatAdminBytes(info!.librarySizeBytes),
                   ),
                   AdminKvRow(
-                    label: 'Total duration',
+                    label: l10n.admTotalDuration,
                     value: formatAdminHours(info!.durationSec),
                   ),
                 ],
@@ -254,6 +262,7 @@ class _AdminScanTabState extends State<AdminScanTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final scanning = widget.scan?.scanning == true;
     final libScans = {
       for (final s in widget.scan?.libraries ?? const <OnzokuLibraryScanItem>[])
@@ -268,14 +277,14 @@ class _AdminScanTabState extends State<AdminScanTab> {
           const SizedBox(height: AppTokens.spaceMd),
         ],
         AdminSectionCard(
-          title: 'Scanner & libraries',
+          title: l10n.admScannerAndLibraries,
           trailing: Wrap(
             spacing: AppTokens.spaceSm,
             children: [
               OutlinedButton.icon(
                 onPressed: _busy ? null : _showAddLibraryDialog,
                 icon: const Icon(LucideIcons.folderPlus, size: 15),
-                label: const Text('Add library'),
+                label: Text(l10n.admAddLibrary),
               ),
               FilledButton.icon(
                 onPressed: _busy
@@ -289,13 +298,13 @@ class _AdminScanTabState extends State<AdminScanTab> {
                   scanning ? LucideIcons.pause : LucideIcons.play,
                   size: 15,
                 ),
-                label: Text(scanning ? 'Pause' : 'Trigger scan'),
+                label: Text(scanning ? l10n.commonPause : l10n.admTriggerScan),
               ),
             ],
           ),
           child: widget.libraries.isEmpty && libScans.isEmpty
               ? Text(
-                  'No libraries registered.',
+                  l10n.admNoLibrariesRegistered,
                   style: TextStyle(color: c.dim),
                 )
               : Column(
@@ -318,22 +327,31 @@ class _AdminScanTabState extends State<AdminScanTab> {
                         onRemove: () async {
                           final ok = await showDialog<bool>(
                             context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: Text('Remove "${lib.name}"?'),
-                              content: Text(
-                                'Unregisters ${lib.path} from Onzoku. Audio files on disk are kept.',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx, false),
-                                  child: const Text('Cancel'),
+                            builder: (ctx) {
+                              final dialogL10n = ctx.l10n;
+                              return AlertDialog(
+                                title: Text(
+                                  dialogL10n.admRemoveLibraryConfirmTitle(
+                                    lib.name,
+                                  ),
                                 ),
-                                FilledButton(
-                                  onPressed: () => Navigator.pop(ctx, true),
-                                  child: const Text('Remove'),
+                                content: Text(
+                                  dialogL10n.admRemoveLibraryConfirmBody(
+                                    lib.path,
+                                  ),
                                 ),
-                              ],
-                            ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: Text(dialogL10n.commonCancel),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: Text(dialogL10n.commonRemove),
+                                  ),
+                                ],
+                              );
+                            },
                           );
                           if (!mounted) return;
                           if (ok == true) {
@@ -373,6 +391,7 @@ class _LibraryRowCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final state = scanItem?.state ?? (lib.scanning ? 'scanning' : 'idle');
     final isScanning = state == 'scanning';
     final total = scanItem?.total ?? 0;
@@ -420,8 +439,8 @@ class _LibraryRowCard extends StatelessWidget {
                   ),
                   child: Text(
                     scanItem?.phase.isNotEmpty == true
-                        ? '$state · ${scanItem!.phase}'
-                        : state,
+                        ? '${l10n.admScanStateScanning} · ${scanItem!.phase}'
+                        : l10n.admScanStateScanning,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -433,7 +452,12 @@ class _LibraryRowCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '${lib.songs} tracks · ${lib.albums} albums · ${lib.artists} artists · ${formatAdminBytes(lib.size)}',
+            l10n.admLibraryStatsSummary(
+              lib.songs,
+              lib.albums,
+              lib.artists,
+              formatAdminBytes(lib.size),
+            ),
             style: TextStyle(fontSize: 12, color: c.dim),
           ),
           if (isScanning && total > 0) ...[
@@ -456,18 +480,21 @@ class _LibraryRowCard extends StatelessWidget {
                   isScanning ? LucideIcons.pause : LucideIcons.play,
                   size: 14,
                 ),
-                label: Text(isScanning ? 'Pause' : 'Scan'),
+                label: Text(isScanning ? l10n.commonPause : l10n.uploadScan),
               ),
               OutlinedButton.icon(
                 onPressed: busy || isScanning ? null : onForceRescan,
                 icon: const Icon(LucideIcons.refreshCcw, size: 14),
-                label: const Text('Force rescan'),
+                label: Text(l10n.admForceRescan),
               ),
               if (!lib.isUserOwned)
                 TextButton.icon(
                   onPressed: busy ? null : onRemove,
                   icon: Icon(LucideIcons.trash2, size: 14, color: c.err),
-                  label: Text('Remove', style: TextStyle(color: c.err)),
+                  label: Text(
+                    l10n.commonRemove,
+                    style: TextStyle(color: c.err),
+                  ),
                 ),
             ],
           ),
@@ -501,13 +528,14 @@ class _AddLibraryDialogState extends State<_AddLibraryDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return AlertDialog(
-      title: const Text('Add music library'),
+      title: Text(l10n.admAddMusicLibraryTitle),
       content: TextField(
         controller: _pathCtrl,
         autofocus: true,
-        decoration: const InputDecoration(
-          labelText: 'Server directory path',
+        decoration: InputDecoration(
+          labelText: l10n.admServerDirectoryPath,
           hintText: '/media/music',
         ),
         onSubmitted: (v) => Navigator.pop(context, v.trim()),
@@ -515,11 +543,11 @@ class _AddLibraryDialogState extends State<_AddLibraryDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, _pathCtrl.text.trim()),
-          child: const Text('Add library'),
+          child: Text(l10n.admAddLibrary),
         ),
       ],
     );

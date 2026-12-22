@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -158,6 +159,7 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
   Future<void> _startAnalysis({bool force = false}) async {
     final client = ref.read(subsonicClientProvider);
     if (client == null || _busy) return;
+    final l10n = context.l10n;
     setState(() {
       _busy = true;
       _error = null;
@@ -173,8 +175,8 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
         _sonic = next;
         _busy = false;
         _infoMsg = force
-            ? 'Sonic re-analysis started.'
-            : 'Sonic analysis started.';
+            ? l10n.setASonicReanalysisStarted
+            : l10n.setASonicAnalysisStarted;
       });
       _syncPoll();
     } on SubsonicException catch (e) {
@@ -206,6 +208,7 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final srv = ref.watch(activeServerProvider);
 
@@ -219,22 +222,22 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
     final String statusLabel;
     final Color statusColor;
     if (sonic == null) {
-      statusLabel = _loading ? 'Loading…' : 'Unavailable';
+      statusLabel = _loading ? l10n.commonLoading : l10n.setAStatusUnavailable;
       statusColor = c.dim;
     } else if (sonic.installing) {
-      statusLabel = 'Installing…';
+      statusLabel = l10n.setAStatusInstalling;
       statusColor = c.warn;
     } else if (sonic.running) {
-      statusLabel = 'Analyzing…';
+      statusLabel = l10n.setASonicStatusAnalyzing;
       statusColor = c.accent;
     } else if (!sonic.installed) {
-      statusLabel = 'Not installed';
+      statusLabel = l10n.setAStatusNotInstalled;
       statusColor = c.dim;
     } else if (!sonic.enabled) {
-      statusLabel = 'Disabled';
+      statusLabel = l10n.setAStatusDisabled;
       statusColor = c.warn;
     } else {
-      statusLabel = 'Ready';
+      statusLabel = l10n.setAStatusReady;
       statusColor = c.ok;
     }
 
@@ -261,7 +264,7 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsEditorialList(
-          subheading: 'Sonic Analysis',
+          subheading: l10n.setASonicHeading,
           topPadding: 12,
           children: [
             Padding(
@@ -278,7 +281,7 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              'Analyzer status',
+                              l10n.setASonicAnalyzerStatus,
                               style: TextStyle(
                                 color: c.text,
                                 fontSize: 14,
@@ -314,7 +317,7 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
                       ),
                       IconButton(
                         key: const Key('settings-sonic-refresh-button'),
-                        tooltip: 'Refresh sonic status',
+                        tooltip: l10n.setASonicRefreshTooltip,
                         visualDensity: VisualDensity.compact,
                         onPressed: _busy ? null : () => unawaited(_loadAll()),
                         icon: _loading
@@ -338,7 +341,7 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
                     Row(
                       children: [
                         Text(
-                          'Library scope',
+                          l10n.setALibraryScope,
                           style: TextStyle(
                             color: c.dim,
                             fontSize: 13,
@@ -350,14 +353,18 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
                           key: const Key('settings-sonic-library-picker'),
                           value: _selectedLibraryId,
                           items: [
-                            const DropdownMenuItem<int?>(
+                            DropdownMenuItem<int?>(
                               value: null,
-                              child: Text('All my libraries'),
+                              child: Text(l10n.setAAllMyLibraries),
                             ),
                             for (final (id, name) in selectableFolders)
                               DropdownMenuItem<int?>(
                                 value: id,
-                                child: Text(name.isNotEmpty ? name : 'Library $id'),
+                                child: Text(
+                                  name.isNotEmpty
+                                      ? name
+                                      : l10n.setALibraryNumber(id),
+                                ),
                               ),
                           ],
                           onChanged: _busy ? null : _selectLibrary,
@@ -436,7 +443,10 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
                     Row(
                       children: [
                         Text(
-                          '${_formatSonicInt(sonic.analyzed)} / ${_formatSonicInt(sonic.total)} tracks analyzed',
+                          l10n.setASonicTracksAnalyzed(
+                            _formatSonicInt(sonic.analyzed),
+                            _formatSonicInt(sonic.total),
+                          ),
                           style: TextStyle(
                             fontSize: 12.5,
                             color: c.text,
@@ -481,7 +491,7 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
                               ? () => unawaited(_startAnalysis())
                               : null,
                           icon: const Icon(LucideIcons.play, size: 15),
-                          label: const Text('Analyze New'),
+                          label: Text(l10n.setASonicAnalyzeNew),
                         ),
                         OutlinedButton.icon(
                           key: const Key('settings-sonic-reanalyze'),
@@ -489,14 +499,14 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
                               ? () => unawaited(_startAnalysis(force: true))
                               : null,
                           icon: const Icon(LucideIcons.refreshCw, size: 15),
-                          label: const Text('Re-analyze'),
+                          label: Text(l10n.setASonicReanalyze),
                         ),
                       ],
                     ),
                   ] else if (sonic != null && !sonic.installed) ...[
                     const SizedBox(height: 10),
                     Text(
-                      'Sonic Analyzer is not installed on this server yet. Ask a server admin to install it.',
+                      l10n.setASonicNotInstalledHint,
                       style: TextStyle(fontSize: 12.5, color: c.dim),
                     ),
                   ],
@@ -506,7 +516,7 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
           ],
         ),
         SettingsEditorialList(
-          subheading: 'Library Analysis Stats',
+          subheading: l10n.setASonicStatsHeading,
           children: [
             Padding(
               padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
@@ -518,7 +528,7 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
                   : hasStats
                   ? SonicStatsSection(stats: stats)
                   : Text(
-                      'No analyzed tracks in this scope yet. Run Analyze New to extract tempo, energy, brightness, and moods.',
+                      l10n.setASonicNoStatsHint,
                       style: TextStyle(fontSize: 13, color: c.dim),
                     ),
             ),
@@ -527,9 +537,8 @@ class _SonicSettingsSectionState extends ConsumerState<SonicSettingsSection> {
                 key: const Key('settings-sonic-admin-link'),
                 icon: LucideIcons.shield,
                 iconColor: c.accent,
-                title: 'Configure Sonic workers & installation',
-                subtitle:
-                    'Manage Sonic Analyzer installation, parallel workers, and auto-analyze in Server Admin',
+                title: l10n.setASonicAdminTitle,
+                subtitle: l10n.setASonicAdminSubtitle,
                 onTap: () => context.push('/admin'),
               ),
           ],
@@ -548,15 +557,18 @@ class SonicStatsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final coveragePct = stats.totalCount > 0
         ? ((stats.analyzedCount / stats.totalCount) * 100).round().clamp(0, 100)
         : 100;
     final analyzedSummary = stats.totalCount > 0
         ? '${_formatSonicInt(stats.analyzedCount)} / ${_formatSonicInt(stats.totalCount)} · $coveragePct%'
         : _formatSonicInt(stats.analyzedCount);
-    final bpmValue = stats.avgBpm > 0 ? '${stats.avgBpm.round()} BPM' : '—';
+    final bpmValue = stats.avgBpm > 0
+        ? l10n.setASonicBpmValue(stats.avgBpm.round())
+        : '—';
     final bpmRange = stats.minBpm > 0 && stats.maxBpm > 0
-        ? '${stats.minBpm.round()}–${stats.maxBpm.round()} BPM range'
+        ? l10n.setASonicBpmRange(stats.minBpm.round(), stats.maxBpm.round())
         : null;
     final energyPct = '${(stats.avgEnergy * 100).round().clamp(0, 100)}%';
     final brightnessPct =
@@ -564,24 +576,26 @@ class SonicStatsSection extends StatelessWidget {
 
     final metrics = <_StatMetric>[
       _StatMetric(
-        label: 'Analyzed tracks',
+        label: l10n.setASonicMetricAnalyzedTracks,
         value: analyzedSummary,
-        detail: stats.totalCount > 0 ? 'Library coverage' : null,
+        detail: stats.totalCount > 0
+            ? l10n.setASonicMetricLibraryCoverage
+            : null,
       ),
       _StatMetric(
-        label: 'Avg BPM',
+        label: l10n.setASonicMetricAvgBpm,
         value: bpmValue,
         detail: bpmRange,
       ),
       _StatMetric(
-        label: 'Avg Energy',
+        label: l10n.setASonicMetricAvgEnergy,
         value: energyPct,
-        detail: '0–100% scale',
+        detail: l10n.setASonicMetricScale,
       ),
       _StatMetric(
-        label: 'Avg Brightness',
+        label: l10n.setASonicMetricAvgBrightness,
         value: brightnessPct,
-        detail: 'Spectral centroid',
+        detail: l10n.setASonicMetricSpectralCentroid,
       ),
     ];
 
@@ -650,7 +664,7 @@ class SonicStatsSection extends StatelessWidget {
         if (stats.moodCounts.isNotEmpty) ...[
           const SizedBox(height: AppTokens.spaceLg),
           Text(
-            'Mood Distribution',
+            l10n.setASonicMoodDistribution,
             style: TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w700,

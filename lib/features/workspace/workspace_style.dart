@@ -1,3 +1,4 @@
+import 'package:kikite/l10n/l10n.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/ambience.dart';
@@ -17,6 +18,16 @@ enum WorkspaceBgMode {
 
   final String id;
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceBgMode.theme => l10n.settingsTheme,
+    WorkspaceBgMode.ambientBlur => l10n.wsStyleAmbientBlur,
+    WorkspaceBgMode.coverBlur => l10n.wsStyleCoverBlur,
+    WorkspaceBgMode.ambientGradient => l10n.wsStyleAmbientGradient,
+    WorkspaceBgMode.coverDominant => l10n.wsStyleCoverDominant,
+    WorkspaceBgMode.coverSecondary => l10n.wsStyleCoverSecondary,
+    WorkspaceBgMode.staticColor => l10n.wsStyleStaticColor,
+  };
 
   static WorkspaceBgMode fromId(String? id) {
     if (id == null) return WorkspaceBgMode.theme;
@@ -39,6 +50,13 @@ enum WorkspaceSurfaceMode {
   final String id;
   final String label;
 
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceSurfaceMode.theme => l10n.settingsTheme,
+    WorkspaceSurfaceMode.coverTinted => l10n.wsStyleCoverTinted,
+    WorkspaceSurfaceMode.transparent => l10n.wsStyleTransparent,
+    WorkspaceSurfaceMode.staticColor => l10n.wsStyleStaticColor,
+  };
+
   static WorkspaceSurfaceMode fromId(String? id) {
     if (id == null) return WorkspaceSurfaceMode.theme;
     for (final value in values) {
@@ -60,6 +78,13 @@ enum WorkspaceAccentMode {
   final String id;
   final String label;
 
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceAccentMode.theme => l10n.settingsTheme,
+    WorkspaceAccentMode.coverDominant => l10n.wsStyleCoverDominant,
+    WorkspaceAccentMode.coverSecondary => l10n.wsStyleCoverSecondary,
+    WorkspaceAccentMode.staticColor => l10n.wsStyleStaticColor,
+  };
+
   static WorkspaceAccentMode fromId(String? id) {
     if (id == null) return WorkspaceAccentMode.theme;
     for (final value in values) {
@@ -79,6 +104,12 @@ enum WorkspaceForegroundMode {
 
   final String id;
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceForegroundMode.auto => l10n.wsStyleAutoContrast,
+    WorkspaceForegroundMode.theme => l10n.settingsTheme,
+    WorkspaceForegroundMode.staticColor => l10n.wsStyleStaticColor,
+  };
 
   static WorkspaceForegroundMode fromId(String? id) {
     if (id == null) return WorkspaceForegroundMode.auto;
@@ -100,6 +131,12 @@ enum WorkspaceHeaderStyle {
   final String id;
   final String label;
 
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceHeaderStyle.standard => l10n.wsStyleStandard,
+    WorkspaceHeaderStyle.minimal => l10n.wsPresetMinimal,
+    WorkspaceHeaderStyle.hidden => l10n.wsStyleHidden,
+  };
+
   static WorkspaceHeaderStyle fromId(String? id) {
     if (id == null) return WorkspaceHeaderStyle.standard;
     for (final value in values) {
@@ -119,6 +156,12 @@ enum WorkspaceBottomDrawerMode {
 
   final String id;
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceBottomDrawerMode.auto => l10n.commonAuto,
+    WorkspaceBottomDrawerMode.always => l10n.wsStyleAlways,
+    WorkspaceBottomDrawerMode.never => l10n.sharesNever,
+  };
 
   static WorkspaceBottomDrawerMode fromId(String? id) {
     if (id == null) return WorkspaceBottomDrawerMode.auto;
@@ -140,6 +183,13 @@ enum WorkspaceDrawerBgMode {
 
   final String id;
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+    WorkspaceDrawerBgMode.auto => l10n.commonAuto,
+    WorkspaceDrawerBgMode.coverTinted => l10n.wsStyleCoverTinted,
+    WorkspaceDrawerBgMode.transparent => l10n.wsStyleTransparent,
+    WorkspaceDrawerBgMode.staticColor => l10n.wsStyleStaticColor,
+  };
 
   static WorkspaceDrawerBgMode fromId(String? id) {
     if (id == null) return WorkspaceDrawerBgMode.auto;
@@ -337,6 +387,41 @@ class WorkspaceStyleConfig {
           return 'Transparent';
         }
         return 'Theme';
+    }
+  }
+
+  /// Localized summary label for preset cards and pickers.
+  String localizedSummaryLabel(AppLocalizations l10n) {
+    switch (bgMode) {
+      case WorkspaceBgMode.ambientBlur:
+        return l10n.wsStyleAmbientBlur;
+      case WorkspaceBgMode.coverBlur:
+        return l10n.wsStyleCoverBlur;
+      case WorkspaceBgMode.ambientGradient:
+        return l10n.wsStyleAmbientGradient;
+      case WorkspaceBgMode.coverDominant:
+        return l10n.wsStyleCoverDominant;
+      case WorkspaceBgMode.coverSecondary:
+        return l10n.wsStyleCoverSecondary;
+      case WorkspaceBgMode.staticColor:
+        return l10n.wsStyleCustomColor;
+      case WorkspaceBgMode.theme:
+        if (accentMode == WorkspaceAccentMode.coverDominant ||
+            accentMode == WorkspaceAccentMode.coverSecondary) {
+          return l10n.wsStyleCoverAccent;
+        }
+        if (accentMode == WorkspaceAccentMode.staticColor ||
+            surfaceMode == WorkspaceSurfaceMode.staticColor ||
+            foregroundMode == WorkspaceForegroundMode.staticColor) {
+          return l10n.wsStyleCustomColor;
+        }
+        if (surfaceMode == WorkspaceSurfaceMode.coverTinted) {
+          return l10n.wsStyleCoverTinted;
+        }
+        if (surfaceMode == WorkspaceSurfaceMode.transparent) {
+          return l10n.wsStyleTransparent;
+        }
+        return l10n.settingsTheme;
     }
   }
 

@@ -72,9 +72,11 @@ class QualityChip extends ConsumerWidget {
     final isLocal = ref.watch(
       activeServerProvider.select((s) => s?.isLocal ?? false),
     );
-    final label = (isLocal && rawLabel == 'DOWNLOADED') ? 'LOCAL' : rawLabel;
     final isHiResOrOffline =
-        label == 'MAX' || label == 'DOWNLOADED' || label == 'LOCAL';
+        rawLabel == 'MAX' || rawLabel == 'DOWNLOADED' || rawLabel == 'LOCAL';
+    final label = (isLocal && rawLabel == 'DOWNLOADED')
+        ? context.l10n.plrQualityLocalBadge
+        : rawLabel;
     final chipAccent = accentColor ?? c.accent;
     final tintWithAccent = isHiResOrOffline || accentColor != null;
 
@@ -185,7 +187,7 @@ class _QualityPickerContent extends ConsumerWidget {
             ? eq.effectiveFormat.toUpperCase()
             : (activeTrack?.suffix.isNotEmpty == true
                   ? activeTrack!.suffix.toUpperCase()
-                  : 'ORIGINAL');
+                  : context.l10n.plrQualityOriginalBadge);
     final streamBitrate = measuredKbps > 0
         ? measuredKbps
         : (eq != null && eq.effectiveBitrate > 0
@@ -219,7 +221,7 @@ class _QualityPickerContent extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Streaming quality',
+                      context.l10n.plrStreamingQuality,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     if (isAdaptive) ...[
@@ -237,8 +239,8 @@ class _QualityPickerContent extends ConsumerWidget {
                           const SizedBox(width: 4),
                           Text(
                             isMobileAdaptive
-                                ? 'Mobile Data (Adaptive)'
-                                : 'Wi-Fi (Adaptive)',
+                                ? context.l10n.plrMobileDataAdaptive
+                                : context.l10n.plrWifiAdaptive,
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w500,
@@ -282,8 +284,20 @@ class _QualityPickerContent extends ConsumerWidget {
                 children: [
                   Text(
                     isTranscoding
-                        ? 'Transcoding · $streamFormat${streamBitrate > 0 ? ' · $streamBitrate kbps' : ''}'
-                        : 'Direct Stream · $streamFormat${streamBitrate > 0 ? ' · $streamBitrate kbps' : ''}',
+                        ? (streamBitrate > 0
+                              ? context.l10n.plrTranscodingFormatBitrate(
+                                  streamFormat,
+                                  streamBitrate,
+                                )
+                              : context.l10n.plrTranscodingFormat(streamFormat))
+                        : (streamBitrate > 0
+                              ? context.l10n.plrDirectStreamFormatBitrate(
+                                  streamFormat,
+                                  streamBitrate,
+                                )
+                              : context.l10n.plrDirectStreamFormat(
+                                  streamFormat,
+                                )),
                     style: TextStyle(
                       color: c.text,
                       fontSize: 13,
@@ -293,17 +307,28 @@ class _QualityPickerContent extends ConsumerWidget {
                   if (isTranscoding && activeTrack.suffix.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(
-                      'Source: ${activeTrack.suffix.toUpperCase()}${activeTrack.bitRate > 0 ? ' · ${activeTrack.bitRate} kbps' : ''}',
+                      activeTrack.bitRate > 0
+                          ? context.l10n.plrSourceFormatBitrate(
+                              activeTrack.suffix.toUpperCase(),
+                              activeTrack.bitRate,
+                            )
+                          : context.l10n.plrSourceFormat(
+                              activeTrack.suffix.toUpperCase(),
+                            ),
                       style: TextStyle(color: c.dim, fontSize: 11.5),
                     ),
                   ],
                   const SizedBox(height: 2),
                   Text(
                     isMobileAdaptive
-                        ? 'Editing mobile data quality (${activeServerProfile?.label ?? activePreset.label}) · applies next track'
+                        ? context.l10n.plrEditingMobileQuality(
+                            activeServerProfile?.label ?? activePreset.label,
+                          )
                         : isAdaptive
-                        ? 'Editing Wi-Fi quality (${activeServerProfile?.label ?? activePreset.label}) · applies next track'
-                        : 'Quality changes apply seamlessly on the next track',
+                        ? context.l10n.plrEditingWifiQuality(
+                            activeServerProfile?.label ?? activePreset.label,
+                          )
+                        : context.l10n.plrQualityAppliesNextTrack,
                     style: TextStyle(color: c.dim, fontSize: 11.5),
                   ),
                 ],
@@ -337,7 +362,7 @@ class _QualityPickerContent extends ConsumerWidget {
             runSpacing: AppTokens.spaceSm,
             children: [
               Text(
-                'ReplayGain',
+                context.l10n.settingsReplayGain,
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -550,7 +575,8 @@ class MiniPlayerBar extends ConsumerWidget {
                                   children: [
                                     Flexible(
                                       child: MarqueeText(
-                                        track?.title ?? 'Ready to play',
+                                        track?.title ??
+                                            context.l10n.plrReadyToPlay,
                                         style: TextStyle(
                                           fontSize: 14 * s,
                                           fontWeight: FontWeight.w600,
@@ -567,10 +593,12 @@ class MiniPlayerBar extends ConsumerWidget {
                                 const SizedBox(height: 2),
                                 MarqueeText(
                                   retryAttempt > 0
-                                      ? 'Retrying stream ($retryAttempt/3)…'
+                                      ? context.l10n.plrRetryingStream(
+                                          retryAttempt,
+                                        )
                                       : (track != null
                                             ? track.formattedArtist
-                                            : 'Pick any album, artist, or song'),
+                                            : context.l10n.plrPickAnyMusic),
                                   style: TextStyle(
                                     fontSize: 12.5 * s,
                                     color: retryAttempt > 0 ? c.warn : c.dim,
@@ -582,7 +610,7 @@ class MiniPlayerBar extends ConsumerWidget {
                           if (track != null)
                             Builder(
                               builder: (btnCtx) => IconButton(
-                                tooltip: 'Track options',
+                                tooltip: context.l10n.detailTrackOptions,
                                 visualDensity: iconDensity,
                                 onPressed: () {
                                   final box =
@@ -786,7 +814,7 @@ class MiniPlayerBar extends ConsumerWidget {
                         );
                         if (!sessionInfo.supported && !sessionInfo.isGuest) {
                           return IconButton(
-                            tooltip: 'Join Listen-Along as Guest',
+                            tooltip: context.l10n.sessionJoinAsGuestTitle,
                             visualDensity: iconDensity,
                             onPressed: () =>
                                 unawaited(showSessionsSheet(context, ref)),
@@ -800,8 +828,10 @@ class MiniPlayerBar extends ConsumerWidget {
                         return IconButton(
                           tooltip: sessionInfo.isRemote &&
                                   sessionInfo.remoteName != null
-                              ? 'Controlling ${sessionInfo.remoteName}'
-                              : 'Listening session',
+                              ? context.l10n.plrControllingDevice(
+                                  sessionInfo.remoteName!,
+                                )
+                              : context.l10n.sessionTitle,
                           visualDensity: iconDensity,
                           onPressed: () =>
                               unawaited(showSessionsSheet(context, ref)),
@@ -816,9 +846,9 @@ class MiniPlayerBar extends ConsumerWidget {
                     IconButton(
                       tooltip: isWideDesktop
                           ? (rightPanelOpen
-                                ? 'Hide queue panel (Q)'
-                                : 'Show queue panel (Q)')
-                          : 'Play queue (Q)',
+                                ? context.l10n.plrHideQueuePanelShortcut
+                                : context.l10n.plrShowQueuePanelShortcut)
+                          : context.l10n.plrPlayQueueShortcut,
                       visualDensity: iconDensity,
                       onPressed: () {
                         if (isWideDesktop) {
@@ -878,7 +908,7 @@ Future<void> showDesktopQueuePopover(BuildContext context) async {
   await showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
-    barrierLabel: 'Close queue',
+    barrierLabel: context.l10n.plrCloseQueue,
     barrierColor: Colors.black26,
     transitionDuration: AppTokens.uiMotion,
     pageBuilder: (dialogCtx, _, _) {
@@ -992,7 +1022,9 @@ class _MiniBarStarButtonState extends ConsumerState<_MiniBarStarButton> {
         setState(() => _starredOverride = current);
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not update favorite: $e')),
+        SnackBar(
+          content: Text(context.l10n.plrCouldNotUpdateFavorite('$e')),
+        ),
       );
     } finally {
       if (mounted) {
@@ -1011,7 +1043,9 @@ class _MiniBarStarButtonState extends ConsumerState<_MiniBarStarButton> {
     final isStarred =
         track != null && (_starredOverride ?? track.starred.isNotEmpty);
     return IconButton(
-      tooltip: isStarred ? 'Remove favorite' : 'Favorite track',
+      tooltip: isStarred
+          ? context.l10n.plrRemoveFavorite
+          : context.l10n.plrFavoriteTrack,
       visualDensity: s >= 1.15 ? VisualDensity.standard : VisualDensity.compact,
       onPressed: enabled ? _toggle : null,
       icon: Icon(
@@ -1079,7 +1113,7 @@ class _MiniBarSeekRowState extends ConsumerState<_MiniBarSeekRow> {
                 scale: s,
               ),
               child: Semantics(
-                label: 'Playback position',
+                label: context.l10n.plrPlaybackPosition,
                 child: Slider(
                   value: durSecs > 0 ? posSecs : 0,
                   secondaryTrackValue:
@@ -1364,7 +1398,7 @@ class MiniPlayerCard extends ConsumerWidget {
                 children: [
                   Flexible(
                     child: MarqueeText(
-                      rowTrack?.title ?? 'Ready to play',
+                      rowTrack?.title ?? context.l10n.plrReadyToPlay,
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -1381,10 +1415,10 @@ class MiniPlayerCard extends ConsumerWidget {
               const SizedBox(height: 2),
               MarqueeText(
                 retryAttempt > 0
-                    ? 'Retrying stream ($retryAttempt/3)…'
+                    ? context.l10n.plrRetryingStream(retryAttempt)
                     : (rowTrack != null
                           ? rowTrack.formattedArtist
-                          : 'Tap any track to play'),
+                          : context.l10n.plrTapAnyTrackToPlay),
                 style: TextStyle(
                   fontSize: 12.5,
                   color: retryAttempt > 0 ? c.warn : c.dim,
@@ -1607,8 +1641,8 @@ class _MiniPlayerSwipeDownDismissState
                             const SizedBox(width: 6),
                             Text(
                               _crossedThreshold
-                                  ? 'Release to stop & clear queue'
-                                  : 'Swipe down to stop',
+                                  ? context.l10n.plrReleaseToStopClearQueue
+                                  : context.l10n.plrSwipeDownToStop,
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -1714,7 +1748,7 @@ class _PlayerErrorBanner extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: 'Dismiss',
+              tooltip: context.l10n.plrDismiss,
               visualDensity:
                   MediaQuery.sizeOf(context).width < AppLayoutClass.compactMax ||
                       isMobilePlatform
@@ -1984,21 +2018,23 @@ Future<void> showTrackContextMenuAt({
       if (hasAccount) ...[
         _AdaptiveMenuAction(
           value: 'star',
-          label: starred ? 'Remove Star' : 'Star',
+          label: starred ? context.l10n.plrRemoveStar : context.l10n.plrStar,
           icon: starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         ),
         _AdaptiveMenuAction(
           value: 'rate',
           label: track.userRating != null && track.userRating! > 0
-              ? 'Rate (${track.userRating}★)…'
-              : 'Rate…',
+              ? context.l10n.plrRateWithStars(track.userRating!)
+              : context.l10n.plrRateEllipsis,
           icon: Icons.star_outline_rounded,
         ),
       ],
       if (hasAccount && DownloadStorage.isSupported)
         _AdaptiveMenuAction(
           value: 'download',
-          label: isTrackOffline ? 'Remove download' : context.l10n.commonDownload,
+          label: isTrackOffline
+              ? context.l10n.plrRemoveDownload
+              : context.l10n.commonDownload,
           icon: isTrackOffline ? LucideIcons.trash2 : LucideIcons.download,
           destructive: isTrackOffline,
         ),
@@ -2009,9 +2045,9 @@ Future<void> showTrackContextMenuAt({
           icon: LucideIcons.listMusic,
         ),
         if (canBookmark)
-          const _AdaptiveMenuAction(
+          _AdaptiveMenuAction(
             value: 'bookmark',
-            label: 'Save Bookmark…',
+            label: context.l10n.plrSaveBookmarkEllipsis,
             icon: LucideIcons.bookmarkPlus,
           ),
         _AdaptiveMenuAction(
@@ -2020,9 +2056,9 @@ Future<void> showTrackContextMenuAt({
           icon: LucideIcons.radio,
         ),
         if (activeSrv.isOnzoku && !track.id.startsWith('fed:'))
-          const _AdaptiveMenuAction(
+          _AdaptiveMenuAction(
             value: 'sonic_path',
-            label: 'Build Acoustic Bridge…',
+            label: context.l10n.plrBuildAcousticBridgeEllipsis,
             icon: LucideIcons.waypoints,
           ),
         _AdaptiveMenuAction(
@@ -2031,9 +2067,9 @@ Future<void> showTrackContextMenuAt({
           icon: LucideIcons.share2,
         ),
       ],
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'info',
-        label: 'Track Info & Credits',
+        label: context.l10n.trackInfoTitle,
         icon: LucideIcons.info,
       ),
       if (canEditTags)
@@ -2294,20 +2330,22 @@ Future<void> showAlbumContextMenu(
       ),
       _AdaptiveMenuAction(
         value: 'star',
-        label: starred ? 'Remove Star' : 'Star',
+        label: starred ? context.l10n.plrRemoveStar : context.l10n.plrStar,
         icon: starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
       ),
       _AdaptiveMenuAction(
         value: 'rate',
         label: album.userRating > 0
-            ? 'Rate (${album.userRating}★)…'
-            : 'Rate…',
+            ? context.l10n.plrRateWithStars(album.userRating)
+            : context.l10n.plrRateEllipsis,
         icon: Icons.star_outline_rounded,
       ),
       if (DownloadStorage.isSupported)
         _AdaptiveMenuAction(
           value: 'download',
-          label: isAlbumSaved ? 'Remove download' : 'Download album',
+          label: isAlbumSaved
+              ? context.l10n.plrRemoveDownload
+              : context.l10n.plrDownloadAlbum,
           icon: isAlbumSaved ? LucideIcons.trash2 : LucideIcons.download,
           destructive: isAlbumSaved,
         ),
@@ -2471,19 +2509,21 @@ Future<void> showPlaylistContextMenu(
       if (DownloadStorage.isSupported)
         _AdaptiveMenuAction(
           value: 'download',
-          label: isPlaylistSaved ? 'Remove download' : 'Download playlist',
+          label: isPlaylistSaved
+              ? context.l10n.plrRemoveDownload
+              : context.l10n.plrDownloadPlaylist,
           icon: isPlaylistSaved ? LucideIcons.trash2 : LucideIcons.download,
           destructive: isPlaylistSaved,
         ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'edit',
-        label: 'Rename / edit…',
+        label: context.l10n.plrRenameEditEllipsis,
         icon: LucideIcons.pencil,
       ),
       if (isOnzoku)
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'export_m3u8',
-          label: 'Export M3U8…',
+          label: context.l10n.plrExportM3u8Ellipsis,
           icon: LucideIcons.fileDown,
         ),
       _AdaptiveMenuAction(
@@ -2491,9 +2531,9 @@ Future<void> showPlaylistContextMenu(
         label: '${context.l10n.commonShare}…',
         icon: LucideIcons.share2,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'open',
-        label: 'Go to playlist',
+        label: context.l10n.plrGoToPlaylist,
         icon: LucideIcons.arrowUpRight,
       ),
       _AdaptiveMenuAction(
@@ -2578,7 +2618,7 @@ Future<void> editPlaylistOrSmart(
         .firstOrNull;
     if (existing == null) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Smart playlist not found on server.')),
+        SnackBar(content: Text(context.l10n.plrSmartPlaylistNotFound)),
       );
       return;
     }
@@ -2587,7 +2627,9 @@ Future<void> editPlaylistOrSmart(
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Failed to load smart playlist: $e')),
+        SnackBar(
+          content: Text(context.l10n.plrFailedLoadSmartPlaylist('$e')),
+        ),
       );
     }
   }
@@ -2607,10 +2649,8 @@ Future<bool> deletePlaylistOrSmart(
     context: context,
     builder: (ctx) => AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Delete smart playlist?'),
-      content: Text(
-        'Delete "${playlist.name}"? This only removes the smart playlist definition, not your audio files.',
-      ),
+      title: Text(ctx.l10n.plrDeleteSmartPlaylistTitle),
+      content: Text(ctx.l10n.plrDeleteSmartPlaylistBody(playlist.name)),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(false),
@@ -2636,14 +2676,16 @@ Future<bool> deletePlaylistOrSmart(
     invalidatePlaylistCaches(ref, playlistId: playlist.id);
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Deleted "${playlist.name}"')),
+        SnackBar(content: Text(context.l10n.plrDeletedPlaylist(playlist.name))),
       );
     }
     return true;
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Failed to delete smart playlist: $e')),
+        SnackBar(
+          content: Text(context.l10n.plrFailedDeleteSmartPlaylist('$e')),
+        ),
       );
     }
     return false;
@@ -2663,51 +2705,52 @@ Future<void> showArtistContextMenu(
   final canEditTags =
       activeSrv?.isOnzoku == true && !artist.id.startsWith('fed:');
   final starred = isArtistStarred(ref, artist);
+  final l10n = context.l10n;
   final selected = await _showAdaptiveActionMenu(
     context: context,
     globalPos: globalPos,
     title: artist.name,
-    subtitle: '${artist.albumCount} releases',
+    subtitle: l10n.plrArtistReleaseCount(artist.albumCount),
     coverId: artist.preferredCoverId,
     circularCover: true,
     fallbackIcon: LucideIcons.user,
     actions: [
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'play',
-        label: 'Play top songs',
+        label: l10n.plrPlayTopSongs,
         icon: LucideIcons.play,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'shuffle',
-        label: 'Shuffle top songs',
+        label: l10n.plrShuffleTopSongs,
         icon: LucideIcons.shuffle,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'queue',
-        label: 'Add top songs to queue',
+        label: l10n.plrAddTopSongsToQueue,
         icon: LucideIcons.listPlus,
       ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'radio',
-        label: 'Start artist radio',
+        label: l10n.plrStartArtistRadio,
         icon: LucideIcons.radio,
       ),
       if (DownloadStorage.isSupported)
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'download',
-          label: 'Download Artist',
+          label: l10n.plrDownloadArtist,
           icon: LucideIcons.download,
         ),
       _AdaptiveMenuAction(
         value: 'star',
-        label: starred ? 'Remove Star' : 'Star',
+        label: starred ? l10n.plrRemoveStar : l10n.plrStar,
         icon: starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
       ),
       _AdaptiveMenuAction(
         value: 'rate',
         label: artist.userRating != null && artist.userRating! > 0
-            ? 'Rate (${artist.userRating}★)…'
-            : 'Rate…',
+            ? l10n.plrRateWithStars(artist.userRating!)
+            : l10n.plrRateEllipsis,
         icon: Icons.star_outline_rounded,
       ),
       if (canEditTags)
@@ -2802,8 +2845,8 @@ Future<void> showArtistContextMenu(
         SnackBar(
           content: Text(
             totalTracks > 0
-                ? 'Queued $totalTracks ${totalTracks == 1 ? 'track' : 'tracks'} by "${artist.name}" for offline download'
-                : 'No downloadable tracks found for "${artist.name}"',
+                ? context.l10n.plrArtistDownloadQueued(totalTracks, artist.name)
+                : context.l10n.plrArtistNoDownloadableTracks(artist.name),
           ),
         ),
       );
@@ -2853,9 +2896,9 @@ Future<void> showQueueItemContextMenu(
     coverId: trackCoverId(track),
     fallbackIcon: LucideIcons.music,
     actions: [
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'jump',
-        label: 'Play now',
+        label: context.l10n.plrPlayNow,
         icon: LucideIcons.play,
       ),
       _AdaptiveMenuAction(
@@ -2864,22 +2907,22 @@ Future<void> showQueueItemContextMenu(
         icon: LucideIcons.listStart,
       ),
       if (canMoveUp)
-        const _AdaptiveMenuAction(
+        _AdaptiveMenuAction(
           value: 'move_next',
-          label: 'Move to next',
+          label: context.l10n.plrMoveToNext,
           icon: LucideIcons.arrowUp,
         ),
       if (hasAccount) ...[
         _AdaptiveMenuAction(
           value: 'star',
-          label: starred ? 'Remove Star' : 'Star',
+          label: starred ? context.l10n.plrRemoveStar : context.l10n.plrStar,
           icon: starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         ),
         _AdaptiveMenuAction(
           value: 'rate',
           label: track.userRating != null && track.userRating! > 0
-              ? 'Rate (${track.userRating}★)…'
-              : 'Rate…',
+              ? context.l10n.plrRateWithStars(track.userRating!)
+              : context.l10n.plrRateEllipsis,
           icon: Icons.star_outline_rounded,
         ),
         _AdaptiveMenuAction(
@@ -2888,9 +2931,9 @@ Future<void> showQueueItemContextMenu(
           icon: LucideIcons.listMusic,
         ),
         if (canBookmark)
-          const _AdaptiveMenuAction(
+          _AdaptiveMenuAction(
             value: 'bookmark',
-            label: 'Save Bookmark…',
+            label: context.l10n.plrSaveBookmarkEllipsis,
             icon: LucideIcons.bookmarkPlus,
           ),
         _AdaptiveMenuAction(
@@ -2899,9 +2942,9 @@ Future<void> showQueueItemContextMenu(
           icon: LucideIcons.radio,
         ),
         if (activeSrv.isOnzoku && !track.id.startsWith('fed:'))
-          const _AdaptiveMenuAction(
+          _AdaptiveMenuAction(
             value: 'sonic_path',
-            label: 'Build Acoustic Bridge…',
+            label: context.l10n.plrBuildAcousticBridgeEllipsis,
             icon: LucideIcons.waypoints,
           ),
         _AdaptiveMenuAction(
@@ -2910,9 +2953,9 @@ Future<void> showQueueItemContextMenu(
           icon: LucideIcons.share2,
         ),
       ],
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'info',
-        label: 'Track Info & Credits',
+        label: context.l10n.trackInfoTitle,
         icon: LucideIcons.info,
       ),
       if (hasAccount && track.albumId.isNotEmpty)
@@ -2927,9 +2970,9 @@ Future<void> showQueueItemContextMenu(
           label: context.l10n.actionGoToArtist,
           icon: LucideIcons.user,
         ),
-      const _AdaptiveMenuAction(
+      _AdaptiveMenuAction(
         value: 'remove',
-        label: 'Remove from queue',
+        label: context.l10n.plrRemoveFromQueue,
         icon: LucideIcons.trash2,
         destructive: true,
       ),

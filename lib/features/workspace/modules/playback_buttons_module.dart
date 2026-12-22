@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
@@ -36,11 +37,12 @@ class WorkspacePlayPauseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final icon = playing ? LucideIcons.pause : LucideIcons.play;
 
     if (style == 'plain_icon') {
       return Semantics(
-        label: playing ? 'Pause' : 'Play',
+        label: playing ? l10n.commonPause : l10n.commonPlay,
         button: true,
         child: InkResponse(
           radius: diameter * 0.62,
@@ -98,7 +100,7 @@ class WorkspacePlayPauseButton extends StatelessWidget {
     }
 
     return Semantics(
-      label: playing ? 'Pause' : 'Play',
+      label: playing ? l10n.commonPause : l10n.commonPlay,
       button: true,
       child: InkWell(
         borderRadius: borderRadius,
@@ -134,6 +136,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
     final pb = ref.watch(
       playbackProvider.select(
         (s) => (
@@ -197,7 +200,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
           case 'prev_play_next':
             buttons.addAll([
               buildIconBtn(
-                tooltip: 'Previous',
+                tooltip: l10n.commonPrevious,
                 icon: LucideIcons.skipBack,
                 iconSize: primaryIconSize,
                 color: tileColors.iconColor,
@@ -208,7 +211,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
               ),
               playBtn,
               buildIconBtn(
-                tooltip: 'Next',
+                tooltip: l10n.commonNext,
                 icon: LucideIcons.skipForward,
                 iconSize: primaryIconSize,
                 color: tileColors.iconColor,
@@ -221,7 +224,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
           case 'with_skip15':
             buttons.addAll([
               buildIconBtn(
-                tooltip: 'Skip Back 15s',
+                tooltip: l10n.wsActionSkipBack15,
                 icon: LucideIcons.rotateCcw,
                 iconSize: secondaryIconSize,
                 color: tileColors.iconDim,
@@ -237,7 +240,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
                 },
               ),
               buildIconBtn(
-                tooltip: 'Previous',
+                tooltip: l10n.commonPrevious,
                 icon: LucideIcons.skipBack,
                 iconSize: primaryIconSize,
                 color: tileColors.iconColor,
@@ -248,7 +251,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
               ),
               playBtn,
               buildIconBtn(
-                tooltip: 'Next',
+                tooltip: l10n.commonNext,
                 icon: LucideIcons.skipForward,
                 iconSize: primaryIconSize,
                 color: tileColors.iconColor,
@@ -258,7 +261,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
                 },
               ),
               buildIconBtn(
-                tooltip: 'Skip Forward 15s',
+                tooltip: l10n.wsActionSkipForward15,
                 icon: LucideIcons.rotateCw,
                 iconSize: secondaryIconSize,
                 color: tileColors.iconDim,
@@ -279,7 +282,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
           default:
             buttons.addAll([
               buildIconBtn(
-                tooltip: 'Shuffle',
+                tooltip: l10n.commonShuffle,
                 icon: LucideIcons.shuffle,
                 iconSize: secondaryIconSize,
                 color: pb.shuffled ? tileColors.accent : tileColors.iconDim,
@@ -289,7 +292,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
                 },
               ),
               buildIconBtn(
-                tooltip: 'Previous',
+                tooltip: l10n.commonPrevious,
                 icon: LucideIcons.skipBack,
                 iconSize: primaryIconSize,
                 color: tileColors.iconColor,
@@ -300,7 +303,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
               ),
               playBtn,
               buildIconBtn(
-                tooltip: 'Next',
+                tooltip: l10n.commonNext,
                 icon: LucideIcons.skipForward,
                 iconSize: primaryIconSize,
                 color: tileColors.iconColor,
@@ -310,7 +313,11 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
                 },
               ),
               buildIconBtn(
-                tooltip: pb.repeatMode.label,
+                tooltip: switch (pb.repeatMode) {
+                  RepeatMode.off => l10n.playerRepeatOff,
+                  RepeatMode.all => l10n.playerRepeatAll,
+                  RepeatMode.one => l10n.playerRepeatOne,
+                },
                 icon: pb.repeatMode == RepeatMode.one
                     ? LucideIcons.repeat1
                     : LucideIcons.repeat,

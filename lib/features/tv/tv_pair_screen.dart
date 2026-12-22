@@ -12,6 +12,7 @@ import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/sessions/shared_session_controller.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 import '../settings/qr_code_widget.dart';
 import 'tv_focus_widgets.dart';
 
@@ -110,7 +111,9 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
     if (sub is Map<String, dynamic>) {
       if (sub['status'] != null && sub['status'] != 'ok') {
         final err = sub['error'] as Map<String, dynamic>?;
-        final msg = err?['message']?.toString() ?? 'Request failed';
+        final fallback =
+            mounted ? context.l10n.miscRequestFailed : 'Request failed';
+        final msg = err?['message']?.toString() ?? fallback;
         throw Exception(msg);
       }
       return sub;
@@ -132,7 +135,11 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
     final normalized = normalizeServerUrl(baseUrl);
     final baseUri = Uri.tryParse(normalized);
     if (baseUri == null || baseUri.host.isEmpty) {
-      throw Exception('Enter a valid server URL (e.g. https://music.example.com)');
+      throw Exception(
+        mounted
+            ? context.l10n.miscEnterValidServerUrl
+            : 'Enter a valid server URL (e.g. https://music.example.com)',
+      );
     }
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/onzoku/devicePair/start',
@@ -154,7 +161,9 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
     final normalized = normalizeServerUrl(baseUrl);
     final baseUri = Uri.tryParse(normalized);
     if (baseUri == null || baseUri.host.isEmpty) {
-      throw Exception('Invalid server URL');
+      throw Exception(
+        mounted ? context.l10n.miscInvalidServerUrl : 'Invalid server URL',
+      );
     }
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/onzoku/devicePair/poll',
@@ -165,10 +174,11 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
   }
 
   Future<void> _startPairing() async {
+    final l10n = context.l10n;
     final rawUrl = _urlCtrl.text.trim();
     final normalized = normalizeServerUrl(rawUrl);
     if (normalized.isEmpty) {
-      setState(() => _error = 'Please enter your Onzoku server URL.');
+      setState(() => _error = l10n.miscEnterOnzokuServerUrl);
       return;
     }
 
@@ -225,7 +235,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
       }
 
       if (code.isEmpty || pollToken.isEmpty) {
-        throw Exception('Server returned an invalid pairing payload.');
+        throw Exception(l10n.miscInvalidPairingPayload);
       }
 
       setState(() {
@@ -241,7 +251,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
       if (!mounted) return;
       setState(() {
         _starting = false;
-        _error = 'Could not start TV pairing: $e';
+        _error = l10n.miscCouldNotStartTvPairing(e.toString());
       });
     }
   }
@@ -302,6 +312,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
   }
 
   Future<void> _completePairing(Map<String, dynamic> data) async {
+    final l10n = context.l10n;
     final apiKey =
         (data['apiKey'] ?? data['api_key'] ?? data['token'] ?? '').toString().trim();
     final username =
@@ -309,7 +320,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
     final serverNameRaw =
         (data['serverName'] ?? data['server_name'] ?? '').toString().trim();
     if (apiKey.isEmpty) {
-      setState(() => _error = 'Pairing approved, but server did not return an API key.');
+      setState(() => _error = l10n.miscPairingMissingApiKey);
       return;
     }
 
@@ -344,7 +355,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
       setState(() {
         _savingServer = false;
         _approved = false;
-        _error = 'Failed to connect with paired key: $e';
+        _error = l10n.miscFailedToConnectPairedKey(e.toString());
       });
     }
   }
@@ -375,6 +386,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
 
     return Scaffold(
       backgroundColor: c.bg,
@@ -404,7 +416,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                           if (widget.onCancel != null) ...[
                             TvFocusableButton(
                               icon: LucideIcons.arrowLeft,
-                              label: 'Back',
+                              label: l10n.commonBack,
                               onPressed: widget.onCancel,
                             ),
                             const SizedBox(width: AppTokens.spaceLg),
@@ -414,7 +426,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Pair TV with Onzoku',
+                                  l10n.miscPairTvWithOnzoku,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -426,7 +438,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Scan the QR code on your phone or enter the code in your browser — no TV typing required.',
+                                  l10n.miscPairTvSubtitle,
                                   maxLines: compact ? 1 : 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -441,7 +453,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                             const SizedBox(width: AppTokens.spaceMd),
                             TvFocusableButton(
                               icon: LucideIcons.keyboard,
-                              label: 'Manual Login',
+                              label: l10n.miscManualLogin,
                               onPressed: widget.onManualLogin,
                             ),
                           ],
@@ -478,7 +490,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                                 ),
                                 decoration: InputDecoration(
                                   isDense: compact,
-                                  labelText: 'Onzoku Server URL',
+                                  labelText: l10n.miscOnzokuServerUrl,
                                   hintText: 'https://music.example.com',
                                   border: InputBorder.none,
                                   labelStyle: TextStyle(color: c.dim),
@@ -493,8 +505,8 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                               isPrimary: true,
                               icon: LucideIcons.qrCode,
                               label: _starting
-                                  ? 'Generating...'
-                                  : 'Generate Code',
+                                  ? l10n.miscGeneratingEllipsis
+                                  : l10n.miscGenerateCode,
                               onPressed: _starting
                                   ? null
                                   : () => unawaited(_startPairing()),
@@ -547,7 +559,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                               CircularProgressIndicator(color: c.accent),
                               const SizedBox(height: AppTokens.spaceMd),
                               Text(
-                                'Requesting pairing code...',
+                                l10n.miscRequestingPairingCode,
                                 style: TextStyle(fontSize: 16, color: c.dim),
                               ),
                             ],
@@ -575,7 +587,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                               ),
                               const SizedBox(width: AppTokens.spaceMd),
                               Text(
-                                'Pairing approved! Connecting TV...',
+                                l10n.miscPairingApprovedConnecting,
                                 style: TextStyle(
                                   fontSize: compact ? 19 : 22,
                                   fontWeight: FontWeight.w700,
@@ -632,8 +644,8 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                                   children: [
                                     Text(
                                       _expired
-                                          ? 'CODE EXPIRED'
-                                          : 'ENTER THIS CODE TO APPROVE',
+                                          ? l10n.miscCodeExpiredUpper
+                                          : l10n.miscEnterCodeToApproveUpper,
                                       style: TextStyle(
                                         fontSize: compact ? 12 : 13,
                                         fontWeight: FontWeight.w700,
@@ -704,8 +716,12 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                                               const SizedBox(width: 8),
                                               Text(
                                                 _expired
-                                                    ? 'Expired'
-                                                    : 'Expires in ${_formatCountdown(_remainingSeconds)}',
+                                                    ? l10n.miscExpired
+                                                    : l10n.miscExpiresIn(
+                                                        _formatCountdown(
+                                                          _remainingSeconds,
+                                                        ),
+                                                      ),
                                                 style: TextStyle(
                                                   fontSize: 14.5,
                                                   fontWeight: FontWeight.w600,
@@ -723,7 +739,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                                         TvFocusableButton(
                                           autofocus: true,
                                           icon: LucideIcons.refreshCw,
-                                          label: 'Generate New Code',
+                                          label: l10n.miscGenerateNewCode,
                                           isPrimary: _expired,
                                           onPressed: () =>
                                               unawaited(_startPairing()),

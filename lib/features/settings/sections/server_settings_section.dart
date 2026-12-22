@@ -167,8 +167,11 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
                             Text(
                               scanProgress.scanning
                                   ? (scanProgress.totalFiles > 0
-                                        ? 'Scanning… ${scanProgress.processedFiles} / ${scanProgress.totalFiles}'
-                                        : 'Scanning local folders…')
+                                        ? l10n.setBScanningProgress(
+                                            scanProgress.processedFiles,
+                                            scanProgress.totalFiles,
+                                          )
+                                        : l10n.setBScanningLocalFolders)
                                   : '${l10n.trackCountLabel(localIdx.trackCount)} · '
                                         '${l10n.folderCountLabel(localIdx.enabledFolderCount)}',
                               style: TextStyle(color: c.dim, fontSize: 12.5),
@@ -205,7 +208,9 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
                               ),
                         icon: const Icon(LucideIcons.refreshCw, size: 15),
                         label: Text(
-                          scanProgress.scanning ? 'Scanning…' : 'Rescan',
+                          scanProgress.scanning
+                              ? l10n.setBScanning
+                              : l10n.setBRescan,
                         ),
                       ),
                       if (!kIsWeb)
@@ -218,7 +223,7 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
                         OutlinedButton.icon(
                           onPressed: () => context.push('/auth'),
                           icon: const Icon(LucideIcons.server, size: 15),
-                          label: const Text('Switch / Add Server'),
+                          label: Text(l10n.setBSwitchAddServer),
                         ),
                     ],
                   ),
@@ -257,7 +262,7 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
           ),
           title: srv?.name ?? l10n.settingsNoServerConnected,
           subtitle: srv == null
-              ? 'Add Onzoku or an OpenSubsonic server'
+              ? l10n.setBAddOnzokuOrSubsonic
               : '${srv.baseUrl} · ${srv.serverType} ${srv.serverVersion}',
           onTap: () {
             final locked = ref.read(webSettingsProvider).serverLock;
@@ -287,10 +292,22 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
             icon: LucideIcons.scanSearch,
             title: l10n.settingsLibraryScanStatus,
             subtitle: srvState.scanStatus == null
-                ? 'Scan status unavailable'
+                ? l10n.setBScanStatusUnavailable
                 : (srvState.scanStatus!.scanning
-                      ? 'Scanning… ${srvState.scanStatus!.count} tracks indexed'
-                      : '${l10n.trackCountLabel(srvState.scanStatus!.count)} · ${l10n.folderCountLabel(srvState.scanStatus!.folderCount)}${srvState.scanStatus!.lastScan.isNotEmpty ? ' · last ${srvState.scanStatus!.lastScan.split('T').first}' : ''}'),
+                      ? l10n.setBScanningTracksIndexed(
+                          srvState.scanStatus!.count,
+                        )
+                      : (srvState.scanStatus!.lastScan.isNotEmpty
+                            ? l10n.setBServerScanSummaryWithDate(
+                                l10n.trackCountLabel(
+                                  srvState.scanStatus!.count,
+                                ),
+                                l10n.folderCountLabel(
+                                  srvState.scanStatus!.folderCount,
+                                ),
+                                srvState.scanStatus!.lastScan.split('T').first,
+                              )
+                            : '${l10n.trackCountLabel(srvState.scanStatus!.count)} · ${l10n.folderCountLabel(srvState.scanStatus!.folderCount)}')),
             showChevron: false,
             trailing: srv.isAdmin
                 ? OutlinedButton(
@@ -309,7 +326,9 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                    content: Text('Scan failed: ${e.message}'),
+                                    content: Text(
+                                      context.l10n.setBScanFailed(e.message),
+                                    ),
                                   ),
                                 );
                               }
@@ -317,8 +336,8 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
                           },
                     child: Text(
                       srvState.scanStatus?.scanning == true
-                          ? 'Scanning…'
-                          : 'Start scan',
+                          ? l10n.setBScanning
+                          : l10n.setBStartScan,
                     ),
                   )
                 : null,
@@ -394,17 +413,17 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
             title: l10n.commonSignOut,
             titleColor: c.err,
             subtitle: srv.username.isNotEmpty
-                ? 'Signed in as ${srv.username}'
-                : 'Clear active session for ${srv.name}',
+                ? l10n.setBSignedInAs(srv.username)
+                : l10n.setBClearActiveSessionFor(srv.name),
             showChevron: false,
             onTap: () async {
               final confirmed = await showDialog<bool>(
                 context: context,
                 builder: (dialogCtx) => AlertDialog(
                   backgroundColor: c.elevated,
-                  title: const Text('Sign out?'),
+                  title: Text(dialogCtx.l10n.setBSignOutConfirmTitle),
                   content: Text(
-                    'Remove ${srv.name} and clear the active session on this device?',
+                    dialogCtx.l10n.setBSignOutConfirmBody(srv.name),
                   ),
                   actions: [
                     TextButton(
@@ -494,7 +513,7 @@ class _AccountManagementDialogState
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'No active server connection.';
+          _error = context.l10n.setBNoActiveServerConnection;
         });
       }
       return;
@@ -522,15 +541,16 @@ class _AccountManagementDialogState
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Could not load account: $e';
+        _error = context.l10n.setBCouldNotLoadAccount('$e');
       });
     }
   }
 
   Future<void> _save() async {
+    final l10n = context.l10n;
     final client = ref.read(subsonicClientProvider);
     if (client == null) {
-      setState(() => _error = 'No active server connection.');
+      setState(() => _error = l10n.setBNoActiveServerConnection);
       return;
     }
 
@@ -541,11 +561,11 @@ class _AccountManagementDialogState
       final newUsername = _userCtrl.text.trim();
       final email = _emailCtrl.text.trim();
       if (newUsername.isEmpty) {
-        setState(() => _error = 'Username cannot be empty.');
+        setState(() => _error = l10n.setBUsernameEmptyError);
         return;
       }
       if (newPassword.isNotEmpty && newPassword != confirmPassword) {
-        setState(() => _error = 'Passwords do not match.');
+        setState(() => _error = l10n.setBPasswordsDoNotMatch);
         return;
       }
       final renamed = newUsername != _initialUsername;
@@ -583,31 +603,32 @@ class _AccountManagementDialogState
         }
         if (!mounted) return;
         final messenger = ScaffoldMessenger.maybeOf(context);
+        final updatedMsg = context.l10n.setBAccountUpdated;
         Navigator.of(context).pop();
         messenger?.showSnackBar(
-          const SnackBar(content: Text('Account updated.')),
+          SnackBar(content: Text(updatedMsg)),
         );
       } on SubsonicException catch (e) {
         if (!mounted) return;
         setState(() => _error = e.message);
       } catch (e) {
         if (!mounted) return;
-        setState(() => _error = 'Failed to update account: $e');
+        setState(() => _error = context.l10n.setBFailedUpdateAccount('$e'));
       } finally {
         if (mounted) setState(() => _saving = false);
       }
     } else {
       if (newPassword.isEmpty) {
-        setState(() => _error = 'Please enter a new password.');
+        setState(() => _error = l10n.setBEnterNewPasswordError);
         return;
       }
       if (newPassword != confirmPassword) {
-        setState(() => _error = 'Passwords do not match.');
+        setState(() => _error = l10n.setBPasswordsDoNotMatch);
         return;
       }
       final username = widget.server.username.trim();
       if (username.isEmpty) {
-        setState(() => _error = 'Username is unavailable for this server.');
+        setState(() => _error = l10n.setBUsernameUnavailableError);
         return;
       }
 
@@ -629,16 +650,17 @@ class _AccountManagementDialogState
         }
         if (!mounted) return;
         final messenger = ScaffoldMessenger.maybeOf(context);
+        final updatedMsg = context.l10n.setBPasswordUpdated;
         Navigator.of(context).pop();
         messenger?.showSnackBar(
-          const SnackBar(content: Text('Password updated.')),
+          SnackBar(content: Text(updatedMsg)),
         );
       } on SubsonicException catch (e) {
         if (!mounted) return;
         setState(() => _error = e.message);
       } catch (e) {
         if (!mounted) return;
-        setState(() => _error = 'Failed to update password: $e');
+        setState(() => _error = context.l10n.setBFailedUpdatePassword('$e'));
       } finally {
         if (mounted) setState(() => _saving = false);
       }
@@ -651,7 +673,9 @@ class _AccountManagementDialogState
     final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: Text(_isOnzoku ? 'Manage account' : 'Change password'),
+      title: Text(
+        _isOnzoku ? l10n.setBManageAccount : l10n.setBChangePassword,
+      ),
       content: SizedBox(
         width: 420,
         child: _loading
@@ -677,8 +701,8 @@ class _AccountManagementDialogState
                         controller: _emailCtrl,
                         enabled: !_saving,
                         keyboardType: TextInputType.emailAddress,
-                        decoration: const InputDecoration(
-                          labelText: 'Email (optional)',
+                        decoration: InputDecoration(
+                          labelText: l10n.setBEmailOptional,
                         ),
                       ),
                     ],
@@ -689,8 +713,8 @@ class _AccountManagementDialogState
                       obscureText: _obscurePass,
                       decoration: InputDecoration(
                         labelText: _isOnzoku
-                            ? 'New password (leave blank to keep)'
-                            : 'New password',
+                            ? l10n.setBNewPasswordLeaveBlank
+                            : l10n.setBNewPassword,
                         suffixIcon: IconButton(
                           onPressed: () =>
                               setState(() => _obscurePass = !_obscurePass),
@@ -707,7 +731,7 @@ class _AccountManagementDialogState
                       enabled: !_saving,
                       obscureText: _obscureConfirm,
                       decoration: InputDecoration(
-                        labelText: 'Confirm password',
+                        labelText: l10n.setBConfirmPassword,
                         suffixIcon: IconButton(
                           onPressed: () => setState(
                             () => _obscureConfirm = !_obscureConfirm,
@@ -788,7 +812,7 @@ class _PersonalApiKeysDialogState
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'No active server connection.';
+          _error = context.l10n.setBNoActiveServerConnection;
         });
       }
       return;
@@ -824,7 +848,7 @@ class _PersonalApiKeysDialogState
     if (client == null || _busy) return;
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = 'Key label is required.');
+      setState(() => _error = context.l10n.setBKeyLabelRequired);
       return;
     }
     setState(() {
@@ -881,7 +905,7 @@ class _PersonalApiKeysDialogState
 
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Personal API keys'),
+      title: Text(l10n.setBPersonalApiKeys),
       content: SizedBox(
         width: 500,
         child: _loading
@@ -923,9 +947,9 @@ class _PersonalApiKeysDialogState
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text(
-                                    'Copy your API key now (shown once):',
-                                    style: TextStyle(
+                                  Text(
+                                    l10n.setBCopyApiKeyOnce,
+                                    style: const TextStyle(
                                       fontWeight: FontWeight.w600,
                                       fontSize: 12.5,
                                     ),
@@ -963,20 +987,32 @@ class _PersonalApiKeysDialogState
                           child: TextField(
                             controller: _nameCtrl,
                             enabled: !_busy,
-                            decoration: const InputDecoration(
-                              labelText: 'Label',
-                              hintText: 'Kikite Mobile',
+                            decoration: InputDecoration(
+                              labelText: l10n.setBApiKeyLabel,
+                              hintText: l10n.setBApiKeyHintExample,
                             ),
                             onSubmitted: (_) => unawaited(_createKey()),
                           ),
                         ),
                         DropdownButton<int>(
                           value: _expiryDays,
-                          items: const [
-                            DropdownMenuItem(value: 0, child: Text('No expiry')),
-                            DropdownMenuItem(value: 30, child: Text('30 days')),
-                            DropdownMenuItem(value: 90, child: Text('90 days')),
-                            DropdownMenuItem(value: 365, child: Text('1 year')),
+                          items: [
+                            DropdownMenuItem(
+                              value: 0,
+                              child: Text(l10n.setBApiKeyNoExpiry),
+                            ),
+                            DropdownMenuItem(
+                              value: 30,
+                              child: Text(l10n.setBApiKeyExpiry30Days),
+                            ),
+                            DropdownMenuItem(
+                              value: 90,
+                              child: Text(l10n.setBApiKeyExpiry90Days),
+                            ),
+                            DropdownMenuItem(
+                              value: 365,
+                              child: Text(l10n.setBApiKeyExpiry1Year),
+                            ),
                           ],
                           onChanged: _busy
                               ? null
@@ -985,7 +1021,7 @@ class _PersonalApiKeysDialogState
                         FilledButton.icon(
                           onPressed: _busy ? null : () => unawaited(_createKey()),
                           icon: const Icon(LucideIcons.plus, size: 15),
-                          label: const Text('Generate'),
+                          label: Text(l10n.setBGenerate),
                         ),
                       ],
                     ),
@@ -996,7 +1032,7 @@ class _PersonalApiKeysDialogState
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         child: Text(
-                          'No API keys yet.',
+                          l10n.setBNoApiKeysYet,
                           style: TextStyle(color: c.dim, fontSize: 13),
                         ),
                       )
@@ -1009,11 +1045,15 @@ class _PersonalApiKeysDialogState
                           subtitle: Text(
                             [
                               if (k.createdAt.isNotEmpty)
-                                'created ${k.createdAt.split('T').first}',
+                                l10n.setBApiKeyCreatedDate(
+                                  k.createdAt.split('T').first,
+                                ),
                               if (k.expiresAt.isNotEmpty)
-                                'expires ${k.expiresAt.split('T').first}'
+                                l10n.setBApiKeyExpiresDate(
+                                  k.expiresAt.split('T').first,
+                                )
                               else
-                                'no expiry',
+                                l10n.setBApiKeyNoExpiryLower,
                             ].join(' · '),
                             style: TextStyle(fontSize: 12, color: c.dim),
                           ),
@@ -1022,7 +1062,7 @@ class _PersonalApiKeysDialogState
                                 ? null
                                 : () => unawaited(_revokeKey(k)),
                             child: Text(
-                              'Revoke',
+                              l10n.setBRevoke,
                               style: TextStyle(color: c.err),
                             ),
                           ),
@@ -1064,7 +1104,7 @@ class _PairDeviceDialogState extends ConsumerState<_PairDeviceDialog> {
     if (client == null || _submitting) return;
     final code = _codeCtrl.text.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
     if (code.length != 6) {
-      setState(() => _error = 'Enter the 6-character pairing code.');
+      setState(() => _error = context.l10n.setBPairCodeLengthError);
       return;
     }
     setState(() {
@@ -1075,9 +1115,10 @@ class _PairDeviceDialogState extends ConsumerState<_PairDeviceDialog> {
       await client.approveDevicePair(code);
       if (!mounted) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
+      final successMsg = context.l10n.setBDevicePairedSuccess;
       Navigator.of(context).pop();
       messenger?.showSnackBar(
-        const SnackBar(content: Text('Device paired successfully.')),
+        SnackBar(content: Text(successMsg)),
       );
     } on SubsonicException catch (e) {
       if (mounted) {
@@ -1111,7 +1152,7 @@ class _PairDeviceDialogState extends ConsumerState<_PairDeviceDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Enter the 6-character code displayed on your TV or device to sign it in to your account.',
+              l10n.setBPairDeviceDescription,
               style: TextStyle(color: c.dim, fontSize: 13),
             ),
             const SizedBox(height: 14),
@@ -1128,8 +1169,8 @@ class _PairDeviceDialogState extends ConsumerState<_PairDeviceDialog> {
                 letterSpacing: 3,
                 fontWeight: FontWeight.w700,
               ),
-              decoration: const InputDecoration(
-                labelText: 'Pairing code',
+              decoration: InputDecoration(
+                labelText: l10n.setBPairingCodeLabel,
                 hintText: 'ABC123',
                 counterText: '',
               ),
@@ -1159,7 +1200,7 @@ class _PairDeviceDialogState extends ConsumerState<_PairDeviceDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Pair device'),
+              : Text(l10n.setBPairDeviceButton),
         ),
       ],
     );

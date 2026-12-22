@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:kikite/l10n/l10n.dart';
+
 import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_helpers.dart';
@@ -26,7 +28,7 @@ class _PaginatedAlbumGrid extends ConsumerWidget {
     required this.onLoadMore,
     this.error,
     this.onRetry,
-    this.emptyLabel = 'No albums found.',
+    this.emptyLabel,
   });
 
   final List<Album> albums;
@@ -36,11 +38,12 @@ class _PaginatedAlbumGrid extends ConsumerWidget {
   final Future<void> Function() onLoadMore;
   final String? error;
   final VoidCallback? onRetry;
-  final String emptyLabel;
+  final String? emptyLabel;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (loadingInitial && albums.isEmpty) {
       return const SkeletonAlbumGrid();
     }
@@ -52,7 +55,7 @@ class _PaginatedAlbumGrid extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Could not load albums',
+                l10n.brwCouldNotLoadAlbums,
                 style: Theme.of(context).textTheme.titleSmall,
               ),
               const SizedBox(height: 6),
@@ -66,7 +69,7 @@ class _PaginatedAlbumGrid extends ConsumerWidget {
                 FilledButton.icon(
                   onPressed: onRetry,
                   icon: const Icon(LucideIcons.refreshCw, size: 15),
-                  label: const Text('Retry'),
+                  label: Text(l10n.commonRetry),
                 ),
               ],
             ],
@@ -76,7 +79,10 @@ class _PaginatedAlbumGrid extends ConsumerWidget {
     }
     if (albums.isEmpty) {
       return Center(
-        child: Text(emptyLabel, style: TextStyle(color: c.dim)),
+        child: Text(
+          emptyLabel ?? l10n.brwNoAlbumsFound,
+          style: TextStyle(color: c.dim),
+        ),
       );
     }
 
@@ -153,12 +159,12 @@ class _PaginatedAlbumGrid extends ConsumerWidget {
                           ? OutlinedButton.icon(
                               onPressed: () => unawaited(onLoadMore()),
                               icon: const Icon(LucideIcons.refreshCw, size: 15),
-                              label: const Text('Retry loading albums'),
+                              label: Text(l10n.brwRetryLoadingAlbums),
                             )
                           : OutlinedButton.icon(
                               onPressed: () => unawaited(onLoadMore()),
                               icon: const Icon(LucideIcons.chevronDown, size: 15),
-                              label: const Text('Load more albums'),
+                              label: Text(l10n.brwLoadMoreAlbums),
                             ),
                     ),
                   ),
@@ -208,7 +214,7 @@ class _BrowseFilterBox extends StatelessWidget {
           ),
           suffixIcon: controller.text.isNotEmpty
               ? IconButton(
-                  tooltip: 'Clear filter',
+                  tooltip: context.l10n.detailClearFilter,
                   padding: EdgeInsets.zero,
                   visualDensity: VisualDensity.compact,
                   onPressed: onClear,
@@ -351,7 +357,7 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
       if (!mounted) return;
       if (tracks.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No tracks found for "$genre".')),
+          SnackBar(content: Text(context.l10n.brwNoTracksFoundForGenre(genre))),
         );
         return;
       }
@@ -359,7 +365,7 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not play genre: $e')),
+        SnackBar(content: Text(context.l10n.brwCouldNotPlayGenre('$e'))),
       );
     } finally {
       if (mounted) setState(() => _playingGenre = false);
@@ -369,6 +375,7 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     ref.listen<String?>(activeServerProvider.select((s) => s?.id), (prev, next) {
       if (prev != next) {
         _clearGenre();
@@ -394,7 +401,7 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
                 OutlinedButton.icon(
                   onPressed: _clearGenre,
                   icon: const Icon(LucideIcons.arrowLeft, size: 15),
-                  label: const Text('All genres'),
+                  label: Text(l10n.brwAllGenres),
                 ),
                 Text(
                   genre,
@@ -404,7 +411,9 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
                 ),
                 if (!_loadingInitial)
                   Text(
-                    '${_albums.length}${_exhausted ? '' : '+'} albums',
+                    _exhausted
+                        ? l10n.albumCountLabel(_albums.length)
+                        : l10n.brwAlbumsCountPlus(_albums.length),
                     style: TextStyle(color: c.dim, fontSize: 12.5),
                   ),
                 const SizedBox(width: 4),
@@ -413,14 +422,14 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
                       ? null
                       : () => _playGenre(genre, shuffle: false),
                   icon: const Icon(LucideIcons.play, size: 14),
-                  label: const Text('Play'),
+                  label: Text(l10n.commonPlay),
                 ),
                 OutlinedButton.icon(
                   onPressed: _playingGenre
                       ? null
                       : () => _playGenre(genre, shuffle: true),
                   icon: const Icon(LucideIcons.shuffle, size: 14),
-                  label: const Text('Shuffle'),
+                  label: Text(l10n.commonShuffle),
                 ),
               ],
             ),
@@ -434,7 +443,7 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
               onLoadMore: () => _loadMoreAlbums(),
               error: _error,
               onRetry: () => _loadMoreAlbums(initial: true),
-              emptyLabel: 'No albums tagged with "$genre".',
+              emptyLabel: l10n.brwNoAlbumsTaggedWithGenre(genre),
             ),
           ),
         ],
@@ -452,7 +461,7 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
       data: (genres) {
         if (genres.isEmpty) {
           return Center(
-            child: Text('No genres found', style: TextStyle(color: c.dim)),
+            child: Text(l10n.brwNoGenresFound, style: TextStyle(color: c.dim)),
           );
         }
         final q = _filter.trim().toLowerCase();
@@ -473,8 +482,11 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
                 children: [
                   Text(
                     q.isEmpty
-                        ? '${genres.length} genres'
-                        : '${filtered.length} of ${genres.length} genres',
+                        ? l10n.brwGenresCount(genres.length)
+                        : l10n.brwFilteredGenresCount(
+                            filtered.length,
+                            genres.length,
+                          ),
                     style: TextStyle(color: c.dim, fontSize: 12.5),
                   ),
                   const SizedBox(width: 12),
@@ -485,7 +497,7 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
                         constraints: const BoxConstraints(maxWidth: 260),
                         child: _BrowseFilterBox(
                           controller: _filterCtrl,
-                          hintText: 'Filter genres…',
+                          hintText: l10n.brwFilterGenresHint,
                           onChanged: (v) => setState(() => _filter = v),
                           onClear: () {
                             _filterCtrl.clear();
@@ -502,7 +514,7 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
               child: filtered.isEmpty
                   ? Center(
                       child: Text(
-                        'No genres match "$_filter"',
+                        l10n.brwNoGenresMatch(_filter),
                         style: TextStyle(color: c.dim),
                       ),
                     )
@@ -533,8 +545,10 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
                           itemBuilder: (context, idx) {
                             final g = filtered[idx];
                             final counts = <String>[
-                              if (g.albumCount > 0) '${g.albumCount} albums',
-                              if (g.songCount > 0) '${g.songCount} tracks',
+                              if (g.albumCount > 0)
+                                l10n.albumCountLabel(g.albumCount),
+                              if (g.songCount > 0)
+                                l10n.trackCountLabel(g.songCount),
                             ].join(' · ');
                             return Material(
                               color: c.elevated,
@@ -622,26 +636,28 @@ class _LibraryGenresTabState extends ConsumerState<LibraryGenresTab> {
 class _DecadeRange {
   const _DecadeRange({
     required this.id,
-    required this.label,
     required this.minYear,
     required this.maxYear,
   });
 
   final String id;
-  final String label;
   final int minYear;
   final int maxYear;
+
+  String localizedLabel(AppLocalizations l10n) => id == 'earlier'
+      ? l10n.brwDecadeBefore1960
+      : l10n.brwDecadeLabel(minYear);
 }
 
 const List<_DecadeRange> _kDecadeRanges = [
-  _DecadeRange(id: '2020s', label: '2020s', minYear: 2020, maxYear: 2029),
-  _DecadeRange(id: '2010s', label: '2010s', minYear: 2010, maxYear: 2019),
-  _DecadeRange(id: '2000s', label: '2000s', minYear: 2000, maxYear: 2009),
-  _DecadeRange(id: '1990s', label: '1990s', minYear: 1990, maxYear: 1999),
-  _DecadeRange(id: '1980s', label: '1980s', minYear: 1980, maxYear: 1989),
-  _DecadeRange(id: '1970s', label: '1970s', minYear: 1970, maxYear: 1979),
-  _DecadeRange(id: '1960s', label: '1960s', minYear: 1960, maxYear: 1969),
-  _DecadeRange(id: 'earlier', label: 'Before 1960', minYear: 1, maxYear: 1959),
+  _DecadeRange(id: '2020s', minYear: 2020, maxYear: 2029),
+  _DecadeRange(id: '2010s', minYear: 2010, maxYear: 2019),
+  _DecadeRange(id: '2000s', minYear: 2000, maxYear: 2009),
+  _DecadeRange(id: '1990s', minYear: 1990, maxYear: 1999),
+  _DecadeRange(id: '1980s', minYear: 1980, maxYear: 1989),
+  _DecadeRange(id: '1970s', minYear: 1970, maxYear: 1979),
+  _DecadeRange(id: '1960s', minYear: 1960, maxYear: 1969),
+  _DecadeRange(id: 'earlier', minYear: 1, maxYear: 1959),
 ];
 
 /// Browse albums by decade (`getAlbumList2` with `type: byYear`).
@@ -736,11 +752,14 @@ class _LibraryDecadesTabState extends ConsumerState<LibraryDecadesTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     ref.listen<String?>(activeServerProvider.select((s) => s?.id), (prev, next) {
       if (prev != next && next != null) {
         unawaited(_loadMore(initial: true));
       }
     });
+
+    final selectedLabel = _selected.localizedLabel(l10n);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -763,7 +782,7 @@ class _LibraryDecadesTabState extends ConsumerState<LibraryDecadesTab> {
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: ChoiceChip(
-                            label: Text(decade.label),
+                            label: Text(decade.localizedLabel(l10n)),
                             selected: _selected.id == decade.id,
                             onSelected: (_) => _selectDecade(decade),
                           ),
@@ -781,7 +800,7 @@ class _LibraryDecadesTabState extends ConsumerState<LibraryDecadesTab> {
                       : LucideIcons.arrowUpNarrowWide,
                   size: 14,
                 ),
-                label: Text(_newestFirst ? 'Newest' : 'Oldest'),
+                label: Text(_newestFirst ? l10n.brwNewest : l10n.brwOldest),
               ),
             ],
           ),
@@ -795,7 +814,10 @@ class _LibraryDecadesTabState extends ConsumerState<LibraryDecadesTab> {
               6,
             ),
             child: Text(
-              '${_albums.length}${_exhausted ? '' : '+'} albums in ${_selected.label}',
+              l10n.brwAlbumsInDecade(
+                '${_albums.length}${_exhausted ? '' : '+'}',
+                selectedLabel,
+              ),
               style: TextStyle(color: c.dim, fontSize: 12.5),
             ),
           ),
@@ -808,7 +830,7 @@ class _LibraryDecadesTabState extends ConsumerState<LibraryDecadesTab> {
             onLoadMore: () => _loadMore(),
             error: _error,
             onRetry: () => _loadMore(initial: true),
-            emptyLabel: 'No albums from ${_selected.label}.',
+            emptyLabel: l10n.brwNoAlbumsFromDecade(selectedLabel),
           ),
         ),
       ],
@@ -866,6 +888,7 @@ class _LibraryFoldersTabState extends ConsumerState<LibraryFoldersTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     ref.listen<String?>(activeServerProvider.select((s) => s?.id), (prev, next) {
       if (prev != next) {
         _selection.clear();
@@ -940,7 +963,7 @@ class _LibraryFoldersTabState extends ConsumerState<LibraryFoldersTab> {
                           child: Row(
                             children: [
                               ChoiceChip(
-                                label: const Text('All Libraries'),
+                                label: Text(l10n.brwAllLibraries),
                                 selected: _selectedMusicFolderId.isEmpty,
                                 onSelected: (_) {
                                   _selection.clear();
@@ -957,7 +980,7 @@ class _LibraryFoldersTabState extends ConsumerState<LibraryFoldersTab> {
                                   child: ChoiceChip(
                                     label: Text(
                                       mf.name.isEmpty
-                                          ? 'Library ${mf.id}'
+                                          ? l10n.brwLibraryWithId(mf.id)
                                           : mf.name,
                                     ),
                                     selected: _selectedMusicFolderId == mf.id,
@@ -982,14 +1005,14 @@ class _LibraryFoldersTabState extends ConsumerState<LibraryFoldersTab> {
                         children: [
                           if (_stack.isNotEmpty)
                             IconButton(
-                              tooltip: 'Up one folder',
+                              tooltip: l10n.brwUpOneFolder,
                               visualDensity: VisualDensity.compact,
                               onPressed: () => _popTo(_stack.length - 2),
                               icon: const Icon(LucideIcons.arrowLeft, size: 16),
                             ),
                           ActionChip(
                             avatar: const Icon(LucideIcons.folderTree, size: 14),
-                            label: const Text('Root'),
+                            label: Text(l10n.brwRootFolder),
                             onPressed: _stack.isEmpty ? null : () => _popTo(-1),
                           ),
                           for (var i = 0; i < _stack.length; i++) ...[
@@ -1014,7 +1037,7 @@ class _LibraryFoldersTabState extends ConsumerState<LibraryFoldersTab> {
                                     .playTracks(tracks),
                               ),
                               icon: const Icon(LucideIcons.play, size: 14),
-                              label: Text('Play (${tracks.length})'),
+                              label: Text(l10n.brwPlayWithCount(tracks.length)),
                             ),
                             BulkSelectToggleButton(
                               controller: _selection,
@@ -1028,7 +1051,7 @@ class _LibraryFoldersTabState extends ConsumerState<LibraryFoldersTab> {
                             ),
                             child: _BrowseFilterBox(
                               controller: _filterCtrl,
-                              hintText: 'Filter folder…',
+                              hintText: l10n.brwFilterFolderHint,
                               onChanged: (v) => setState(() => _filter = v),
                               onClear: () {
                                 _filterCtrl.clear();
@@ -1046,8 +1069,8 @@ class _LibraryFoldersTabState extends ConsumerState<LibraryFoldersTab> {
                       ? Center(
                           child: Text(
                             q.isEmpty
-                                ? 'This folder is empty.'
-                                : 'No items match "$_filter".',
+                                ? l10n.brwFolderEmpty
+                                : l10n.brwNoItemsMatch(_filter),
                             style: TextStyle(color: c.dim),
                           ),
                         )
@@ -1111,7 +1134,9 @@ class _LibraryFoldersTabState extends ConsumerState<LibraryFoldersTab> {
                                                 if (folder.artist.isNotEmpty)
                                                   folder.artist,
                                                 if (folder.songCount > 0)
-                                                  '${folder.songCount} tracks',
+                                                  l10n.trackCountLabel(
+                                                    folder.songCount,
+                                                  ),
                                               ].join(' · '),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,

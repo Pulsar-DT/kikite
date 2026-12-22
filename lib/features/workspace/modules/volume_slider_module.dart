@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -145,7 +146,9 @@ class _WorkspaceVolumeSliderModuleState
                     width: btnSize,
                     height: btnSize,
                     child: IconButton(
-                      tooltip: volume <= 0.01 ? 'Unmute' : 'Mute',
+                      tooltip: volume <= 0.01
+                          ? context.l10n.playerUnmute
+                          : context.l10n.playerMute,
                       padding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _toggleMute(volume),
@@ -181,7 +184,9 @@ class _WorkspaceVolumeSliderModuleState
                     width: btnSize,
                     height: btnSize,
                     child: IconButton(
-                      tooltip: volume <= 0.01 ? 'Unmute' : 'Mute',
+                      tooltip: volume <= 0.01
+                          ? context.l10n.playerUnmute
+                          : context.l10n.playerMute,
                       padding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _toggleMute(volume),

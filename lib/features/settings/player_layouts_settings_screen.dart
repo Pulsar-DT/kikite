@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -28,6 +29,7 @@ class PlayerLayoutsSettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final customTitleBar = isDesktopCustomTitleBarActive(ref);
     final bodyContent = SafeArea(
       child: Align(
@@ -49,7 +51,7 @@ class PlayerLayoutsSettingsScreen extends ConsumerWidget {
               backgroundColor: c.bg,
               surfaceTintColor: Colors.transparent,
               leading: IconButton(
-                tooltip: 'Back to Settings',
+                tooltip: l10n.setABackToSettings,
                 onPressed: () => _exit(context),
                 icon: const Icon(LucideIcons.chevronLeft, size: 22),
               ),
@@ -57,9 +59,9 @@ class PlayerLayoutsSettingsScreen extends ConsumerWidget {
                 children: [
                   Icon(LucideIcons.layoutGrid, size: 18, color: c.dim),
                   const SizedBox(width: 8),
-                  const Flexible(
+                  Flexible(
                     child: Text(
-                      'Player Layouts',
+                      l10n.setAPlayerLayoutsTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -72,9 +74,9 @@ class PlayerLayoutsSettingsScreen extends ConsumerWidget {
               children: [
                 DesktopStandaloneTitleBar(
                   leading: Icon(LucideIcons.layoutGrid, size: 16, color: c.dim),
-                  title: 'Player Layouts',
+                  title: l10n.setAPlayerLayoutsTitle,
                   onBack: () => _exit(context),
-                  backTooltip: 'Back to Settings',
+                  backTooltip: l10n.setABackToSettings,
                 ),
                 Expanded(child: bodyContent),
               ],
