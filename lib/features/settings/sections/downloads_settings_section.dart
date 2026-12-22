@@ -12,6 +12,7 @@ import '../../../core/api/subsonic_models.dart';
 import '../../../core/audio/playback_quality.dart';
 import '../../../core/downloads/download_folder_service.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../l10n/l10n.dart';
 import '../../downloads/downloads_screen.dart';
 import '../settings_widgets.dart';
 
@@ -140,6 +141,7 @@ class DownloadsSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final settings = ref.watch(settingsProvider);
     final dl = ref.watch(downloadsProvider);
     final onzokuProfiles =
@@ -156,7 +158,7 @@ class DownloadsSettingsSection extends ConsumerWidget {
         SettingsEditorialList(
           children: [
             SettingsControlRow(
-              title: 'Download format',
+              title: l10n.settingsDownloadFormat,
               subtitle:
                   '${settings.downloadServerTranscodeProfile?.subtitle ?? settings.downloadFormat.subtitle}. Applies to new downloads.',
               desktopControlWidth: 280,
@@ -175,9 +177,8 @@ class DownloadsSettingsSection extends ConsumerWidget {
               ),
             ),
             SettingsControlRow(
-              title: 'Offline storage limit',
-              subtitle:
-                  'Least-recently-played offline tracks are evicted automatically when the cap is exceeded.',
+              title: l10n.settingsOfflineStorageLimit,
+              subtitle: l10n.settingsOfflineStorageLimitSubtitle,
               trailingMeta: Text(
                 '${formatDownloadBytes(dl.totalCompletedBytes)} used',
                 style: TextStyle(
@@ -219,7 +220,7 @@ class DownloadsSettingsSection extends ConsumerWidget {
             SettingsToggleRow(
               key: const Key('settings-offline-mode-toggle'),
               icon: LucideIcons.cloudOff,
-              title: 'Offline mode',
+              title: l10n.downloadsOfflineMode,
               subtitle: settings.offlineMode
                   ? 'Active — network refreshes paused; scrobbles queue offline'
                   : 'Use local downloads & cache without background server requests',
@@ -231,7 +232,7 @@ class DownloadsSettingsSection extends ConsumerWidget {
             ),
             SettingsToggleRow(
               icon: LucideIcons.wifi,
-              title: 'Wi-Fi only downloads',
+              title: l10n.downloadsWifiOnly,
               subtitle: dl.waitingForWifi
                   ? 'Waiting for Wi-Fi connection before resuming downloads'
                   : 'Defer offline downloads when on metered mobile data',
@@ -244,9 +245,8 @@ class DownloadsSettingsSection extends ConsumerWidget {
             SettingsToggleRow(
               key: const Key('settings-auto-sync-downloads-toggle'),
               icon: LucideIcons.refreshCw,
-              title: 'Auto-sync downloaded collections',
-              subtitle:
-                  'Automatically fetch new tracks added to downloaded playlists and albums on Wi-Fi',
+              title: l10n.settingsAutoSyncCollections,
+              subtitle: l10n.settingsAutoSyncCollectionsSubtitle,
               value: settings.autoSyncDownloads,
               onChanged: (v) => unawaited(
                 ref.read(settingsProvider.notifier).setAutoSyncDownloads(v),
@@ -254,9 +254,8 @@ class DownloadsSettingsSection extends ConsumerWidget {
             ),
             SettingsToggleRow(
               icon: LucideIcons.heart,
-              title: 'Auto-download starred tracks',
-              subtitle:
-                  'Automatically save favorited tracks for offline playback',
+              title: l10n.settingsAutoDownloadStarred,
+              subtitle: l10n.settingsAutoDownloadStarredSubtitle,
               value: settings.autoDownloadStarred,
               onChanged: (v) {
                 final settingsNotifier = ref.read(settingsProvider.notifier);
@@ -278,7 +277,7 @@ class DownloadsSettingsSection extends ConsumerWidget {
             ),
             SettingsActionRow(
               icon: LucideIcons.hardDriveDownload,
-              title: 'Offline storage & downloads',
+              title: l10n.settingsOfflineStorageAndDownloads,
               subtitle:
                   '${formatDownloadBytes(dl.totalCompletedBytes)} used · ${dl.completedTracks.length} tracks',
               onTap: () => context.go('/downloads'),
@@ -335,6 +334,7 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final customUri = widget.settings.downloadsCustomRootUri;
     final hasCustom = customUri != null && customUri.isNotEmpty;
@@ -358,7 +358,7 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Downloads folder',
+                      l10n.settingsDownloadsFolder,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 14,
@@ -393,7 +393,7 @@ class _DownloadsFolderTileState extends ConsumerState<_DownloadsFolderTile> {
                 TextButton(
                   key: const Key('settings-reset-downloads-folder-btn'),
                   onPressed: _picking ? null : _resetToDefault,
-                  child: const Text('Reset to default'),
+                  child: Text(l10n.settingsResetToDefault),
                 ),
             ],
           ),
@@ -509,6 +509,7 @@ class _CacheStorageSubsectionState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final settings = ref.watch(settingsProvider);
     final coverOptions = <int>[..._kCoverCacheLimitOptionsBytes];
@@ -534,12 +535,11 @@ class _CacheStorageSubsectionState
         : '${_uiCacheEntries!} ${_uiCacheEntries == 1 ? 'entry' : 'entries'} · ${formatDownloadBytes(_uiCacheBytes!)}';
 
     return SettingsEditorialList(
-      subheading: 'Cache & Storage',
+      subheading: l10n.settingsCacheAndStorage,
       children: [
         SettingsControlRow(
-          title: 'Audio stream cache',
-          subtitle:
-              'Prefetched upcoming tracks cached on disk for instant playback. Least-recently-used tracks are evicted when the cap is exceeded.',
+          title: l10n.settingsAudioStreamCache,
+          subtitle: l10n.settingsAudioStreamCacheSubtitle,
           trailingMeta: Text(
             audioStatsLabel,
             key: const Key('settings-audio-cache-size'),
@@ -587,15 +587,14 @@ class _CacheStorageSubsectionState
               OutlinedButton(
                 key: const Key('settings-clear-audio-cache-btn'),
                 onPressed: _clearingAudio ? null : _clearAudioCache,
-                child: Text(_clearingAudio ? 'Clearing…' : 'Clear'),
+                child: Text(_clearingAudio ? 'Clearing…' : l10n.commonClear),
               ),
             ],
           ),
         ),
         SettingsControlRow(
-          title: 'Cover art cache',
-          subtitle:
-              'Disk-cached album and artist artwork. Least-recently-used images are evicted when the cap is exceeded.',
+          title: l10n.settingsCoverArtCache,
+          subtitle: l10n.settingsCoverArtCacheSubtitle,
           trailingMeta: Text(
             coverSizeLabel,
             key: const Key('settings-cover-cache-size'),
@@ -643,7 +642,7 @@ class _CacheStorageSubsectionState
               OutlinedButton(
                 key: const Key('settings-clear-cover-cache-btn'),
                 onPressed: _clearingCover ? null : _clearCoverCache,
-                child: Text(_clearingCover ? 'Clearing…' : 'Clear'),
+                child: Text(_clearingCover ? 'Clearing…' : l10n.commonClear),
               ),
             ],
           ),
@@ -659,7 +658,7 @@ class _CacheStorageSubsectionState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Metadata & lyrics cache',
+                      l10n.settingsMetadataLyricsCache,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 14,
@@ -683,7 +682,7 @@ class _CacheStorageSubsectionState
               OutlinedButton(
                 key: const Key('settings-clear-metadata-cache-btn'),
                 onPressed: _clearingMeta ? null : _clearMetadataCache,
-                child: Text(_clearingMeta ? 'Clearing…' : 'Clear'),
+                child: Text(_clearingMeta ? 'Clearing…' : l10n.commonClear),
               ),
             ],
           ),

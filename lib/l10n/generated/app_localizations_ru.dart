@@ -794,4 +794,1177 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get tvPressOkToPlay => 'Нажмите OK для воспроизведения';
+
+  @override
+  String get settingsSearchHint => 'Поиск настроек…';
+
+  @override
+  String get settingsCategoryServerDesc =>
+      'Управление подключёнными серверами, аккаунтом, сканированием медиатеки и ссылками.';
+
+  @override
+  String get settingsCategoryLocalLibraryDesc =>
+      'Управление локальными папками с музыкой, сканированием и плейлистами M3U на этом устройстве.';
+
+  @override
+  String get settingsCategoryAppearanceDesc =>
+      'Тема, акцентная палитра, фоновая атмосфера и оформление окна.';
+
+  @override
+  String get settingsCategoryPlayerLayoutsDesc =>
+      'Пресеты, подмакеты, соотношения сторон, цвета, обмен и параметры отображения плеера.';
+
+  @override
+  String get settingsCategoryPlaybackDesc =>
+      'Качество потока, ReplayGain, кроссфейд, эквалайзер, устройство вывода и таймер сна.';
+
+  @override
+  String get settingsCategoryDownloadsDesc =>
+      'Папка загрузок, лимит хранилища, правила Wi-Fi и управление офлайн-треками.';
+
+  @override
+  String get settingsCategoryDiscordDesc =>
+      'Локальный IPC Rich Presence для ПК.';
+
+  @override
+  String get settingsCategoryAdvancedDesc =>
+      'Расширения протокола OpenSubsonic, горячие клавиши, диагностические журналы и проверка текстов.';
+
+  @override
+  String get settingsCategoryAboutDesc =>
+      'Версия приложения, автообновления и ссылки на проект.';
+
+  @override
+  String get settingsManageLocalFolders => 'Управление локальными папками';
+
+  @override
+  String get settingsManageLocalFoldersSubtitle =>
+      'Добавляйте, включайте, пересканируйте или удаляйте папки на этом устройстве';
+
+  @override
+  String get settingsConnectRemoteServer => 'Подключить удалённый сервер';
+
+  @override
+  String get settingsConnectRemoteServerSubtitle =>
+      'Переключить сервер или добавить сервер Onzoku / OpenSubsonic';
+
+  @override
+  String get settingsAccount => 'Аккаунт';
+
+  @override
+  String get settingsAccountSubtitle =>
+      'Управление именем пользователя, электронной почтой и паролем';
+
+  @override
+  String get settingsLibraryScanStatus => 'Статус сканирования медиатеки';
+
+  @override
+  String get settingsLibraryScanStatusSubtitle =>
+      'Проверить проиндексированные треки и запустить сканирование';
+
+  @override
+  String get settingsUploadMusic => 'Загрузить музыку';
+
+  @override
+  String get settingsUploadMusicSubtitle =>
+      'Отправить аудиофайлы или архивы на сервер';
+
+  @override
+  String get settingsManageShares => 'Управление ссылками';
+
+  @override
+  String get settingsManageSharesSubtitle =>
+      'Просматривайте, копируйте или отзывайте общие ссылки на медиа';
+
+  @override
+  String get settingsApiKeys => 'API-ключи';
+
+  @override
+  String get settingsApiKeysSubtitle =>
+      'Создавайте и отзывайте личные API-ключи для вашего аккаунта';
+
+  @override
+  String get settingsPairTvDevice => 'Привязать TV / устройство';
+
+  @override
+  String get settingsPairTvDeviceSubtitle =>
+      'Подтвердить 6-значный код сопряжения с другого экрана';
+
+  @override
+  String get settingsOpenInKikiteApp => 'Открыть в приложении Kikite';
+
+  @override
+  String get settingsOpenInKikiteAppSubtitle =>
+      'Войти на этот сервер в нативном приложении';
+
+  @override
+  String get settingsServerAdmin => 'Администрирование сервера';
+
+  @override
+  String get settingsServerAdminSubtitle =>
+      'Обзор, сканирование, пользователи, ключи, sonic, транскодирование и журналы';
+
+  @override
+  String get settingsSignOutSubtitle =>
+      'Удалить сервер и завершить текущую сессию';
+
+  @override
+  String get settingsOnzokuManager => 'Менеджер Onzoku';
+
+  @override
+  String get settingsOnzokuManagerSubtitle =>
+      'Перейти к инструментам Onzoku для тегов, загрузок, sonic и сервера';
+
+  @override
+  String get settingsConnectedServer => 'Подключённый сервер';
+
+  @override
+  String get settingsLocalFoldersActiveSubtitle =>
+      'Используются локальные папки — переключите или подключите удалённый сервер';
+
+  @override
+  String get settingsSwitchServersSubtitle =>
+      'Переключайте, добавляйте или редактируйте подключения к серверам';
+
+  @override
+  String get settingsMusicFolders => 'Папки с музыкой';
+
+  @override
+  String get settingsRescanFolder => 'Пересканировать папку';
+
+  @override
+  String get settingsRemoveFolder => 'Удалить папку';
+
+  @override
+  String get settingsLocalFoldersManageTitle => 'Локальные папки с музыкой';
+
+  @override
+  String get settingsLocalFoldersManageSubtitle =>
+      'Управление папками на устройстве для локального офлайн-воспроизведения';
+
+  @override
+  String get settingsAddFolderSubtitle =>
+      'Выберите или перетащите папку на этом устройстве для индексации аудиофайлов';
+
+  @override
+  String get settingsRescanLocalLibrary =>
+      'Пересканировать локальную медиатеку';
+
+  @override
+  String get settingsRescanLocalLibrarySubtitle =>
+      'Проверить настроенные локальные папки на наличие новых или обновлённых треков';
+
+  @override
+  String get settingsImportM3u => 'Импорт плейлиста M3U';
+
+  @override
+  String get settingsImportM3uSubtitle =>
+      'Импортировать плейлист .m3u или .m3u8 в локальную музыку';
+
+  @override
+  String get settingsLayoutsTitle => 'Макеты';
+
+  @override
+  String get settingsSubLayoutsTitle => 'Подмакеты (_)';
+
+  @override
+  String get settingsSubLayoutsSubtitle =>
+      'Вызываются кнопками макетов внутри других макетов';
+
+  @override
+  String get settingsPlayerDisplayOptions => 'Параметры отображения плеера';
+
+  @override
+  String get settingsDefaultSidePanelTab =>
+      'Вкладка боковой панели по умолчанию';
+
+  @override
+  String get settingsDefaultSidePanelTabSubtitle =>
+      'Начальная вкладка при открытии боковой панели развёрнутого плеера';
+
+  @override
+  String get settingsShowInlineAudioSpecs => 'Показывать параметры аудио';
+
+  @override
+  String get settingsShowInlineAudioSpecsSubtitle =>
+      'Отображать кодек, частоту дискретизации, разрядность и битрейт в плеере';
+
+  @override
+  String get settingsShowPersistentBottomBar => 'Постоянная нижняя панель';
+
+  @override
+  String get settingsShowPersistentBottomBarSubtitle =>
+      'Оставлять закреплённую панель управления и полосу перемотки внизу';
+
+  @override
+  String get settingsShowSidePanel =>
+      'Показывать боковую панель (Очередь / Текст)';
+
+  @override
+  String get settingsShowSidePanelSubtitle =>
+      'Открывать боковую панель рядом с обложкой на широких экранах';
+
+  @override
+  String get settingsShowAmbientVisualizer => 'Фоновый визуализатор';
+
+  @override
+  String get settingsShowAmbientVisualizerSubtitle =>
+      'Отображать мягкую реактивную аудиоатмосферу за развёрнутым плеером';
+
+  @override
+  String get settingsPreviewLayout => 'Предпросмотр макета';
+
+  @override
+  String get settingsEditLayout => 'Редактировать макет';
+
+  @override
+  String get settingsLayoutOptions => 'Параметры макета';
+
+  @override
+  String get settingsLayoutName => 'Название макета';
+
+  @override
+  String get settingsPreviousPreset => 'Предыдущий пресет';
+
+  @override
+  String get settingsNextPreset => 'Следующий пресет';
+
+  @override
+  String get settingsClosePreview => 'Закрыть предпросмотр';
+
+  @override
+  String get settingsReplayGain => 'ReplayGain';
+
+  @override
+  String get settingsReplayGainSubtitle =>
+      'Выравнивать громкость воспроизведения по тегам усиления трека или альбома';
+
+  @override
+  String get settingsGaplessPlayback => 'Воспроизведение без пауз';
+
+  @override
+  String get settingsGaplessPlaybackSubtitle =>
+      'Плавные переходы между последовательными треками без разрывов';
+
+  @override
+  String get settingsAutoExtendQueue => 'Автопродление очереди';
+
+  @override
+  String get settingsAutoExtendQueueSubtitle =>
+      'Добавлять похожие треки, когда в очереди остаётся менее 2 песен';
+
+  @override
+  String get settingsPrioritizeServerQueue => 'Приоритет очереди сервера';
+
+  @override
+  String get settingsPrioritizeServerQueueSubtitle =>
+      'Предпочитать очередь сервера локальной при запуске и возвращении в приложение на паузе';
+
+  @override
+  String get settingsSwipeDownMiniPlayer =>
+      'Свайп вниз по мини-плееру для остановки';
+
+  @override
+  String get settingsSwipeDownMiniPlayerSubtitle =>
+      'Потяните нижний мини-плеер вниз, чтобы остановить воспроизведение и очистить очередь';
+
+  @override
+  String get settingsDeviceName => 'Имя устройства';
+
+  @override
+  String get settingsNetworkAdaptiveQuality => 'Адаптивное качество сети';
+
+  @override
+  String get settingsKeepScreenOn => 'Не выключать экран при воспроизведении';
+
+  @override
+  String get settingsKeepScreenOnSubtitle =>
+      'Запретить выключение экрана во время активного воспроизведения';
+
+  @override
+  String get settingsPreventSleep =>
+      'Запретить спящий режим при воспроизведении';
+
+  @override
+  String get settingsPreventSleepSubtitle =>
+      'Предотвращает переход системы в спящий режим во время воспроизведения';
+
+  @override
+  String get settingsDisableBatteryOptimization =>
+      'Отключить оптимизацию батареи';
+
+  @override
+  String get settingsAudioOutputDevice => 'Устройство вывода звука';
+
+  @override
+  String get settingsAudioOutputDeviceSubtitle =>
+      'Выберите устройство вывода, на которое будет направляться звук.';
+
+  @override
+  String get settingsDownloadFormat => 'Формат загрузки';
+
+  @override
+  String get settingsOfflineStorageLimit => 'Лимит офлайн-хранилища';
+
+  @override
+  String get settingsOfflineStorageLimitSubtitle =>
+      'При превышении лимита давно не воспроизводившиеся офлайн-треки удаляются автоматически.';
+
+  @override
+  String get settingsAutoSyncCollections =>
+      'Автосинхронизация скачанных коллекций';
+
+  @override
+  String get settingsAutoSyncCollectionsSubtitle =>
+      'Автоматически загружать по Wi-Fi новые треки, добавленные в скачанные плейлисты и альбомы';
+
+  @override
+  String get settingsAutoDownloadStarred => 'Автозагрузка избранных треков';
+
+  @override
+  String get settingsAutoDownloadStarredSubtitle =>
+      'Автоматически сохранять избранные треки для прослушивания офлайн';
+
+  @override
+  String get settingsOfflineStorageAndDownloads =>
+      'Офлайн-хранилище и загрузки';
+
+  @override
+  String get settingsCacheAndStorage => 'Кэш и хранилище';
+
+  @override
+  String get settingsAudioStreamCache => 'Кэш аудиопотока';
+
+  @override
+  String get settingsAudioStreamCacheSubtitle =>
+      'Предзагруженные следующие треки кэшируются на диске для мгновенного старта. При превышении лимита удаляются наиболее старые.';
+
+  @override
+  String get settingsCoverArtCache => 'Кэш обложек';
+
+  @override
+  String get settingsCoverArtCacheSubtitle =>
+      'Кэшированные на диске обложки альбомов и исполнителей. При превышении лимита удаляются наиболее старые изображения.';
+
+  @override
+  String get settingsDesktopRichPresenceHeading =>
+      'Rich Presence для ПК (локальный IPC)';
+
+  @override
+  String get settingsDiscordRpcSubtitle =>
+      'Передавать текущий трек в локальный клиент Discord через IPC';
+
+  @override
+  String get settingsShowWhenPaused => 'Показывать на паузе';
+
+  @override
+  String get settingsShowWhenPausedSubtitle =>
+      'Сохранять статус видимым, когда воспроизведение приостановлено';
+
+  @override
+  String get settingsShowTimestamps => 'Показывать время';
+
+  @override
+  String get settingsShowTimestampsSubtitle =>
+      'Отображать прогресс воспроизведения в Discord';
+
+  @override
+  String get settingsDiscordStatusDisplay => 'Отображение статуса Discord';
+
+  @override
+  String get settingsDiscordStatusDisplaySubtitle =>
+      'Выберите, что показывать в основной строке статуса';
+
+  @override
+  String get settingsActivityType => 'Тип активности';
+
+  @override
+  String get settingsActivityTypeSubtitle =>
+      'Действие рядом с Kikite в вашем профиле Discord';
+
+  @override
+  String get settingsCoverArtSource => 'Источник обложек';
+
+  @override
+  String get settingsDiscordClientId => 'Discord Client ID';
+
+  @override
+  String get settingsDiscordAppClientId => 'ID приложения / клиента Discord';
+
+  @override
+  String get settingsServerDiscordHeading =>
+      'Серверный Discord Presence (все устройства)';
+
+  @override
+  String get settingsEnableServerDiscord =>
+      'Включить серверный Discord Presence';
+
+  @override
+  String get settingsEnableServerDiscordSubtitle =>
+      'Обновляет ваш статус Discord с веба, телефона и ПК через Onzoku';
+
+  @override
+  String get settingsStatusDisplayText => 'Текст статуса';
+
+  @override
+  String get settingsOpenSubsonicExtensions => 'Расширения OpenSubsonic';
+
+  @override
+  String get settingsExtFormPost => 'Использовать POST-запросы (formPost)';
+
+  @override
+  String get settingsExtSongLyrics => 'Структурированные тексты (songLyrics)';
+
+  @override
+  String get settingsExtSongLyricsV2 =>
+      'Пословная синхронизация (songLyrics v2)';
+
+  @override
+  String get settingsExtSonicSimilarity =>
+      'Звуковое сходство (sonicSimilarity)';
+
+  @override
+  String get settingsExtIndexBasedQueue =>
+      'Индексная очередь (indexBasedQueue)';
+
+  @override
+  String get settingsExtPlaybackReport =>
+      'Отчёты о воспроизведении (playbackReport)';
+
+  @override
+  String get settingsExtTranscodeOffset =>
+      'Смещение времени транскодирования (transcodeOffset)';
+
+  @override
+  String get settingsToolsAndDiagnostics => 'Инструменты и диагностика';
+
+  @override
+  String get settingsKeyboardShortcuts => 'Горячие клавиши';
+
+  @override
+  String get settingsKeyboardShortcutsSubtitle =>
+      'Space/K — пауза, стрелки — перемотка и громкость, Shift+стрелки — переключение треков';
+
+  @override
+  String get settingsAppLogs => 'Журналы приложения';
+
+  @override
+  String get settingsAppLogsSubtitle =>
+      'Просмотр, фильтрация и экспорт журналов клиента';
+
+  @override
+  String get settingsCheckLyricsConformance => 'Проверить соответствие текстов';
+
+  @override
+  String get settingsDesktopHeading => 'ПК';
+
+  @override
+  String get settingsResetToDefault => 'Сбросить по умолчанию';
+
+  @override
+  String get settingsCheckUpdatesAuto => 'Автоматически проверять обновления';
+
+  @override
+  String get settingsCheckUpdatesAutoSubtitle =>
+      'Периодически проверять GitHub Releases в фоновом режиме';
+
+  @override
+  String get settingsLinksHeading => 'Ссылки';
+
+  @override
+  String get settingsGitHubRepo => 'Репозиторий GitHub';
+
+  @override
+  String get settingsReleases => 'Релизы';
+
+  @override
+  String get settingsReleasesSubtitle =>
+      'Скачать сборки и просмотреть заметки о выпусках';
+
+  @override
+  String get settingsReportIssue => 'Сообщить о проблеме';
+
+  @override
+  String get settingsReportIssueSubtitle =>
+      'Отправить отчёт об ошибке или предложение на GitHub';
+
+  @override
+  String get settingsReCheckShizuku => 'Перепроверить статус Shizuku';
+
+  @override
+  String get ambienceOff => 'Выкл.';
+
+  @override
+  String get ambienceSolid => 'Сплошной';
+
+  @override
+  String get ambienceGradient => 'Градиент';
+
+  @override
+  String get ambienceBlur => 'Размытие';
+
+  @override
+  String get tvModeAuto => 'Авто';
+
+  @override
+  String get tvModeOn => 'Вкл.';
+
+  @override
+  String get tvModeOff => 'Выкл.';
+
+  @override
+  String get detailAddTracks => 'Добавить треки';
+
+  @override
+  String get detailClearFilter => 'Сбросить фильтр';
+
+  @override
+  String get detailClonePlaylist => 'Клонировать плейлист…';
+
+  @override
+  String get detailFilterPlaylist => 'Фильтровать плейлист…';
+
+  @override
+  String get detailFilterTracks => 'Фильтровать треки…';
+
+  @override
+  String get detailMoreOptions => 'Ещё…';
+
+  @override
+  String get detailPlaylistTools => 'Инструменты плейлиста';
+
+  @override
+  String get detailRemoveDuplicates => 'Удалить дубликаты';
+
+  @override
+  String get detailSavePlaylist => 'Сохранить плейлист';
+
+  @override
+  String get detailSimilarArtists => 'Похожие исполнители';
+
+  @override
+  String get detailSinglesAndEps => 'Синглы и EP';
+
+  @override
+  String get detailSortAndSaveOrder => 'Сортировать и сохранить порядок…';
+
+  @override
+  String get detailPlaylistEmpty => 'В этом плейлисте пока нет треков.';
+
+  @override
+  String get detailTopSongs => 'Популярные треки';
+
+  @override
+  String get detailTrackOptions => 'Параметры трека';
+
+  @override
+  String get detailUndo => 'Отменить';
+
+  @override
+  String get lyricsAddOrEdit => 'Добавить / изменить текст';
+
+  @override
+  String get lyricsBilingual => 'Двуязычный';
+
+  @override
+  String get lyricsCopyLine => 'Копировать строку';
+
+  @override
+  String get lyricsCopyQuote => 'Копировать цитату';
+
+  @override
+  String get lyricsLoadError => 'Не удалось загрузить текст';
+
+  @override
+  String get lyricsFollow => 'Следовать';
+
+  @override
+  String get lyricsInstrumental => 'Инструментал';
+
+  @override
+  String get lyricsOptions => 'Параметры текста';
+
+  @override
+  String get lyricsTrack => 'Дорожка текста';
+
+  @override
+  String get lyricsNoneFound => 'Текст не найден';
+
+  @override
+  String get lyricsNoTrackPlaying => 'Ничего не воспроизводится';
+
+  @override
+  String get lyricsOpenSyncedEditor => 'Открыть редактор синхронного текста';
+
+  @override
+  String get lyricsInstrumentalNotice =>
+      'Источник помечает эту запись как инструментальную.';
+
+  @override
+  String get lyricsStartPlayingHint =>
+      'Включите трек, чтобы загрузить синхронный текст.';
+
+  @override
+  String get lyricsTapToReset => 'Нажмите для сброса';
+
+  @override
+  String get lyricsTimingOffset => 'Смещение времени (сохраняется для трека)';
+
+  @override
+  String get trackInfoTitle => 'О треке и участниках';
+
+  @override
+  String get trackInfoAudioSpecs => 'Параметры аудио';
+
+  @override
+  String get trackInfoFormat => 'Формат';
+
+  @override
+  String get trackInfoBitrate => 'Битрейт';
+
+  @override
+  String get trackInfoResolution => 'Разрешение';
+
+  @override
+  String get trackInfoChannels => 'Каналы';
+
+  @override
+  String get trackInfoDuration => 'Длительность';
+
+  @override
+  String get trackInfoFileSize => 'Размер файла';
+
+  @override
+  String get trackInfoFilePath => 'Путь к файлу';
+
+  @override
+  String get trackInfoMetadata => 'Метаданные';
+
+  @override
+  String get trackInfoTrackDisc => 'Трек / Диск';
+
+  @override
+  String get trackInfoYear => 'Год';
+
+  @override
+  String get trackInfoBpm => 'BPM';
+
+  @override
+  String get trackInfoGenres => 'Жанры';
+
+  @override
+  String get trackInfoMoods => 'Настроения';
+
+  @override
+  String get trackInfoPlayCount => 'Прослушиваний';
+
+  @override
+  String get trackInfoLastPlayed => 'Последнее воспроизведение';
+
+  @override
+  String get trackInfoAverageRating => 'Средняя оценка';
+
+  @override
+  String get trackInfoReplayGainTrack => 'ReplayGain (трек)';
+
+  @override
+  String get trackInfoReplayGainAlbum => 'ReplayGain (альбом)';
+
+  @override
+  String get trackInfoCredits => 'Участники и примечания';
+
+  @override
+  String get trackInfoComposer => 'Композитор';
+
+  @override
+  String get trackInfoComment => 'Комментарий';
+
+  @override
+  String get trackInfoNoDetails => 'Подробности отсутствуют';
+
+  @override
+  String get eqTitle => 'Эквалайзер и аудио DSP';
+
+  @override
+  String get eq10Band => '10-полосный эквалайзер';
+
+  @override
+  String get eqAudiophileDsp => 'АУДИОФИЛЬСКИЙ DSP';
+
+  @override
+  String get eqPreset => 'Пресет';
+
+  @override
+  String get eqSavePreset => 'Сохранить пресет…';
+
+  @override
+  String get eqSavePresetTitle => 'Сохранить пресет EQ';
+
+  @override
+  String get eqSavePresetSubtitle =>
+      'Сохраняет текущую 10-полосную кривую EQ и предусилитель';
+
+  @override
+  String get eqPreamp => 'Предусилитель';
+
+  @override
+  String get eqExclusiveMode => 'Эксклюзивный / bit-perfect режим аудио';
+
+  @override
+  String get eqExclusiveModeSubtitle =>
+      'Запрашивает эксклюзивный доступ к оборудованию через mpv audio-exclusive';
+
+  @override
+  String get eqMonoDownmix => 'Моно-микширование';
+
+  @override
+  String get eqMonoDownmixSubtitle =>
+      'Равномерно сводит левый и правый каналы в моно';
+
+  @override
+  String get eqStereoBalance => 'Стереобаланс Л/П';
+
+  @override
+  String get eqPitchShift => 'Сдвиг тона';
+
+  @override
+  String get eqSkipSilence => 'Пропуск тишины';
+
+  @override
+  String get sessionTitle => 'Сессия прослушивания';
+
+  @override
+  String get sessionRefresh => 'Обновить сессии';
+
+  @override
+  String get sessionListenHere => 'Слушать здесь';
+
+  @override
+  String get sessionListenHereSubtitle =>
+      'Воспроизводить синхронный звук и на этом устройстве';
+
+  @override
+  String get sessionShareTitle => 'Поделиться сессией («Слушать вместе»)';
+
+  @override
+  String get sessionShareSubtitle =>
+      'Разрешить другим пользователям этого сервера присоединяться по коду';
+
+  @override
+  String get sessionShowInDiscord => 'Показывать в Discord RPC';
+
+  @override
+  String get sessionGuestAccess => 'Гостевой доступ';
+
+  @override
+  String get sessionJoinCode => 'Код подключения';
+
+  @override
+  String get sessionJoin => 'Присоединиться';
+
+  @override
+  String get sessionLeave => 'Выйти';
+
+  @override
+  String get sessionLeaveFull => 'Выйти из сессии';
+
+  @override
+  String get sessionJoinRemoteGuest =>
+      'Присоединиться к удалённой сессии как гость';
+
+  @override
+  String get sessionJoinAsGuestTitle =>
+      'Присоединиться к «Слушать вместе» как гость';
+
+  @override
+  String get sessionJoinAsGuestAction => 'Войти как гость';
+
+  @override
+  String get sessionDisplayName => 'Отображаемое имя';
+
+  @override
+  String get sessionGuestNotice =>
+      'Временная гостевая сессия — аккаунт сервера сохранён не будет.';
+
+  @override
+  String get sessionControl => 'Управление';
+
+  @override
+  String get sessionListenOnly => 'Только прослушивание';
+
+  @override
+  String get sessionFullQueue => 'Полный доступ к очереди';
+
+  @override
+  String get playlistEdit => 'Изменить плейлист';
+
+  @override
+  String get playlistClone => 'Клонировать плейлист';
+
+  @override
+  String get playlistDeleteConfirm => 'Удалить плейлист?';
+
+  @override
+  String get playlistDescription => 'Описание';
+
+  @override
+  String get playlistDescriptionOptional => 'Описание (необязательно)';
+
+  @override
+  String get playlistPublic => 'Публичный плейлист';
+
+  @override
+  String get playlistImport => 'Импорт';
+
+  @override
+  String get playlistDuplicateTracks => 'Повторяющиеся треки';
+
+  @override
+  String get playlistAddAnyway => 'Всё равно добавить';
+
+  @override
+  String get playlistInPlaylist => 'В плейлисте';
+
+  @override
+  String get playlistAscending => 'По возрастанию';
+
+  @override
+  String get playlistDescending => 'По убыванию';
+
+  @override
+  String get playlistAppendTracks => 'Добавить в конец';
+
+  @override
+  String get playlistReplaceTracks => 'Заменить треки';
+
+  @override
+  String get playlistNoDuplicates => 'Повторяющихся треков не найдено';
+
+  @override
+  String get smartPlaylistTemplates => 'Шаблоны:';
+
+  @override
+  String get smartPlaylistAddRule => 'Добавить правило';
+
+  @override
+  String get smartPlaylistAddGroup => 'Добавить группу правил';
+
+  @override
+  String get smartPlaylistAllAnd => 'Все (AND)';
+
+  @override
+  String get smartPlaylistAnyOr => 'Любое (OR)';
+
+  @override
+  String get smartPlaylistField => 'Поле';
+
+  @override
+  String get smartPlaylistOperator => 'Оператор';
+
+  @override
+  String get smartPlaylistValue => 'Значение';
+
+  @override
+  String get smartPlaylistMaxItems => 'Макс. элементов';
+
+  @override
+  String get smartPlaylistYes => 'Да';
+
+  @override
+  String get smartPlaylistNo => 'Нет';
+
+  @override
+  String get sharesTitle => 'Общие ссылки';
+
+  @override
+  String get sharesCreateLink => 'Создать ссылку';
+
+  @override
+  String get sharesEditShare => 'Изменить ссылку';
+
+  @override
+  String get sharesDeleteShare => 'Удалить ссылку';
+
+  @override
+  String get sharesDeleteConfirm => 'Удалить ссылку?';
+
+  @override
+  String get sharesCopyUrl => 'Копировать URL';
+
+  @override
+  String get sharesShowQr => 'Показать QR-код';
+
+  @override
+  String get sharesExpires => 'Срок действия';
+
+  @override
+  String get sharesNever => 'Бессрочно';
+
+  @override
+  String get sharesIn24Hours => 'Через 24 часа';
+
+  @override
+  String get sharesIn7Days => 'Через 7 дней';
+
+  @override
+  String get sharesIn30Days => 'Через 30 дней';
+
+  @override
+  String get sharesPasswordOptional => 'Пароль (необязательно)';
+
+  @override
+  String get sharesLeaveBlankOpen => 'Оставьте пустым для открытой ссылки';
+
+  @override
+  String get sharesRemovePassword => 'Убрать защиту паролем';
+
+  @override
+  String get sharesUpdated => 'Ссылка обновлена';
+
+  @override
+  String get sleepTimerEndOfTrack => 'По окончании текущего трека';
+
+  @override
+  String get sleepTimerTurnOff => 'Выключить таймер';
+
+  @override
+  String get paletteGoHome => 'Перейти на главную';
+
+  @override
+  String get paletteGoLibrary => 'Перейти в медиатеку';
+
+  @override
+  String get paletteGoPlaylists => 'Перейти к плейлистам';
+
+  @override
+  String get paletteGoDownloads => 'Перейти к загрузкам';
+
+  @override
+  String get paletteGoSettings => 'Перейти в настройки';
+
+  @override
+  String get palettePlayPause => 'Воспроизведение / Пауза';
+
+  @override
+  String get paletteNextTrack => 'Следующий трек';
+
+  @override
+  String get palettePreviousTrack => 'Предыдущий трек';
+
+  @override
+  String get paletteToggleShuffle => 'Переключить перемешивание';
+
+  @override
+  String get paletteCycleRepeat => 'Сменить режим повтора';
+
+  @override
+  String get paletteCancelSleepTimer => 'Отменить таймер сна';
+
+  @override
+  String get paletteCycleTheme => 'Сменить цветовую тему';
+
+  @override
+  String get paletteCycleLayout => 'Сменить макет плеера';
+
+  @override
+  String get paletteBookmarks => 'Закладки';
+
+  @override
+  String get paletteKeyboardShortcuts => 'Горячие клавиши';
+
+  @override
+  String get podcastsTitle => 'Подкасты';
+
+  @override
+  String get podcastsSubtitle =>
+      'Управляйте подписками, скачивайте выпуски и слушайте';
+
+  @override
+  String get podcastsSubscribe => 'Подписаться';
+
+  @override
+  String get podcastsSubscribeTitle => 'Подписаться на подкаст';
+
+  @override
+  String get podcastsRssFeedUrl => 'URL RSS-ленты';
+
+  @override
+  String get podcastsNoSubscriptions => 'Нет подписок на подкасты';
+
+  @override
+  String get podcastsNoEpisodes =>
+      'Для этого канала пока нет доступных выпусков.';
+
+  @override
+  String get podcastsNoRecentEpisodes => 'Нет недавних выпусков подкастов';
+
+  @override
+  String get podcastsPlayEpisode => 'Воспроизвести выпуск';
+
+  @override
+  String get podcastsDownloadEpisode => 'Скачать выпуск на сервер';
+
+  @override
+  String get podcastsDeleteChannel => 'Удалить канал';
+
+  @override
+  String get podcastsDeleteEpisode => 'Удалить выпуск';
+
+  @override
+  String get podcastsUnsubscribe => 'Отписаться от канала';
+
+  @override
+  String get podcastsRefreshAll => 'Обновить все подкасты на сервере';
+
+  @override
+  String get radioTitle => 'Интернет-радио';
+
+  @override
+  String get radioSubtitle =>
+      'Слушайте интернет-радиостанции, настроенные на вашем сервере';
+
+  @override
+  String get radioAddStation => 'Добавить станцию';
+
+  @override
+  String get radioEditStation => 'Изменить станцию';
+
+  @override
+  String get radioDeleteStation => 'Удалить радиостанцию';
+
+  @override
+  String get radioNoStations => 'Нет интернет-радиостанций';
+
+  @override
+  String get radioNoStationsHint =>
+      'Добавьте URL потока, чтобы начать слушать радиостанции в прямом эфире.';
+
+  @override
+  String get radioStationName => 'Название станции';
+
+  @override
+  String get radioStreamUrl => 'URL потока';
+
+  @override
+  String get radioHomepageUrl => 'URL сайта (необязательно)';
+
+  @override
+  String get radioPlayStation => 'Включить станцию';
+
+  @override
+  String get radioRefreshStations => 'Обновить станции';
+
+  @override
+  String get radioLiveBadge => 'ЭФИР';
+
+  @override
+  String get tagEditorOpenTagging => 'Открыть редактор тегов';
+
+  @override
+  String get tagEditorArtists => 'Исполнитель(и)';
+
+  @override
+  String get tagEditorAlbumArtists => 'Исполнитель(и) альбома';
+
+  @override
+  String get tagEditorAlbumTitle => 'Название альбома';
+
+  @override
+  String get tagEditorGenre => 'Жанр';
+
+  @override
+  String get tagEditorTrack => 'Трек';
+
+  @override
+  String get tagEditorTrackTotal => 'Всего треков';
+
+  @override
+  String get tagEditorDisc => 'Диск';
+
+  @override
+  String get tagEditorDiscTotal => 'Всего дисков';
+
+  @override
+  String get tagEditorLabel => 'Лейбл';
+
+  @override
+  String get tagEditorAutoTagBeets => 'Автотеги через Beets';
+
+  @override
+  String get tagEditorAutoTagAlbumBeets => 'Автотеги альбома через Beets';
+
+  @override
+  String get tagEditorAutoTagArtistBeets => 'Автотеги исполнителя через Beets';
+
+  @override
+  String get tagEditorNewArtistName => 'Новое имя исполнителя';
+
+  @override
+  String get uploadFilesTitle => 'Загрузить файлы';
+
+  @override
+  String get uploadAddFiles => 'Добавить файлы';
+
+  @override
+  String get uploadAddFolder => 'Добавить папку';
+
+  @override
+  String get uploadBrowse => 'Обзор';
+
+  @override
+  String get uploadDestination => 'Место загрузки';
+
+  @override
+  String get uploadDestinationFolder => 'Папка назначения';
+
+  @override
+  String get uploadServerDefault => 'По умолчанию на сервере';
+
+  @override
+  String get uploadYourLibrary => 'Ваша библиотека загрузок';
+
+  @override
+  String get uploadPrivate => 'Личное';
+
+  @override
+  String get uploadVisibleToAll => 'Видно всем';
+
+  @override
+  String get uploadDropHint => 'Перетащите аудиофайлы или папки для загрузки';
+
+  @override
+  String get uploadNoFilesQueued => 'Файлы в очереди отсутствуют';
+
+  @override
+  String get uploadScan => 'Сканировать';
+
+  @override
+  String get authServers => 'Серверы';
+
+  @override
+  String get authAddServer => 'Добавить сервер';
+
+  @override
+  String get authEditServer => 'Изменить сервер';
+
+  @override
+  String get settingsReplayGainPreAmp => 'Предусиление ReplayGain';
+
+  @override
+  String get settingsCrossfade => 'Кроссфейд';
+
+  @override
+  String get settingsMobileDataQuality => 'Качество по мобильной сети';
+
+  @override
+  String get settingsDownloadsFolder => 'Папка загрузок';
+
+  @override
+  String get settingsMetadataLyricsCache => 'Кэш метаданных и текстов';
+
+  @override
+  String get settingsAppUpdates => 'Обновления приложения';
+
+  @override
+  String get settingsCheckForUpdates => 'Проверить обновления';
 }

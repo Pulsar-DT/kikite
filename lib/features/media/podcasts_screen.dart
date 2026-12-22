@@ -10,6 +10,7 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
+import '../../l10n/l10n.dart';
 
 enum _PodcastTab {
   channels('Channels'),
@@ -131,23 +132,26 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
     if (client == null) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: dialogCtx.colors.elevated,
-        title: const Text('Unsubscribe Channel'),
-        content: Text(
-          'Delete "${channel.title.isNotEmpty ? channel.title : channel.url}" and its server episodes?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('Cancel'),
+      builder: (dialogCtx) {
+        final l10n = dialogCtx.l10n;
+        return AlertDialog(
+          backgroundColor: dialogCtx.colors.elevated,
+          title: Text(l10n.podcastsUnsubscribe),
+          content: Text(
+            'Delete "${channel.title.isNotEmpty ? channel.title : channel.url}" and its server episodes?',
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: Text(l10n.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: Text(l10n.commonDelete),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true) return;
     try {
@@ -220,6 +224,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final hPad = isWide ? AppTokens.spaceXl : AppTokens.spaceMd;
@@ -236,7 +241,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
             children: [
               if (GoRouter.maybeOf(context)?.canPop() ?? false) ...[
                 IconButton(
-                  tooltip: 'Back',
+                  tooltip: l10n.commonBack,
                   onPressed: () => context.pop(),
                   icon: const Icon(LucideIcons.chevronLeft, size: 22),
                 ),
@@ -247,14 +252,14 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Podcasts',
+                      l10n.podcastsTitle,
                       style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Manage subscriptions, download episodes, and listen',
+                      l10n.podcastsSubtitle,
                       style: TextStyle(color: c.dim, fontSize: 13),
                     ),
                   ],
@@ -263,11 +268,11 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
               FilledButton.tonalIcon(
                 onPressed: () => unawaited(_subscribeDialog()),
                 icon: const Icon(LucideIcons.rss, size: 15),
-                label: const Text('Subscribe'),
+                label: Text(l10n.podcastsSubscribe),
               ),
               const SizedBox(width: 6),
               IconButton(
-                tooltip: 'Refresh all podcasts on server',
+                tooltip: l10n.podcastsRefreshAll,
                 onPressed: _refreshingAll
                     ? null
                     : () => unawaited(_refreshAllServer()),
@@ -322,6 +327,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
 
   Widget _buildChannelsTab(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (_channels.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(AppTokens.spaceXl),
@@ -336,7 +342,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
             Icon(LucideIcons.podcast, size: 36, color: c.dim),
             const SizedBox(height: AppTokens.spaceMd),
             Text(
-              'No podcast subscriptions',
+              l10n.podcastsNoSubscriptions,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -386,6 +392,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
 
   Widget _buildNewestTab(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     if (_newest.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(AppTokens.spaceXl),
@@ -400,7 +407,7 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
             Icon(LucideIcons.podcast, size: 36, color: c.dim),
             const SizedBox(height: AppTokens.spaceMd),
             Text(
-              'No recent podcast episodes',
+              l10n.podcastsNoRecentEpisodes,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -459,6 +466,7 @@ class _PodcastChannelCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final coverArt = channel.coverArt.isNotEmpty
         ? channel.coverArt
         : channel.originalImageUrl;
@@ -536,7 +544,7 @@ class _PodcastChannelCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 4),
                   IconButton(
-                    tooltip: 'Delete channel',
+                    tooltip: l10n.podcastsDeleteChannel,
                     onPressed: onDeleteChannel,
                     icon: Icon(LucideIcons.trash2, size: 16, color: c.dim),
                   ),
@@ -561,7 +569,7 @@ class _PodcastChannelCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.all(AppTokens.spaceMd),
                 child: Text(
-                  'No episodes available for this channel yet.',
+                  l10n.podcastsNoEpisodes,
                   style: TextStyle(color: c.dim, fontSize: 12.5),
                 ),
               )
@@ -623,6 +631,7 @@ class _PodcastEpisodeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final metaParts = <String>[
       if (episode.publishDate != null) _formatDate(episode.publishDate),
       if (episode.duration > 0)
@@ -699,7 +708,7 @@ class _PodcastEpisodeTile extends StatelessWidget {
             else ...[
               if (_canPlay)
                 IconButton(
-                  tooltip: 'Play episode',
+                  tooltip: l10n.podcastsPlayEpisode,
                   onPressed: onPlay,
                   icon: Icon(
                     Icons.play_arrow_rounded,
@@ -709,13 +718,13 @@ class _PodcastEpisodeTile extends StatelessWidget {
                 ),
               if (canDownload)
                 IconButton(
-                  tooltip: 'Download episode on server',
+                  tooltip: l10n.podcastsDownloadEpisode,
                   onPressed: onDownload,
                   icon: Icon(LucideIcons.download, size: 16, color: c.dim),
                 ),
               if (canDelete)
                 IconButton(
-                  tooltip: 'Delete episode',
+                  tooltip: l10n.podcastsDeleteEpisode,
                   onPressed: onDelete,
                   icon: Icon(LucideIcons.trash2, size: 16, color: c.dim),
                 ),
@@ -799,9 +808,10 @@ class _SubscribePodcastDialogState extends State<_SubscribePodcastDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: context.colors.elevated,
-      title: const Text('Subscribe to Podcast'),
+      title: Text(l10n.podcastsSubscribeTitle),
       content: SizedBox(
         width: 400,
         child: SingleChildScrollView(
@@ -810,8 +820,8 @@ class _SubscribePodcastDialogState extends State<_SubscribePodcastDialog> {
             child: TextFormField(
               controller: _urlCtrl,
               autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'RSS Feed URL',
+              decoration: InputDecoration(
+                labelText: l10n.podcastsRssFeedUrl,
                 hintText: 'https://example.com/podcast/feed.xml',
               ),
               validator: (v) {
@@ -832,11 +842,11 @@ class _SubscribePodcastDialogState extends State<_SubscribePodcastDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('Subscribe'),
+          child: Text(l10n.podcastsSubscribe),
         ),
       ],
     );

@@ -5,6 +5,7 @@ import 'package:kikite/app/providers.dart';
 import 'package:kikite/core/persistence/app_database.dart';
 import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
+import 'package:kikite/features/auth/auth_screens.dart';
 import 'package:kikite/features/settings/sections/appearance_settings_section.dart';
 import 'package:kikite/l10n/l10n.dart';
 import 'package:material_ui/material_ui.dart';
@@ -120,6 +121,7 @@ void main() {
 
       expect(find.byKey(const Key('settings-appearance-language')), findsOneWidget);
       expect(find.text('Language'), findsOneWidget);
+      expect(find.text('System default (English)'), findsOneWidget);
 
       await container.read(settingsProvider.notifier).setAppLocale('zh');
       await tester.pumpAndSettle();
@@ -127,6 +129,51 @@ void main() {
       expect(container.read(settingsProvider).appLocale, 'zh');
       // Simplified Chinese label should now be shown instead of English.
       expect(find.text('Language'), findsNothing);
+    });
+  });
+
+  group('OnboardingScreen language switcher', () {
+    testWidgets('switches login screen locale directly from globe menu', (
+      tester,
+    ) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      final container = ProviderContainer(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Consumer(
+            builder: (context, ref, _) {
+              final localeCode = ref.watch(
+                settingsProvider.select((s) => s.appLocale),
+              );
+              return MaterialApp(
+                theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+                locale: parseAppLocaleCode(localeCode),
+                localizationsDelegates: kKikiteLocalizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                home: const OnboardingScreen(),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('auth-language-switcher')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('auth-language-switcher')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('简体中文').last);
+      await tester.pumpAndSettle();
+
+      expect(container.read(settingsProvider).appLocale, 'zh');
+      expect(find.text('连接到服务器'), findsOneWidget);
     });
   });
 }

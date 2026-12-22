@@ -899,7 +899,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 ),
                 if (supportsUpload)
                   IconButton(
-                    tooltip: 'Upload music',
+                    tooltip: context.l10n.settingsUploadMusic,
                     constraints: topActionConstraints,
                     padding: topActionPadding,
                     visualDensity: topActionDensity,
@@ -908,7 +908,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   ),
                 if (!srv.isLocal)
                   IconButton(
-                    tooltip: 'Manage shares',
+                    tooltip: context.l10n.settingsManageShares,
                     constraints: topActionConstraints,
                     padding: topActionPadding,
                     visualDensity: topActionDensity,
@@ -1007,19 +1007,19 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 if (!srv.isLocal) ...[
                   _LibraryQuickLinkChip(
                     icon: LucideIcons.bookmark,
-                    label: 'Bookmarks',
+                    label: context.l10n.paletteBookmarks,
                     onTap: () => unawaited(context.push('/bookmarks')),
                   ),
                   const SizedBox(width: 8),
                   _LibraryQuickLinkChip(
                     icon: LucideIcons.radio,
-                    label: 'Internet Radio',
+                    label: context.l10n.radioTitle,
                     onTap: () => unawaited(context.push('/radio')),
                   ),
                   const SizedBox(width: 8),
                   _LibraryQuickLinkChip(
                     icon: LucideIcons.podcast,
-                    label: 'Podcasts',
+                    label: context.l10n.podcastsTitle,
                     onTap: () => unawaited(context.push('/podcasts')),
                   ),
                   const SizedBox(width: 8),
@@ -1243,7 +1243,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           ),
                           const SizedBox(height: 10),
                           Text(
-                            'Drop audio files or folders to upload',
+                            context.l10n.uploadDropHint,
                             style: TextStyle(
                               color: c.text,
                               fontSize: 14.5,
@@ -1304,7 +1304,7 @@ class _InlineFilterField extends StatelessWidget {
           ),
           suffixIcon: controller.text.isNotEmpty
               ? IconButton(
-                  tooltip: 'Clear filter',
+                  tooltip: context.l10n.detailClearFilter,
                   padding: EdgeInsets.zero,
                   visualDensity: VisualDensity.compact,
                   onPressed: onClear,
@@ -2275,7 +2275,7 @@ class _TrackListState extends ConsumerState<_TrackList> {
               labelOf: (m) => m.label,
               onSortChanged: widget.onSortChanged,
               filterController: widget.filterController,
-              filterHint: 'Filter tracks…',
+              filterHint: context.l10n.detailFilterTracks,
               onFilterChanged: widget.onFilterChanged,
               onClearFilter: widget.onClearFilter,
               trailing: sorted.isNotEmpty

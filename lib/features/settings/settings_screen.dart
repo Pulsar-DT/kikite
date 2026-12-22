@@ -109,6 +109,18 @@ enum _SettingsCategory {
     _SettingsCategory.about =>
       l10n.localeName == 'en' ? label : l10n.settingsCategoryAbout,
   };
+
+  String localizedDescription(AppLocalizations l10n) => switch (this) {
+    _SettingsCategory.server => l10n.settingsCategoryServerDesc,
+    _SettingsCategory.localLibrary => l10n.settingsCategoryLocalLibraryDesc,
+    _SettingsCategory.appearance => l10n.settingsCategoryAppearanceDesc,
+    _SettingsCategory.playerLayouts => l10n.settingsCategoryPlayerLayoutsDesc,
+    _SettingsCategory.playback => l10n.settingsCategoryPlaybackDesc,
+    _SettingsCategory.downloads => l10n.settingsCategoryDownloadsDesc,
+    _SettingsCategory.discord => l10n.settingsCategoryDiscordDesc,
+    _SettingsCategory.advanced => l10n.settingsCategoryAdvancedDesc,
+    _SettingsCategory.about => l10n.settingsCategoryAboutDesc,
+  };
 }
 
 class _SettingSearchEntry {
@@ -295,64 +307,63 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return [
       // Server & Account
       _SettingSearchEntry(
-        title: srv?.name ?? 'Connected server',
+        title: srv?.name ?? l10n.settingsConnectedServer,
         subtitle: isLocal
-            ? 'Local folders active — switch or connect a remote server'
-            : 'Switch, add, or edit server connections',
+            ? l10n.settingsLocalFoldersActiveSubtitle
+            : l10n.settingsSwitchServersSubtitle,
         category: _SettingsCategory.server,
         icon: isLocal ? LucideIcons.folderOpen : LucideIcons.server,
         keywords: 'server onzoku opensubsonic url api token switch connect local',
       ),
       if (srv != null && !isLocal) ...[
-        const _SettingSearchEntry(
-          title: 'Account',
-          subtitle: 'Manage username, email, and password',
+        _SettingSearchEntry(
+          title: l10n.settingsAccount,
+          subtitle: l10n.settingsAccountSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.userCog,
           keywords: 'account username password email profile',
         ),
-        const _SettingSearchEntry(
-          title: 'Library scan status',
-          subtitle: 'Check indexed tracks and trigger library scans',
+        _SettingSearchEntry(
+          title: l10n.settingsLibraryScanStatus,
+          subtitle: l10n.settingsLibraryScanStatusSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.scanSearch,
           keywords: 'library scan index folders start scan',
         ),
-        const _SettingSearchEntry(
-          title: 'Upload music',
-          subtitle: 'Send audio files or archives to the server',
+        _SettingSearchEntry(
+          title: l10n.settingsUploadMusic,
+          subtitle: l10n.settingsUploadMusicSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.upload,
           keywords: 'upload music files archive flac mp3',
         ),
-        const _SettingSearchEntry(
-          title: 'Manage shares',
-          subtitle: 'View, copy, or revoke shared media links',
+        _SettingSearchEntry(
+          title: l10n.settingsManageShares,
+          subtitle: l10n.settingsManageSharesSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.share2,
           keywords: 'shares links public revoke copy',
         ),
         if (srv.isOnzoku)
-          const _SettingSearchEntry(
-            title: 'API keys',
-            subtitle: 'Generate and revoke personal API keys for your account',
+          _SettingSearchEntry(
+            title: l10n.settingsApiKeys,
+            subtitle: l10n.settingsApiKeysSubtitle,
             category: _SettingsCategory.server,
             icon: LucideIcons.keyRound,
             keywords: 'api keys personal token generate revoke auth',
           ),
         if (kIsWeb)
-          const _SettingSearchEntry(
-            title: 'Open in Kikite App',
-            subtitle: 'Sign in to this server in the native app',
+          _SettingSearchEntry(
+            title: l10n.settingsOpenInKikiteApp,
+            subtitle: l10n.settingsOpenInKikiteAppSubtitle,
             category: _SettingsCategory.server,
             icon: LucideIcons.externalLink,
             keywords: 'open kikite app native desktop mobile deep link',
           ),
         if (srv.canOpenAdmin)
           _SettingSearchEntry(
-            title: 'Server admin',
-            subtitle:
-                'Overview, scan, users, keys, sonic, transcode & logs',
+            title: l10n.settingsServerAdmin,
+            subtitle: l10n.settingsServerAdminSubtitle,
             category: _SettingsCategory.server,
             icon: LucideIcons.shield,
             keywords:
@@ -361,7 +372,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         _SettingSearchEntry(
           title: l10n.commonSignOut,
-          subtitle: 'Remove server and clear active session',
+          subtitle: l10n.settingsSignOutSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.logOut,
           keywords: 'sign out logout disconnect remove server session',
@@ -370,30 +381,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
       // Local Music Folders
       if (hasLocalLibrary) ...[
-        const _SettingSearchEntry(
-          title: 'Local music folders',
-          subtitle: 'Manage on-device folders for offline local playback',
+        _SettingSearchEntry(
+          title: l10n.settingsLocalFoldersManageTitle,
+          subtitle: l10n.settingsLocalFoldersManageSubtitle,
           category: _SettingsCategory.localLibrary,
           icon: LucideIcons.folderOpen,
           keywords: 'local music folders directory offline library storage',
         ),
         _SettingSearchEntry(
           title: l10n.onboardingAddFolder,
-          subtitle: 'Pick or drop a folder on this device to index audio files',
+          subtitle: l10n.settingsAddFolderSubtitle,
           category: _SettingsCategory.localLibrary,
           icon: LucideIcons.folderPlus,
           keywords: 'add music folder local directory pick drag drop',
         ),
-        const _SettingSearchEntry(
-          title: 'Rescan local library',
-          subtitle: 'Scan configured local folders for new or updated tracks',
+        _SettingSearchEntry(
+          title: l10n.settingsRescanLocalLibrary,
+          subtitle: l10n.settingsRescanLocalLibrarySubtitle,
           category: _SettingsCategory.localLibrary,
           icon: LucideIcons.refreshCw,
           keywords: 'rescan local library scan refresh tracks metadata index',
         ),
-        const _SettingSearchEntry(
-          title: 'Import M3U playlist',
-          subtitle: 'Import an .m3u or .m3u8 playlist into Local Music',
+        _SettingSearchEntry(
+          title: l10n.settingsImportM3u,
+          subtitle: l10n.settingsImportM3uSubtitle,
           category: _SettingsCategory.localLibrary,
           icon: LucideIcons.upload,
           keywords: 'import m3u m3u8 playlist local music',
@@ -403,8 +414,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       // Onzoku Manager shortcuts (searchable when connected to Onzoku)
       if (isOnzoku) ...[
         _SettingSearchEntry(
-          title: 'Onzoku Manager',
-          subtitle: 'Switch to dedicated Onzoku tagging, uploads, sonic & server tools',
+          title: l10n.settingsOnzokuManager,
+          subtitle: l10n.settingsOnzokuManagerSubtitle,
           category: _SettingsCategory.server,
           icon: LucideIcons.sparkles,
           keywords: 'onzoku manager studio tools tagging sonic lyrics integrations',
@@ -470,6 +481,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
       // Appearance
       _SettingSearchEntry(
+        title: l10n.settingsLanguage,
+        subtitle: l10n.settingsLanguageSubtitle,
+        category: _SettingsCategory.appearance,
+        icon: LucideIcons.globe,
+        keywords:
+            'language locale translation i18n l10n english chinese 简体中文 繁體中文 日本語 한국어 español français deutsch português русский',
+      ),
+      _SettingSearchEntry(
         title: l10n.settingsTheme,
         subtitle: l10n.settingsThemeSubtitle,
         category: _SettingsCategory.appearance,
@@ -478,14 +497,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ),
       _SettingSearchEntry(
         title: l10n.settingsAccentColor,
-        subtitle: 'Highlight color for controls and focus states',
+        subtitle: l10n.settingsAccentColorSubtitle,
         category: _SettingsCategory.appearance,
         icon: LucideIcons.paintbrush,
         keywords: 'accent color teal violet blue tint highlight',
       ),
       _SettingSearchEntry(
         title: l10n.settingsBackgroundAmbience,
-        subtitle: 'Artwork-derived backdrop style behind views',
+        subtitle: l10n.settingsBackgroundAmbienceSubtitle,
         category: _SettingsCategory.appearance,
         icon: LucideIcons.sparkles,
         keywords: 'background ambience blur gradient solid artwork backdrop',
@@ -501,7 +520,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
         _SettingSearchEntry(
           title: l10n.settingsDynamicAppIcon,
-          subtitle: 'Match launcher icon to accent color',
+          subtitle: l10n.settingsDynamicAppIconSubtitle,
           category: _SettingsCategory.appearance,
           icon: LucideIcons.sparkles,
           keywords: 'dynamic app icon launcher android',
@@ -512,7 +531,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           defaultTargetPlatform == TargetPlatform.windows)
         _SettingSearchEntry(
           title: l10n.settingsTopSearchBar,
-          subtitle: 'Show the floating search bar at the top of the shell',
+          subtitle: l10n.settingsTopSearchBarSubtitle,
           category: _SettingsCategory.appearance,
           icon: LucideIcons.search,
           keywords: 'desktop top bar search command floating',
@@ -520,7 +539,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (isDesktopOS)
         _SettingSearchEntry(
           title: l10n.settingsCustomTitleBar,
-          subtitle: 'Hide OS window frame and use the top bar window controls',
+          subtitle: l10n.settingsCustomTitleBarSubtitle,
           category: _SettingsCategory.appearance,
           icon: LucideIcons.appWindow,
           keywords: 'custom window titlebar frameless chrome border',
@@ -528,7 +547,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (isDesktopOS)
         _SettingSearchEntry(
           title: l10n.settingsMinimizeToTray,
-          subtitle: 'Keep Kikite running in the system tray on window close',
+          subtitle: l10n.settingsMinimizeToTraySubtitle,
           category: _SettingsCategory.appearance,
           icon: LucideIcons.panelBottomClose,
           keywords: 'minimize system tray close background status icon',
@@ -542,16 +561,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         icon: LucideIcons.volume2,
         keywords: 'streaming quality bitrate lossless flac mp3 opus aac transcode',
       ),
-      const _SettingSearchEntry(
-        title: 'ReplayGain',
-        subtitle: 'Normalize playback loudness and pre-amp gain',
+      _SettingSearchEntry(
+        title: l10n.settingsReplayGain,
+        subtitle: l10n.settingsReplayGainSubtitle,
         category: _SettingsCategory.playback,
         icon: LucideIcons.gauge,
         keywords: 'replaygain preamp pre-amp loudness normalize volume gain',
       ),
-      const _SettingSearchEntry(
-        title: 'Gapless playback',
-        subtitle: 'Seamless transitions between consecutive tracks',
+      _SettingSearchEntry(
+        title: l10n.settingsGaplessPlayback,
+        subtitle: l10n.settingsGaplessPlaybackSubtitle,
         category: _SettingsCategory.playback,
         icon: LucideIcons.infinity,
         keywords: 'gapless seamless transitions playback',
@@ -564,9 +583,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         keywords: 'crossfade fade overlap seconds transitions',
       ),
       if (isDesktopOS) ...[
-        const _SettingSearchEntry(
-          title: 'Audio output device',
-          subtitle: 'Select which audio output device receives playback',
+        _SettingSearchEntry(
+          title: l10n.settingsAudioOutputDevice,
+          subtitle: l10n.settingsAudioOutputDeviceSubtitle,
           category: _SettingsCategory.playback,
           icon: LucideIcons.speaker,
           keywords: 'audio output device speaker dac headphones sink',
@@ -578,39 +597,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: LucideIcons.slidersVertical,
           keywords: 'equalizer eq 10-band bands frequency preset bass treble',
         ),
-        const _SettingSearchEntry(
-          title: 'Prevent sleep while playing',
-          subtitle: 'Prevents system sleep during playback',
+        _SettingSearchEntry(
+          title: l10n.settingsPreventSleep,
+          subtitle: l10n.settingsPreventSleepSubtitle,
           category: _SettingsCategory.playback,
           icon: LucideIcons.coffee,
           keywords: 'prevent sleep wake lock wakelock inhibit desktop',
         ),
       ],
-      const _SettingSearchEntry(
-        title: 'Auto-extend queue',
-        subtitle: 'Append similar tracks when fewer than 2 songs remain',
+      _SettingSearchEntry(
+        title: l10n.settingsAutoExtendQueue,
+        subtitle: l10n.settingsAutoExtendQueueSubtitle,
         category: _SettingsCategory.playback,
         icon: LucideIcons.listPlus,
         keywords: 'auto extend queue radio autoplay similar tracks',
       ),
-      const _SettingSearchEntry(
-        title: 'Device name',
+      _SettingSearchEntry(
+        title: l10n.settingsDeviceName,
         subtitle: 'Name shown to other devices in listening sessions',
         category: _SettingsCategory.playback,
         icon: LucideIcons.monitorSpeaker,
         keywords: 'device name session listen along handoff',
       ),
       if (isMobilePlatform) ...[
-        const _SettingSearchEntry(
-          title: 'Network-adaptive quality',
+        _SettingSearchEntry(
+          title: l10n.settingsNetworkAdaptiveQuality,
           subtitle: 'Use independent mobile data streaming quality',
           category: _SettingsCategory.playback,
           icon: LucideIcons.signal,
           keywords: 'network adaptive quality cellular mobile data wifi',
         ),
-        const _SettingSearchEntry(
-          title: 'Keep screen on while playing',
-          subtitle: 'Prevent screen from sleeping during active playback',
+        _SettingSearchEntry(
+          title: l10n.settingsKeepScreenOn,
+          subtitle: l10n.settingsKeepScreenOnSubtitle,
           category: _SettingsCategory.playback,
           icon: LucideIcons.sun,
           keywords: 'keep screen on wake lock wakelock sleep mobile',
@@ -626,9 +645,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
       // Offline & Downloads
       if (hasDownloads) ...[
-        const _SettingSearchEntry(
-          title: 'Offline storage limit',
-          subtitle: 'Maximum storage cap for downloaded offline tracks',
+        _SettingSearchEntry(
+          title: l10n.settingsOfflineStorageLimit,
+          subtitle: l10n.settingsOfflineStorageLimitSubtitle,
           category: _SettingsCategory.downloads,
           icon: LucideIcons.hardDrive,
           keywords: 'offline storage limit cap eviction gb cache',
@@ -640,15 +659,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: LucideIcons.wifi,
           keywords: 'wifi wi-fi only downloads metered cellular',
         ),
-        const _SettingSearchEntry(
-          title: 'Auto-download starred tracks',
-          subtitle: 'Automatically save favorited tracks for offline playback',
+        _SettingSearchEntry(
+          title: l10n.settingsAutoDownloadStarred,
+          subtitle: l10n.settingsAutoDownloadStarredSubtitle,
           category: _SettingsCategory.downloads,
           icon: LucideIcons.heart,
           keywords: 'auto download starred favorites offline',
         ),
-        const _SettingSearchEntry(
-          title: 'Offline storage & downloads',
+        _SettingSearchEntry(
+          title: l10n.settingsOfflineStorageAndDownloads,
           subtitle: 'Manage downloaded tracks and cached storage',
           category: _SettingsCategory.downloads,
           icon: LucideIcons.hardDriveDownload,
@@ -669,7 +688,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (hasDiscord && isDesktopOS) ...[
         _SettingSearchEntry(
           title: l10n.settingsCategoryDiscord,
-          subtitle: 'Broadcast current track to the local Discord client',
+          subtitle: l10n.settingsDiscordRpcSubtitle,
           category: _SettingsCategory.discord,
           icon: LucideIcons.radio,
           keywords:
@@ -678,8 +697,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ],
 
       // Advanced
-      const _SettingSearchEntry(
-        title: 'OpenSubsonic extensions',
+      _SettingSearchEntry(
+        title: l10n.settingsOpenSubsonicExtensions,
         subtitle: 'Protocol capabilities and per-feature client toggles',
         category: _SettingsCategory.advanced,
         icon: LucideIcons.puzzle,
@@ -687,22 +706,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             'opensubsonic extensions formPost songLyrics v2 word sync sonicSimilarity indexBasedQueue playbackReport transcodeOffset',
       ),
       if (isDesktopOS)
-        const _SettingSearchEntry(
-          title: 'Keyboard shortcuts',
-          subtitle: 'View desktop playback and navigation hotkeys',
+        _SettingSearchEntry(
+          title: l10n.settingsKeyboardShortcuts,
+          subtitle: l10n.settingsKeyboardShortcutsSubtitle,
           category: _SettingsCategory.advanced,
           icon: LucideIcons.keyboard,
           keywords: 'keyboard shortcuts hotkeys keys space arrows',
         ),
-      const _SettingSearchEntry(
-        title: 'App logs',
-        subtitle: 'View, filter, and export client diagnostic logs',
+      _SettingSearchEntry(
+        title: l10n.settingsAppLogs,
+        subtitle: l10n.settingsAppLogsSubtitle,
         category: _SettingsCategory.advanced,
         icon: LucideIcons.terminal,
         keywords: 'app logs diagnostics debug export crash',
       ),
-      const _SettingSearchEntry(
-        title: 'Check lyrics conformance',
+      _SettingSearchEntry(
+        title: l10n.settingsCheckLyricsConformance,
         subtitle: 'Validate current track structured lyrics & cue offsets',
         category: _SettingsCategory.advanced,
         icon: LucideIcons.micVocal,
@@ -718,9 +737,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         keywords: 'about kikite version build client',
       ),
       if (!kIsWeb) ...[
-        const _SettingSearchEntry(
-          title: 'Check for updates automatically',
-          subtitle: 'Periodically check GitHub Releases in the background',
+        _SettingSearchEntry(
+          title: l10n.settingsCheckUpdatesAuto,
+          subtitle: l10n.settingsCheckUpdatesAutoSubtitle,
           category: _SettingsCategory.about,
           icon: LucideIcons.refreshCw,
           keywords: 'updates automatic background check releases',
@@ -734,7 +753,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ],
       _SettingSearchEntry(
-        title: 'GitHub Repository',
+        title: l10n.settingsGitHubRepo,
         subtitle: 'github.com/Pulsar-DT/kikite',
         category: _SettingsCategory.about,
         icon: LucideIcons.code,
@@ -748,8 +767,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
       _SettingSearchEntry(
-        title: 'Releases',
-        subtitle: 'Download builds & view release notes',
+        title: l10n.settingsReleases,
+        subtitle: l10n.settingsReleasesSubtitle,
         category: _SettingsCategory.about,
         icon: LucideIcons.tag,
         keywords: 'github releases changelog download builds notes',
@@ -762,8 +781,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
       _SettingSearchEntry(
-        title: 'Report an Issue',
-        subtitle: 'Submit bug reports or feature requests on GitHub',
+        title: l10n.settingsReportIssue,
+        subtitle: l10n.settingsReportIssueSubtitle,
         category: _SettingsCategory.about,
         icon: LucideIcons.bug,
         keywords: 'github report issue bug feature request feedback',
@@ -817,12 +836,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Widget _buildSearchField(BuildContext context, {bool compact = false}) {
     final c = context.colors;
+    final l10n = context.l10n;
     return TextField(
       controller: _searchCtrl,
       onChanged: (v) => setState(() => _filter = v),
       style: TextStyle(fontSize: compact ? 13 : 14, color: c.text),
       decoration: InputDecoration(
-        hintText: 'Search settings…',
+        hintText: l10n.settingsSearchHint,
         isDense: compact,
         filled: true,
         fillColor: compact ? c.bg : c.elevated.withValues(alpha: 0.6),
@@ -1024,7 +1044,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                'Onzoku Manager',
+                                                l10n.settingsOnzokuManager,
                                                 style: TextStyle(
                                                   color: c.text,
                                                   fontSize: 13.5,
@@ -1068,7 +1088,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           if (srv != null && srv.canOpenAdmin) ...[
                             _DesktopCategoryRailItem(
                               icon: LucideIcons.shield,
-                              label: 'Server admin',
+                              label: l10n.settingsServerAdmin,
                               selected: false,
                               dimmed: false,
                               accentIcon: true,
@@ -1138,7 +1158,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     title: effectiveSelected.localizedLabel(
                                       l10n,
                                     ),
-                                    description: effectiveSelected.description,
+                                    description: effectiveSelected
+                                        .localizedDescription(l10n),
                                   ),
                                   _buildCategoryContent(
                                     effectiveSelected,
@@ -1252,7 +1273,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Onzoku Manager',
+                                    l10n.settingsOnzokuManager,
                                     style: TextStyle(
                                       color: c.text,
                                       fontSize: 15,
@@ -1290,9 +1311,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       key: const Key('settings-hub-server-admin'),
                       icon: LucideIcons.shield,
                       iconColor: c.accent,
-                      title: 'Server admin',
-                      subtitle:
-                          'Overview, scan, users, keys, transcode & logs',
+                      title: l10n.settingsServerAdmin,
+                      subtitle: l10n.settingsServerAdminSubtitle,
                       onTap: () => context.push('/admin'),
                     ),
                   ],

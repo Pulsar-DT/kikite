@@ -906,7 +906,7 @@ class _MinimalModularHeader extends ConsumerWidget {
                   },
                 ),
                 PopupMenuButton<String>(
-                  tooltip: 'More options',
+                  tooltip: context.l10n.detailMoreOptions,
                   padding: EdgeInsets.zero,
                   icon: Icon(
                     LucideIcons.ellipsisVertical,
@@ -973,7 +973,7 @@ class _MinimalModularHeader extends ConsumerWidget {
                               color: eqOrDspActive ? dynamicAccent : null,
                             ),
                             const SizedBox(width: 10),
-                            const Text('Equalizer & DSP'),
+                            Text(context.l10n.eqTitle),
                           ],
                         ),
                       ),
@@ -1023,13 +1023,13 @@ class _MinimalModularHeader extends ConsumerWidget {
                         ),
                       ),
                       if (sessionsSupported)
-                        const PopupMenuItem<String>(
+                        PopupMenuItem<String>(
                           value: 'sessions',
                           child: Row(
                             children: [
-                              Icon(LucideIcons.monitorSpeaker, size: 17),
-                              SizedBox(width: 10),
-                              Text('Listening Sessions'),
+                              const Icon(LucideIcons.monitorSpeaker, size: 17),
+                              const SizedBox(width: 10),
+                              Text(context.l10n.sessionTitle),
                             ],
                           ),
                         ),
@@ -1229,7 +1229,7 @@ class _PlayerHeader extends ConsumerWidget {
                   color: eqOrDspActive ? dynamicAccent : null,
                 ),
                 const SizedBox(width: 10),
-                const Text('Equalizer & DSP'),
+                Text(context.l10n.eqTitle),
               ],
             ),
           ),
@@ -1292,7 +1292,7 @@ class _PlayerHeader extends ConsumerWidget {
                     color: sessionHighlightActive ? dynamicAccent : null,
                   ),
                   const SizedBox(width: 10),
-                  const Text('Listening Sessions'),
+                  Text(context.l10n.sessionTitle),
                 ],
               ),
             ),
@@ -1567,7 +1567,7 @@ class _PlayerHeader extends ConsumerWidget {
                         const SizedBox(width: 4),
                         IconButton(
                           key: const Key('player-equalizer-btn'),
-                          tooltip: 'Equalizer & DSP',
+                          tooltip: context.l10n.eqTitle,
                           constraints: compactIconConstraints,
                           padding: compactIconPadding,
                           style: compactIconStyle,
@@ -1589,7 +1589,7 @@ class _PlayerHeader extends ConsumerWidget {
                         ),
                         if (sessionsSupported)
                           IconButton(
-                            tooltip: 'Listening Sessions',
+                            tooltip: context.l10n.sessionTitle,
                             constraints: compactIconConstraints,
                             padding: compactIconPadding,
                             style: compactIconStyle,
@@ -2325,7 +2325,7 @@ class _TabletopSplitBody extends ConsumerWidget {
                             sharedSessionProvider.select((s) => s.supported),
                           ))
                             IconButton(
-                              tooltip: 'Listening session',
+                              tooltip: context.l10n.sessionTitle,
                               onPressed: () {
                                 AppHaptics.light();
                                 unawaited(showSessionsSheet(context, ref));
@@ -2529,7 +2529,7 @@ class _CompactCoverBody extends ConsumerWidget {
                     sharedSessionProvider.select((s) => s.supported),
                   ))
                     IconButton(
-                      tooltip: 'Listening session',
+                      tooltip: context.l10n.sessionTitle,
                       onPressed: () {
                         AppHaptics.light();
                         unawaited(showSessionsSheet(context, ref));
@@ -2660,7 +2660,7 @@ class _TrackMetaAndControls extends ConsumerWidget {
               _TrackStarButton(track: track, accentColor: dynAccent),
             ],
             IconButton(
-              tooltip: 'Track Info & Credits',
+              tooltip: context.l10n.trackInfoTitle,
               visualDensity: VisualDensity.compact,
               onPressed: () => unawaited(
                 showTrackInfoSheet(
@@ -3980,7 +3980,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                           suffixIcon: hasQuery
                               ? IconButton(
                                   visualDensity: VisualDensity.compact,
-                                  tooltip: 'Clear filter',
+                                  tooltip: context.l10n.detailClearFilter,
                                   onPressed: () {
                                     _filterDebounce?.cancel();
                                     _filterCtrl.clear();
@@ -4580,7 +4580,7 @@ class _WideDockedSpecsBody extends ConsumerWidget {
                               ),
                             ],
                             IconButton(
-                              tooltip: 'Track Info & Credits',
+                              tooltip: context.l10n.trackInfoTitle,
                               visualDensity: VisualDensity.compact,
                               onPressed: () => unawaited(
                                 showTrackInfoSheet(
@@ -4850,7 +4850,7 @@ class _CompactDockedSpecsBody extends ConsumerWidget {
                   if (hasAccount)
                     _TrackStarButton(track: track, accentColor: dynamicAccent),
                   IconButton(
-                    tooltip: 'Track Info & Credits',
+                    tooltip: context.l10n.trackInfoTitle,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => unawaited(
                       showTrackInfoSheet(
@@ -5196,7 +5196,7 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                             sharedSessionProvider.select((s) => s.supported),
                           )) ...[
                             IconButton(
-                              tooltip: 'Listening session',
+                              tooltip: context.l10n.sessionTitle,
                               visualDensity: iconDensity,
                               onPressed: () {
                                 AppHaptics.light();
@@ -5822,7 +5822,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
                   )
                 else
                   Text(
-                    'Off',
+                    context.l10n.ambienceOff,
                     style: TextStyle(fontSize: 12, color: c.dim),
                   ),
               ],
@@ -5833,7 +5833,7 @@ class _SleepAndSpeedSheet extends ConsumerWidget {
               runSpacing: 8,
               children: [
                 _SheetOptionChip(
-                  label: 'Off',
+                  label: context.l10n.ambienceOff,
                   selected: !sleepTimer.isActive,
                   onTap: () {
                     AppHaptics.selection();

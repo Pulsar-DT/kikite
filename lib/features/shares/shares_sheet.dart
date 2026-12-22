@@ -11,6 +11,7 @@ import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_controller.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 import '../settings/qr_code_widget.dart';
 
 /// Prompts for a name and saves [tracks] as a new server playlist.
@@ -68,9 +69,10 @@ class _SaveAsPlaylistDialogState extends ConsumerState<_SaveAsPlaylistDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Save as playlist'),
+      title: Text(l10n.playerSaveAsPlaylist),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -81,8 +83,8 @@ class _SaveAsPlaylistDialogState extends ConsumerState<_SaveAsPlaylistDialog> {
               controller: _nameCtrl,
               enabled: !_saving,
               autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Playlist name',
+              decoration: InputDecoration(
+                labelText: l10n.playlistNameHint,
               ),
             ),
             const SizedBox(height: 8),
@@ -103,7 +105,7 @@ class _SaveAsPlaylistDialogState extends ConsumerState<_SaveAsPlaylistDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _saving
@@ -145,7 +147,7 @@ class _SaveAsPlaylistDialogState extends ConsumerState<_SaveAsPlaylistDialog> {
                     }
                   }
                 },
-          child: Text(_saving ? 'Saving…' : 'Save playlist'),
+          child: Text(_saving ? 'Saving…' : l10n.detailSavePlaylist),
         ),
       ],
     );
@@ -264,9 +266,10 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Create Share Link'),
+      title: Text(l10n.sharesCreateLink),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -276,20 +279,20 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
             TextField(
               controller: _descCtrl,
               enabled: !_saving,
-              decoration: const InputDecoration(
-                labelText: 'Description (optional)',
+              decoration: InputDecoration(
+                labelText: l10n.playlistDescriptionOptional,
                 hintText: 'Album / track note',
               ),
             ),
             const SizedBox(height: AppTokens.spaceMd),
             DropdownButtonFormField<int?>(
               initialValue: _expiresDays,
-              decoration: const InputDecoration(labelText: 'Expires'),
-              items: const [
-                DropdownMenuItem(value: null, child: Text('Never')),
-                DropdownMenuItem(value: 1, child: Text('In 24 hours')),
-                DropdownMenuItem(value: 7, child: Text('In 7 days')),
-                DropdownMenuItem(value: 30, child: Text('In 30 days')),
+              decoration: InputDecoration(labelText: l10n.sharesExpires),
+              items: [
+                DropdownMenuItem(value: null, child: Text(l10n.sharesNever)),
+                DropdownMenuItem(value: 1, child: Text(l10n.sharesIn24Hours)),
+                DropdownMenuItem(value: 7, child: Text(l10n.sharesIn7Days)),
+                DropdownMenuItem(value: 30, child: Text(l10n.sharesIn30Days)),
               ],
               onChanged: _saving
                   ? null
@@ -301,8 +304,8 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
               enabled: !_saving,
               obscureText: _obscurePassword,
               decoration: InputDecoration(
-                labelText: 'Password (optional)',
-                hintText: 'Leave blank for open link',
+                labelText: l10n.sharesPasswordOptional,
+                hintText: l10n.sharesLeaveBlankOpen,
                 suffixIcon: IconButton(
                   tooltip:
                       _obscurePassword ? 'Show password' : 'Hide password',
@@ -321,7 +324,7 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton.icon(
           icon: const Icon(LucideIcons.share2, size: 16),
@@ -398,6 +401,7 @@ class _SharesManagerDialog extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final sharesAsync = ref.watch(sharesProvider);
     return Dialog(
       backgroundColor: c.elevated,
@@ -415,15 +419,18 @@ class _SharesManagerDialog extends ConsumerWidget {
                 children: [
                   Icon(LucideIcons.share2, size: 18, color: c.accent),
                   const SizedBox(width: 8),
-                  Text('Shares', style: Theme.of(context).textTheme.titleMedium),
+                  Text(
+                    l10n.sharesTitle,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                   const Spacer(),
                   IconButton(
-                    tooltip: 'Refresh',
+                    tooltip: l10n.commonRefresh,
                     onPressed: () => ref.invalidate(sharesProvider),
                     icon: const Icon(LucideIcons.refreshCw, size: 16),
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: l10n.commonClose,
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(LucideIcons.x, size: 18),
                   ),
@@ -497,7 +504,7 @@ class _SharesManagerDialog extends ConsumerWidget {
                                 ),
                               ),
                               IconButton(
-                                tooltip: 'Show QR code',
+                                tooltip: l10n.sharesShowQr,
                                 onPressed: () {
                                   final shareUrl = resolvePublicShareUrl(
                                     sh.url,
@@ -519,7 +526,7 @@ class _SharesManagerDialog extends ConsumerWidget {
                                 icon: const Icon(LucideIcons.qrCode, size: 15),
                               ),
                               IconButton(
-                                tooltip: 'Copy URL',
+                                tooltip: l10n.sharesCopyUrl,
                                 onPressed: () {
                                   final copyUrl = resolvePublicShareUrl(
                                     sh.url,
@@ -541,7 +548,7 @@ class _SharesManagerDialog extends ConsumerWidget {
                                 icon: const Icon(LucideIcons.copy, size: 15),
                               ),
                               IconButton(
-                                tooltip: 'Delete share',
+                                tooltip: l10n.sharesDeleteShare,
                                 onPressed: () async {
                                   final label = sh.description.isNotEmpty
                                       ? sh.description
@@ -550,7 +557,9 @@ class _SharesManagerDialog extends ConsumerWidget {
                                     context: context,
                                     builder: (dialogCtx) => AlertDialog(
                                       backgroundColor: c.elevated,
-                                      title: const Text('Delete share?'),
+                                      title: Text(
+                                        dialogCtx.l10n.sharesDeleteConfirm,
+                                      ),
                                       content: Text(
                                         'Revoke the share link "$label"? Anyone with the link will no longer be able to access it.',
                                       ),
@@ -558,7 +567,9 @@ class _SharesManagerDialog extends ConsumerWidget {
                                         TextButton(
                                           onPressed: () =>
                                               Navigator.of(dialogCtx).pop(false),
-                                          child: const Text('Cancel'),
+                                          child: Text(
+                                            dialogCtx.l10n.commonCancel,
+                                          ),
                                         ),
                                         FilledButton(
                                           style: FilledButton.styleFrom(
@@ -567,7 +578,9 @@ class _SharesManagerDialog extends ConsumerWidget {
                                           ),
                                           onPressed: () =>
                                               Navigator.of(dialogCtx).pop(true),
-                                          child: const Text('Delete'),
+                                          child: Text(
+                                            dialogCtx.l10n.commonDelete,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -676,11 +689,11 @@ Future<void> _showShareQrDialog(
               );
             },
             icon: const Icon(LucideIcons.copy, size: 14),
-            label: const Text('Copy URL'),
+            label: Text(dialogCtx.l10n.sharesCopyUrl),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('Close'),
+            child: Text(dialogCtx.l10n.commonClose),
           ),
         ],
       );
@@ -738,12 +751,13 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final currentExpiryLabel = widget.share.expires.isNotEmpty
         ? 'Keep current (${widget.share.expires.split('T').first})'
         : 'Keep current (Never)';
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Edit Share'),
+      title: Text(l10n.sharesEditShare),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -754,35 +768,35 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
               controller: _descCtrl,
               enabled: !_saving,
               autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Description',
+              decoration: InputDecoration(
+                labelText: l10n.playlistDescription,
                 hintText: 'Album / track note',
               ),
             ),
             const SizedBox(height: AppTokens.spaceMd),
             DropdownButtonFormField<String>(
               initialValue: _expiryChoice,
-              decoration: const InputDecoration(labelText: 'Expires'),
+              decoration: InputDecoration(labelText: l10n.sharesExpires),
               items: [
                 DropdownMenuItem(
                   value: 'keep',
                   child: Text(currentExpiryLabel),
                 ),
-                const DropdownMenuItem(
+                DropdownMenuItem(
                   value: '1d',
-                  child: Text('In 24 hours'),
+                  child: Text(l10n.sharesIn24Hours),
                 ),
-                const DropdownMenuItem(
+                DropdownMenuItem(
                   value: '7d',
-                  child: Text('In 7 days'),
+                  child: Text(l10n.sharesIn7Days),
                 ),
-                const DropdownMenuItem(
+                DropdownMenuItem(
                   value: '30d',
-                  child: Text('In 30 days'),
+                  child: Text(l10n.sharesIn30Days),
                 ),
-                const DropdownMenuItem(
+                DropdownMenuItem(
                   value: 'never',
-                  child: Text('Never'),
+                  child: Text(l10n.sharesNever),
                 ),
               ],
               onChanged: _saving
@@ -799,7 +813,7 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
               decoration: InputDecoration(
                 labelText: widget.share.hasPassword
                     ? 'New password (leave blank to keep)'
-                    : 'Password (optional)',
+                    : l10n.sharesPasswordOptional,
                 hintText: widget.share.hasPassword
                     ? 'Enter new password to replace'
                     : 'Protect share with a password',
@@ -821,9 +835,9 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
                 contentPadding: EdgeInsets.zero,
                 dense: true,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: const Text(
-                  'Remove password protection',
-                  style: TextStyle(fontSize: 13),
+                title: Text(
+                  l10n.sharesRemovePassword,
+                  style: const TextStyle(fontSize: 13),
                 ),
                 value: _clearPassword,
                 onChanged: _saving
@@ -842,12 +856,13 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _saving
               ? null
               : () async {
+                  final updatedLabel = l10n.sharesUpdated;
                   final client = ref.read(subsonicClientProvider);
                   if (client == null) return;
                   final int? expires = switch (_expiryChoice) {
@@ -880,7 +895,7 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
                     ref.invalidate(sharesProvider);
                     if (context.mounted) Navigator.of(context).pop();
                     widget.messenger.showSnackBar(
-                      const SnackBar(content: Text('Share updated')),
+                      SnackBar(content: Text(updatedLabel)),
                     );
                   } on SubsonicException catch (e) {
                     if (mounted) setState(() => _saving = false);
@@ -898,7 +913,7 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
                     );
                   }
                 },
-          child: Text(_saving ? 'Saving…' : 'Save'),
+          child: Text(_saving ? 'Saving…' : l10n.commonSave),
         ),
       ],
     );
@@ -913,65 +928,68 @@ Future<void> showSleepTimerDialog(BuildContext context, WidgetRef ref) async {
 
   await showDialog<void>(
     context: context,
-    builder: (dialogCtx) => AlertDialog(
-      backgroundColor: c.elevated,
-      title: const Text('Sleep timer'),
-      content: SizedBox(
-        width: 320,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (pb.sleepTimerMode != SleepTimerMode.off)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
-                child: Text(
-                  pb.sleepTimerMode == SleepTimerMode.endOfTrack
-                      ? 'Active: Pause at end of current track'
-                      : 'Remaining: ${_formatCountdown(pb.sleepRemaining ?? Duration.zero)}',
-                  style: TextStyle(
-                    color: c.accent,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
+    builder: (dialogCtx) {
+      final l10n = dialogCtx.l10n;
+      return AlertDialog(
+        backgroundColor: c.elevated,
+        title: Text(l10n.playerSleepTimer),
+        content: SizedBox(
+          width: 320,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (pb.sleepTimerMode != SleepTimerMode.off)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+                  child: Text(
+                    pb.sleepTimerMode == SleepTimerMode.endOfTrack
+                        ? 'Active: Pause at end of current track'
+                        : 'Remaining: ${_formatCountdown(pb.sleepRemaining ?? Duration.zero)}',
+                    style: TextStyle(
+                      color: c.accent,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
-              ),
-            for (final mins in const [15, 30, 45, 60])
-              ListTile(
-                dense: true,
-                leading: const Icon(LucideIcons.timer, size: 17),
-                title: Text('$mins minutes'),
-                onTap: () {
-                  ctrl.setSleepTimer(Duration(minutes: mins));
-                  Navigator.of(dialogCtx).pop();
-                },
-              ),
-            ListTile(
-              dense: true,
-              leading: const Icon(LucideIcons.skipForward, size: 17),
-              title: const Text('End of current track'),
-              onTap: () {
-                ctrl.setSleepEndOfTrack();
-                Navigator.of(dialogCtx).pop();
-              },
-            ),
-            if (pb.sleepTimerMode != SleepTimerMode.off)
-              ListTile(
-                dense: true,
-                leading: Icon(LucideIcons.xCircle, size: 17, color: c.err),
-                title: Text(
-                  'Turn off timer',
-                  style: TextStyle(color: c.err),
+              for (final mins in const [15, 30, 45, 60])
+                ListTile(
+                  dense: true,
+                  leading: const Icon(LucideIcons.timer, size: 17),
+                  title: Text('$mins minutes'),
+                  onTap: () {
+                    ctrl.setSleepTimer(Duration(minutes: mins));
+                    Navigator.of(dialogCtx).pop();
+                  },
                 ),
+              ListTile(
+                dense: true,
+                leading: const Icon(LucideIcons.skipForward, size: 17),
+                title: Text(l10n.sleepTimerEndOfTrack),
                 onTap: () {
-                  ctrl.cancelSleepTimer();
+                  ctrl.setSleepEndOfTrack();
                   Navigator.of(dialogCtx).pop();
                 },
               ),
-          ],
+              if (pb.sleepTimerMode != SleepTimerMode.off)
+                ListTile(
+                  dense: true,
+                  leading: Icon(LucideIcons.xCircle, size: 17, color: c.err),
+                  title: Text(
+                    l10n.sleepTimerTurnOff,
+                    style: TextStyle(color: c.err),
+                  ),
+                  onTap: () {
+                    ctrl.cancelSleepTimer();
+                    Navigator.of(dialogCtx).pop();
+                  },
+                ),
+            ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 

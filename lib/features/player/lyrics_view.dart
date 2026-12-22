@@ -16,6 +16,7 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/lyrics/lyrics_engine.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 
 Future<void> showLyricsOptionsDialog(
   BuildContext context,
@@ -156,7 +157,7 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
     return AlertDialog(
       backgroundColor: c.elevated,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      title: const Text('Lyrics options'),
+      title: Text(context.l10n.lyricsOptions),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 380),
         child: SingleChildScrollView(
@@ -168,7 +169,7 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Timing offset (saved per track)',
+                      context.l10n.lyricsTimingOffset,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,
@@ -180,7 +181,7 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
                   if (offsetMs != 0) ...[
                     const SizedBox(width: 8),
                     Text(
-                      'Tap to reset',
+                      context.l10n.lyricsTapToReset,
                       style: TextStyle(fontSize: 11, color: c.faint),
                     ),
                   ],
@@ -221,7 +222,7 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
             if (entries.length > 1 && activeEntry != null) ...[
               const SizedBox(height: AppTokens.spaceMd),
               Text(
-                'Lyrics track',
+                context.l10n.lyricsTrack,
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -265,7 +266,7 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
             FilledButton.tonalIcon(
               onPressed: canEditLyrics ? _openEditor : null,
               icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
-              label: const Text('Open Synced Lyrics Editor'),
+              label: Text(context.l10n.lyricsOpenSyncedEditor),
             ),
             if (!canEditLyrics) ...[
               const SizedBox(height: 6),
@@ -305,7 +306,7 @@ class _LyricsOptionsDialogState extends ConsumerState<_LyricsOptionsDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Done'),
+          child: Text(context.l10n.commonDone),
         ),
       ],
     );
@@ -468,16 +469,16 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
         Offset.zero & size,
       ),
-      items: const [
+      items: [
         PopupMenuItem<String>(
           value: 'copy_line',
           child: Row(
             children: [
-              Icon(LucideIcons.copy, size: 15),
-              SizedBox(width: 10),
+              const Icon(LucideIcons.copy, size: 15),
+              const SizedBox(width: 10),
               Flexible(
                 child: Text(
-                  'Copy line',
+                  context.l10n.lyricsCopyLine,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -488,11 +489,11 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           value: 'copy_quote',
           child: Row(
             children: [
-              Icon(LucideIcons.quote, size: 15),
-              SizedBox(width: 10),
+              const Icon(LucideIcons.quote, size: 15),
+              const SizedBox(width: 10),
               Flexible(
                 child: Text(
-                  'Copy shareable quote',
+                  context.l10n.lyricsCopyQuote,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -938,8 +939,9 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                 if (lineCount == 0) {
                   return _buildCompactStatus(
                     context,
-                    spotlightText:
-                        prep.instrumental ? '♪ Instrumental' : 'No lyrics',
+                    spotlightText: prep.instrumental
+                        ? '♪ ${context.l10n.lyricsInstrumental}'
+                        : 'No lyrics',
                     captionText: prep.instrumental ? '♪' : null,
                   );
                 }
@@ -1332,8 +1334,8 @@ class _LyricsViewState extends ConsumerState<LyricsView>
       }
       return _LyricsEmptyState(
         icon: LucideIcons.micVocal,
-        title: 'No track playing',
-        subtitle: 'Start playing a track to load synced lyrics.',
+        title: context.l10n.lyricsNoTrackPlaying,
+        subtitle: context.l10n.lyricsStartPlayingHint,
         textAlign: widget.textAlign,
       );
     }
@@ -1397,7 +1399,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
         }
         return _LyricsEmptyState(
           icon: LucideIcons.alertCircle,
-          title: 'Could not load lyrics',
+          title: context.l10n.lyricsLoadError,
           subtitle: err.toString(),
           onRetry: () => ref.invalidate(trackLyricsProvider(track.id)),
           textAlign: widget.textAlign,
@@ -1443,7 +1445,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           }
           return _LyricsEmptyState(
             icon: LucideIcons.micOff,
-            title: 'No lyrics found',
+            title: context.l10n.lyricsNoneFound,
             subtitle: 'Neither local tags nor lyric providers returned text.',
             onRefetch: onRefetch,
             refetching: _refetchingLyrics,
@@ -1470,7 +1472,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           }
           return _LyricsEmptyState(
             icon: LucideIcons.micOff,
-            title: 'No lyrics found',
+            title: context.l10n.lyricsNoneFound,
             subtitle: 'Neither local tags nor lyric providers returned text.',
             onRefetch: onRefetch,
             refetching: _refetchingLyrics,
@@ -1502,14 +1504,14 @@ class _LyricsViewState extends ConsumerState<LyricsView>
           if (isCompactStyle) {
             return _buildCompactStatus(
               context,
-              spotlightText: '♪ Instrumental',
+              spotlightText: '♪ ${context.l10n.lyricsInstrumental}',
               captionText: '♪',
             );
           }
           return _LyricsEmptyState(
             icon: LucideIcons.music,
-            title: 'Instrumental',
-            subtitle: 'Source marks this recording as instrumental.',
+            title: context.l10n.lyricsInstrumental,
+            subtitle: context.l10n.lyricsInstrumentalNotice,
             onRefetch: onRefetch,
             refetching: _refetchingLyrics,
             refetchArmed: _refetchConfirmArmed,
@@ -1678,7 +1680,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                                           ),
                                           const SizedBox(width: 5),
                                           Text(
-                                            'Bilingual',
+                                            context.l10n.lyricsBilingual,
                                             style: TextStyle(
                                               fontSize: 11.5,
                                               fontWeight: _showSecondaryLines
@@ -1735,7 +1737,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                                         ),
                                         const SizedBox(width: 5),
                                         Text(
-                                          'Copy',
+                                          context.l10n.commonCopy,
                                           style: TextStyle(
                                             fontSize: 11.5,
                                             fontWeight: FontWeight.w500,
@@ -1966,7 +1968,7 @@ class _LyricsViewState extends ConsumerState<LyricsView>
                       size: 14,
                       color: c.accent,
                     ),
-                    label: const Text('Follow'),
+                    label: Text(context.l10n.lyricsFollow),
                     backgroundColor: c.elevated.withValues(alpha: 0.92),
                     onPressed: () {
                       _scrollResumeTimer?.cancel();
@@ -2622,7 +2624,7 @@ class _LyricsEmptyState extends StatelessWidget {
                     OutlinedButton.icon(
                       onPressed: onRetry,
                       icon: const Icon(LucideIcons.refreshCw, size: 15),
-                      label: const Text('Retry'),
+                      label: Text(context.l10n.commonRetry),
                     ),
                   if (onRefetch != null || refetching)
                     OutlinedButton.icon(
@@ -2649,7 +2651,7 @@ class _LyricsEmptyState extends StatelessWidget {
                     OutlinedButton.icon(
                       onPressed: onEdit,
                       icon: const Icon(LucideIcons.pencil, size: 15),
-                      label: const Text('Add / Edit lyrics'),
+                      label: Text(context.l10n.lyricsAddOrEdit),
                     ),
                 ],
               ),

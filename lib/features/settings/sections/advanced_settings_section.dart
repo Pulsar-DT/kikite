@@ -10,6 +10,7 @@ import '../../../core/api/subsonic_models.dart';
 import '../../../core/desktop/desktop_shortcuts.dart';
 import '../../../core/lyrics/lyrics_engine.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../l10n/l10n.dart';
 import '../desktop_settings_section.dart';
 import '../settings_widgets.dart';
 
@@ -204,7 +205,7 @@ class _AdvancedSettingsSectionState
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(dialogCtx).pop(),
-                child: const Text('Close'),
+                child: Text(dialogCtx.l10n.commonClose),
               ),
             ],
           );
@@ -272,6 +273,7 @@ class _AdvancedSettingsSectionState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final settings = ref.watch(settingsProvider);
     final srv = ref.watch(activeServerProvider);
 
@@ -279,13 +281,13 @@ class _AdvancedSettingsSectionState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsEditorialList(
-          subheading: 'OpenSubsonic extensions',
+          subheading: l10n.settingsOpenSubsonicExtensions,
           topPadding: 12,
           children: [
             _buildExtensionRow(
               context,
               icon: LucideIcons.send,
-              title: 'Use POST requests (formPost)',
+              title: l10n.settingsExtFormPost,
               subtitle: _extensionSubtitle(
                 srv,
                 'formPost',
@@ -299,7 +301,7 @@ class _AdvancedSettingsSectionState
             _buildExtensionRow(
               context,
               icon: LucideIcons.alignLeft,
-              title: 'Structured lyrics (songLyrics)',
+              title: l10n.settingsExtSongLyrics,
               subtitle: _extensionSubtitle(
                 srv,
                 'songLyrics',
@@ -313,7 +315,7 @@ class _AdvancedSettingsSectionState
             _buildExtensionRow(
               context,
               icon: LucideIcons.micVocal,
-              title: 'Word-sync lyrics (songLyrics v2)',
+              title: l10n.settingsExtSongLyricsV2,
               subtitle: _extensionSubtitle(
                 srv,
                 'songLyrics',
@@ -332,7 +334,7 @@ class _AdvancedSettingsSectionState
             _buildExtensionRow(
               context,
               icon: LucideIcons.audioLines,
-              title: 'Sonic similarity (sonicSimilarity)',
+              title: l10n.settingsExtSonicSimilarity,
               subtitle: _extensionSubtitle(
                 srv,
                 'sonicSimilarity',
@@ -347,7 +349,7 @@ class _AdvancedSettingsSectionState
             _buildExtensionRow(
               context,
               icon: LucideIcons.listOrdered,
-              title: 'Index-based queue (indexBasedQueue)',
+              title: l10n.settingsExtIndexBasedQueue,
               subtitle: _extensionSubtitle(
                 srv,
                 'indexBasedQueue',
@@ -362,7 +364,7 @@ class _AdvancedSettingsSectionState
             _buildExtensionRow(
               context,
               icon: LucideIcons.activity,
-              title: 'Playback reporting (playbackReport)',
+              title: l10n.settingsExtPlaybackReport,
               subtitle: _extensionSubtitle(
                 srv,
                 'playbackReport',
@@ -376,7 +378,7 @@ class _AdvancedSettingsSectionState
             _buildExtensionRow(
               context,
               icon: LucideIcons.clock,
-              title: 'Transcode time offset (transcodeOffset)',
+              title: l10n.settingsExtTranscodeOffset,
               subtitle: _extensionSubtitle(
                 srv,
                 'transcodeOffset',
@@ -391,20 +393,19 @@ class _AdvancedSettingsSectionState
           ],
         ),
         SettingsEditorialList(
-          subheading: 'Tools & diagnostics',
+          subheading: l10n.settingsToolsAndDiagnostics,
           children: [
             if (isDesktopOS)
               SettingsActionRow(
                 icon: LucideIcons.keyboard,
-                title: 'Keyboard shortcuts',
-                subtitle:
-                    'Space/K play-pause, arrows seek & volume, Shift+arrows skip',
+                title: l10n.settingsKeyboardShortcuts,
+                subtitle: l10n.settingsKeyboardShortcutsSubtitle,
                 onTap: () => unawaited(showKeyboardShortcutsDialog(context)),
               ),
             SettingsActionRow(
               icon: LucideIcons.terminal,
-              title: 'App logs',
-              subtitle: 'View, filter, and export client logs',
+              title: l10n.settingsAppLogs,
+              subtitle: l10n.settingsAppLogsSubtitle,
               onTap: () => context.push('/logs'),
             ),
             SettingsActionRow(
@@ -416,7 +417,7 @@ class _AdvancedSettingsSectionState
               iconColor: _lyricsConformanceOk == null
                   ? c.dim
                   : (_lyricsConformanceOk! ? c.ok : c.err),
-              title: 'Check lyrics conformance',
+              title: l10n.settingsCheckLyricsConformance,
               subtitle:
                   _lyricsConformanceSummary ??
                   'Validate current track structured lyrics & cue offsets',

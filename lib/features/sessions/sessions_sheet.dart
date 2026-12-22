@@ -13,6 +13,7 @@ import '../../core/sessions/shared_session_controller.dart';
 import '../../core/sessions/shared_session_models.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 import '../player/airplay_route_picker.dart';
 import '../player/cast_sheet.dart';
 import '../settings/qr_code_widget.dart';
@@ -190,9 +191,12 @@ class SessionStatusStrip extends ConsumerWidget {
                     AppHaptics.light();
                     unawaited(ctrl.leaveSession());
                   },
-                  child: const Text(
-                    'Leave',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  child: Text(
+                    context.l10n.sessionLeave,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 )
               else
@@ -329,6 +333,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final state = ref.watch(sharedSessionProvider);
     final supportsFederated = ref.watch(
       activeServerProvider.select((s) => s?.supportsFederatedSessions ?? false),
@@ -385,7 +390,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                       children: [
                         Flexible(
                           child: Text(
-                            'Listening session',
+                            l10n.sessionTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.titleMedium,
@@ -442,14 +447,14 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                 )
               else
                 IconButton(
-                  tooltip: 'Refresh sessions',
+                  tooltip: l10n.sessionRefresh,
                   visualDensity: VisualDensity.compact,
                   onPressed: () => unawaited(ctrl.refreshSessions()),
                   icon: Icon(LucideIcons.refreshCw, size: 15, color: c.dim),
                 ),
               if (widget.isDialog)
                 IconButton(
-                  tooltip: 'Close',
+                  tooltip: l10n.commonClose,
                   visualDensity: VisualDensity.compact,
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(LucideIcons.x, size: 16),
@@ -517,12 +522,15 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                           size: 16,
                           color: myDevice.isOutputActive ? c.accent : c.dim,
                         ),
-                        title: const Text(
-                          'Listen here',
-                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                        title: Text(
+                          l10n.sessionListenHere,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                         subtitle: Text(
-                          'Play synchronized audio on this device too',
+                          l10n.sessionListenHereSubtitle,
                           style: TextStyle(fontSize: 12, color: c.dim),
                         ),
                         onChanged: (_) {
@@ -570,12 +578,15 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                           size: 16,
                           color: session.allowOthers ? c.accent : c.dim,
                         ),
-                        title: const Text(
-                          'Share session (Listen-Along)',
-                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                        title: Text(
+                          l10n.sessionShareTitle,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                         subtitle: Text(
-                          'Allow other users on this server to join with a code',
+                          l10n.sessionShareSubtitle,
                           style: TextStyle(fontSize: 12, color: c.dim),
                         ),
                         onChanged: (v) {
@@ -596,7 +607,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    'Join code',
+                                    l10n.sessionJoinCode,
                                     style: TextStyle(fontSize: 12.5, color: c.dim),
                                   ),
                                   const SizedBox(width: 10),
@@ -633,7 +644,9 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                       size: 14,
                                     ),
                                     label: Text(
-                                      _copiedCode ? 'Copied' : 'Copy code',
+                                      _copiedCode
+                                          ? l10n.commonCopied
+                                          : 'Copy code',
                                     ),
                                   ),
                                   TextButton.icon(
@@ -652,7 +665,9 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                       size: 14,
                                     ),
                                     label: Text(
-                                      _copiedLink ? 'Copied' : 'Copy link',
+                                      _copiedLink
+                                          ? l10n.commonCopied
+                                          : 'Copy link',
                                     ),
                                   ),
                                   TextButton.icon(
@@ -724,7 +739,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Text(
-                                'Guest access',
+                                l10n.sessionGuestAccess,
                                 style: TextStyle(fontSize: 12, color: c.dim),
                               ),
                               const SizedBox(height: 6),
@@ -734,26 +749,35 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                   visualDensity: VisualDensity.compact,
                                   textStyle: const TextStyle(fontSize: 12),
                                 ),
-                                segments: const [
+                                segments: [
                                   ButtonSegment(
                                     value: SessionGuestAccess.listenOnly,
                                     label: FittedBox(
                                       fit: BoxFit.scaleDown,
-                                      child: Text('Listen only', maxLines: 1),
+                                      child: Text(
+                                        l10n.sessionListenOnly,
+                                        maxLines: 1,
+                                      ),
                                     ),
                                   ),
                                   ButtonSegment(
                                     value: SessionGuestAccess.control,
                                     label: FittedBox(
                                       fit: BoxFit.scaleDown,
-                                      child: Text('Control', maxLines: 1),
+                                      child: Text(
+                                        l10n.sessionControl,
+                                        maxLines: 1,
+                                      ),
                                     ),
                                   ),
                                   ButtonSegment(
                                     value: SessionGuestAccess.fullQueue,
                                     label: FittedBox(
                                       fit: BoxFit.scaleDown,
-                                      child: Text('Full queue', maxLines: 1),
+                                      child: Text(
+                                        l10n.sessionFullQueue,
+                                        maxLines: 1,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -783,9 +807,9 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                           size: 16,
                           color: session.showInDiscordRpc ? c.accent : c.dim,
                         ),
-                        title: const Text(
-                          'Show in Discord RPC',
-                          style: TextStyle(
+                        title: Text(
+                          l10n.sessionShowInDiscord,
+                          style: const TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w500,
                           ),
@@ -822,7 +846,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                             if (context.mounted) Navigator.of(context).pop();
                           },
                           icon: const Icon(LucideIcons.logOut, size: 15),
-                          label: const Text('Leave session'),
+                          label: Text(l10n.sessionLeaveFull),
                         ),
                       ),
                     ],
@@ -1035,7 +1059,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                                 height: 14,
                                 child: CircularProgressIndicator(strokeWidth: 2),
                               )
-                            : const Text('Join'),
+                            : Text(l10n.sessionJoin),
                       ),
                     ],
                   ),
@@ -1068,7 +1092,7 @@ class _SessionsSheetBodyState extends ConsumerState<_SessionsSheetBody> {
                           }
                         },
                         icon: const Icon(LucideIcons.headphones, size: 14),
-                        label: const Text('Join remote Listen-Along as Guest'),
+                        label: Text(l10n.sessionJoinRemoteGuest),
                       ),
                     ),
                   ],
@@ -1135,7 +1159,7 @@ class _CurrentSessionCard extends StatelessWidget {
     final c = context.colors;
     final isSolo = session.totalListenerCount <= 1;
     final sessionName =
-        session.name.isNotEmpty ? session.name : 'Listening session';
+        session.name.isNotEmpty ? session.name : context.l10n.sessionTitle;
     final listenerLabel =
         isSolo ? 'Solo' : '${session.totalListenerCount} listeners';
     final playbackLabel = session.playing ? 'Playing' : 'Paused';
@@ -1423,7 +1447,7 @@ class _AvailableSessionRow extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12),
             ),
             onPressed: onJoin,
-            child: const Text('Join'),
+            child: Text(context.l10n.sessionJoin),
           ),
         ],
       ),

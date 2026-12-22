@@ -10,6 +10,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../../shared/widgets/star_rating.dart';
 import 'player_widgets.dart';
 
@@ -158,7 +159,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
     unawaited(Clipboard.setData(ClipboardData(text: value)));
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text('Copied $label'),
+        content: Text('${context.l10n.commonCopied} $label'),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -167,6 +168,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final activeSrv = ref.watch(activeServerProvider);
     final publicShare = ref.watch(publicShareSessionProvider);
     final hasAccount =
@@ -224,7 +226,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Track Info & Credits',
+                  l10n.trackInfoTitle,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
@@ -235,7 +237,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
               IconButton(
-                tooltip: 'Close',
+                tooltip: l10n.commonClose,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(LucideIcons.x, size: 18),
               ),
@@ -367,58 +369,58 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                 const SizedBox(height: AppTokens.spaceLg),
                 _SectionTitle(
                   icon: LucideIcons.audioWaveform,
-                  title: 'Audio Specifications',
+                  title: l10n.trackInfoAudioSpecs,
                 ),
                 const SizedBox(height: AppTokens.spaceXs),
                 _InfoCard(
                   children: [
                     if (formatBits.isNotEmpty)
                       _InfoRow(
-                        label: 'Format',
+                        label: l10n.trackInfoFormat,
                         value: formatBits.join(' · '),
                       ),
                     if (t.bitRate > 0)
                       _InfoRow(
-                        label: 'Bitrate',
+                        label: l10n.trackInfoBitrate,
                         value: '${t.bitRate} kbps',
                       ),
                     if (resolutionParts.isNotEmpty)
                       _InfoRow(
-                        label: 'Resolution',
+                        label: l10n.trackInfoResolution,
                         value: resolutionParts.join(' / '),
                       ),
                     if (t.channelCount != null && t.channelCount! > 0)
                       _InfoRow(
-                        label: 'Channels',
+                        label: l10n.trackInfoChannels,
                         value: _formatChannels(t.channelCount!),
                       ),
                     if (t.duration > 0)
                       _InfoRow(
-                        label: 'Duration',
+                        label: l10n.trackInfoDuration,
                         value: t.formattedDuration,
                       ),
                     if (t.size > 0)
                       _InfoRow(
-                        label: 'File Size',
+                        label: l10n.trackInfoFileSize,
                         value: _formatFileSize(t.size),
                       ),
                     if (t.replayGain.trackGain != null)
                       _InfoRow(
-                        label: 'ReplayGain (Track)',
+                        label: l10n.trackInfoReplayGainTrack,
                         value:
                             '${t.replayGain.trackGain!.toStringAsFixed(2)} dB'
                             '${t.replayGain.trackPeak != null ? ' · peak ${t.replayGain.trackPeak!.toStringAsFixed(4)}' : ''}',
                       ),
                     if (t.replayGain.albumGain != null)
                       _InfoRow(
-                        label: 'ReplayGain (Album)',
+                        label: l10n.trackInfoReplayGainAlbum,
                         value:
                             '${t.replayGain.albumGain!.toStringAsFixed(2)} dB'
                             '${t.replayGain.albumPeak != null ? ' · peak ${t.replayGain.albumPeak!.toStringAsFixed(4)}' : ''}',
                       ),
                     if (t.path != null && t.path!.isNotEmpty)
                       _InfoRow(
-                        label: 'File Path',
+                        label: l10n.trackInfoFilePath,
                         value: t.path!,
                         selectable: true,
                         onCopy: () => _copyValue('file path', t.path!),
@@ -429,24 +431,33 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                 const SizedBox(height: AppTokens.spaceLg),
                 _SectionTitle(
                   icon: LucideIcons.tag,
-                  title: 'Metadata',
+                  title: l10n.trackInfoMetadata,
                 ),
                 const SizedBox(height: AppTokens.spaceXs),
                 _InfoCard(
                   children: [
                     if (trackDiscLabel.isNotEmpty)
-                      _InfoRow(label: 'Track / Disc', value: trackDiscLabel),
+                      _InfoRow(
+                        label: l10n.trackInfoTrackDisc,
+                        value: trackDiscLabel,
+                      ),
                     if (t.year > 0)
-                      _InfoRow(label: 'Year', value: t.year.toString()),
+                      _InfoRow(
+                        label: l10n.trackInfoYear,
+                        value: t.year.toString(),
+                      ),
                     if (effectiveGenres.isNotEmpty)
                       _InfoRow(
-                        label: 'Genres',
+                        label: l10n.trackInfoGenres,
                         value: effectiveGenres.join(', '),
                       ),
                     if (t.moods.isNotEmpty)
-                      _InfoRow(label: 'Moods', value: t.moods.join(', ')),
+                      _InfoRow(
+                        label: l10n.trackInfoMoods,
+                        value: t.moods.join(', '),
+                      ),
                     if (t.bpm != null && t.bpm! > 0)
-                      _InfoRow(label: 'BPM', value: '${t.bpm}'),
+                      _InfoRow(label: l10n.trackInfoBpm, value: '${t.bpm}'),
                     if (t.isrc.isNotEmpty)
                       _InfoRow(
                         label: 'ISRC',
@@ -464,18 +475,21 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                       ),
                     if (t.averageRating != null && t.averageRating! > 0)
                       _InfoRow(
-                        label: 'Average Rating',
+                        label: l10n.trackInfoAverageRating,
                         value: '${t.averageRating!.toStringAsFixed(1)} / 5',
                       ),
-                    _InfoRow(label: 'Play Count', value: '${t.playCount}'),
+                    _InfoRow(
+                      label: l10n.trackInfoPlayCount,
+                      value: '${t.playCount}',
+                    ),
                     if (t.played != null)
                       _InfoRow(
-                        label: 'Last Played',
+                        label: l10n.trackInfoLastPlayed,
                         value: _formatDate(t.played!),
                       ),
                     if (t.comment != null && t.comment!.isNotEmpty)
                       _InfoRow(
-                        label: 'Comment',
+                        label: l10n.trackInfoComment,
                         value: t.comment!,
                         selectable: true,
                       ),
@@ -486,7 +500,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                   const SizedBox(height: AppTokens.spaceLg),
                   _SectionTitle(
                     icon: LucideIcons.users,
-                    title: 'Credits & Liner Notes',
+                    title: l10n.trackInfoCredits,
                   ),
                   const SizedBox(height: AppTokens.spaceXs),
                   _InfoCard(
@@ -494,7 +508,7 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                       if (t.displayComposer != null &&
                           t.displayComposer!.isNotEmpty)
                         _InfoRow(
-                          label: 'Composer',
+                          label: l10n.trackInfoComposer,
                           value: t.displayComposer!,
                         ),
                       for (final entry in groupedContributors.entries)
@@ -576,7 +590,7 @@ class _InfoCard extends StatelessWidget {
           border: Border.all(color: c.line),
         ),
         child: Text(
-          'No details available',
+          context.l10n.trackInfoNoDetails,
           style: TextStyle(color: c.dim, fontSize: 12.5),
         ),
       );
@@ -649,7 +663,7 @@ class _InfoRow extends StatelessWidget {
           ),
           if (onCopy != null)
             IconButton(
-              tooltip: 'Copy $label',
+              tooltip: '${context.l10n.commonCopy} $label',
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
               visualDensity: VisualDensity.compact,

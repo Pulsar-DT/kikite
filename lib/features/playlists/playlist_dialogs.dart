@@ -15,6 +15,7 @@ import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 
 /// Invalidates home, library, and detail caches after a playlist mutation.
 void invalidatePlaylistCaches(WidgetRef ref, {String? playlistId}) {
@@ -147,12 +148,12 @@ Future<_DuplicateAction> _showDuplicateTracksDialog(
     context: context,
     builder: (dlgCtx) => AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Duplicate tracks'),
+      title: Text(dlgCtx.l10n.playlistDuplicateTracks),
       content: Text(message),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dlgCtx).pop(_DuplicateAction.cancel),
-          child: const Text('Cancel'),
+          child: Text(dlgCtx.l10n.commonCancel),
         ),
         if (hasUniqueRemaining)
           OutlinedButton(
@@ -162,7 +163,7 @@ Future<_DuplicateAction> _showDuplicateTracksDialog(
           ),
         FilledButton(
           onPressed: () => Navigator.of(dlgCtx).pop(_DuplicateAction.addAnyway),
-          child: const Text('Add Anyway'),
+          child: Text(dlgCtx.l10n.playlistAddAnyway),
         ),
       ],
     ),
@@ -181,7 +182,7 @@ Future<bool> removePlaylistDuplicatesAction(
   if (duplicateIndexes.isEmpty) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No duplicate tracks found')),
+        SnackBar(content: Text(context.l10n.playlistNoDuplicates)),
       );
     }
     return false;
@@ -281,9 +282,20 @@ class _SortPlaylistDialogState extends State<_SortPlaylistDialog> {
   PlaylistSortField _field = PlaylistSortField.title;
   bool _ascending = true;
 
+  String _fieldLabel(AppLocalizations l10n, PlaylistSortField field) =>
+      switch (field) {
+        PlaylistSortField.title => l10n.librarySortTitle,
+        PlaylistSortField.artist => l10n.librarySortArtist,
+        PlaylistSortField.album => l10n.librarySortAlbum,
+        PlaylistSortField.year => l10n.librarySortYear,
+        PlaylistSortField.rating => field.label,
+        PlaylistSortField.duration => l10n.trackInfoDuration,
+      };
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
       title: const Text('Sort & Save Order'),
@@ -295,10 +307,10 @@ class _SortPlaylistDialogState extends State<_SortPlaylistDialog> {
           children: [
             DropdownButtonFormField<PlaylistSortField>(
               initialValue: _field,
-              decoration: const InputDecoration(labelText: 'Sort by'),
+              decoration: InputDecoration(labelText: l10n.librarySortBy),
               items: [
                 for (final f in PlaylistSortField.values)
-                  DropdownMenuItem(value: f, child: Text(f.label)),
+                  DropdownMenuItem(value: f, child: Text(_fieldLabel(l10n, f))),
               ],
               onChanged: (v) {
                 if (v != null) setState(() => _field = v);
@@ -309,12 +321,12 @@ class _SortPlaylistDialogState extends State<_SortPlaylistDialog> {
               spacing: 8,
               children: [
                 ChoiceChip(
-                  label: const Text('Ascending'),
+                  label: Text(l10n.playlistAscending),
                   selected: _ascending,
                   onSelected: (_) => setState(() => _ascending = true),
                 ),
                 ChoiceChip(
-                  label: const Text('Descending'),
+                  label: Text(l10n.playlistDescending),
                   selected: !_ascending,
                   onSelected: (_) => setState(() => _ascending = false),
                 ),
@@ -326,7 +338,7 @@ class _SortPlaylistDialogState extends State<_SortPlaylistDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(
@@ -348,8 +360,8 @@ Future<Playlist?> showClonePlaylistDialog(
 ) async {
   final result = await showDialog<({String name, String comment, bool isPublic})>(
     context: context,
-    builder: (_) => _PlaylistFormDialog(
-      title: 'Clone playlist',
+    builder: (dlgCtx) => _PlaylistFormDialog(
+      title: dlgCtx.l10n.playlistClone,
       confirmLabel: 'Clone',
       initialName: '${playlist.name} (Copy)',
       initialComment: playlist.comment,
@@ -402,9 +414,9 @@ Future<Playlist?> showCreatePlaylistDialog(
 
   final result = await showDialog<({String name, String comment, bool isPublic})>(
     context: context,
-    builder: (_) => _PlaylistFormDialog(
-      title: 'New playlist',
-      confirmLabel: 'Create',
+    builder: (dlgCtx) => _PlaylistFormDialog(
+      title: dlgCtx.l10n.actionCreatePlaylist,
+      confirmLabel: dlgCtx.l10n.commonCreate,
       subtitle: initialSongIds.isNotEmpty
           ? 'Adds ${initialSongIds.length} ${initialSongIds.length == 1 ? 'track' : 'tracks'}'
           : null,
@@ -542,7 +554,7 @@ Future<void> showAddToPlaylistDialog(
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Add to playlist',
+                sheetCtx.l10n.actionAddToPlaylist,
                 style: Theme.of(sheetCtx).textTheme.titleMedium,
               ),
             ),
@@ -626,9 +638,9 @@ Future<void> showEditPlaylistDialog(
   final saved =
       await showDialog<({String name, String comment, bool isPublic})>(
         context: context,
-        builder: (_) => _PlaylistFormDialog(
-          title: 'Edit playlist',
-          confirmLabel: 'Save',
+        builder: (dlgCtx) => _PlaylistFormDialog(
+          title: dlgCtx.l10n.playlistEdit,
+          confirmLabel: dlgCtx.l10n.commonSave,
           initialName: playlist.name,
           initialComment: playlist.comment,
           initialPublic: playlist.public,
@@ -709,6 +721,7 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
       title: Text(widget.title),
@@ -724,9 +737,9 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
               textInputAction: widget.showDescription
                   ? TextInputAction.next
                   : TextInputAction.done,
-              decoration: const InputDecoration(
-                labelText: 'Playlist name',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.playlistNameHint,
+                border: const OutlineInputBorder(),
               ),
               onSubmitted: widget.showDescription ? null : (_) => _submit(),
             ),
@@ -734,16 +747,16 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
               const SizedBox(height: AppTokens.spaceSm),
               TextField(
                 controller: _commentCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Description',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: l10n.playlistDescription,
+                  border: const OutlineInputBorder(),
                 ),
               ),
             ],
             const SizedBox(height: AppTokens.spaceSm),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Public playlist'),
+              title: Text(l10n.playlistPublic),
               subtitle: Text(
                 _isPublic
                     ? 'Visible to other users on this server'
@@ -766,7 +779,7 @@ class _PlaylistFormDialogState extends State<_PlaylistFormDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
@@ -788,17 +801,17 @@ Future<bool> confirmDeletePlaylist(
     context: context,
     builder: (dlgCtx) => AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Delete playlist?'),
+      title: Text(dlgCtx.l10n.playlistDeleteConfirm),
       content: Text('Delete "${playlist.name}" from the server?'),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dlgCtx).pop(false),
-          child: const Text('Cancel'),
+          child: Text(dlgCtx.l10n.commonCancel),
         ),
         FilledButton(
           style: FilledButton.styleFrom(backgroundColor: c.err),
           onPressed: () => Navigator.of(dlgCtx).pop(true),
-          child: const Text('Delete'),
+          child: Text(dlgCtx.l10n.commonDelete),
         ),
       ],
     ),
@@ -1011,6 +1024,7 @@ class _AddTracksToPlaylistSheetState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1035,7 +1049,7 @@ class _AddTracksToPlaylistSheetState
                 ),
               ),
               IconButton(
-                tooltip: 'Close',
+                tooltip: l10n.commonClose,
                 onPressed: () => Navigator.of(context).pop(false),
                 icon: const Icon(LucideIcons.x, size: 18),
               ),
@@ -1137,7 +1151,7 @@ class _AddTracksToPlaylistSheetState
                             Padding(
                               padding: const EdgeInsets.only(right: 6),
                               child: Text(
-                                'In playlist',
+                                l10n.playlistInPlaylist,
                                 style: TextStyle(color: c.faint, fontSize: 11),
                               ),
                             ),
@@ -1184,7 +1198,7 @@ class _AddTracksToPlaylistSheetState
                 onPressed: _submitting
                     ? null
                     : () => Navigator.of(context).pop(false),
-                child: const Text('Cancel'),
+                child: Text(l10n.commonCancel),
               ),
               const SizedBox(width: 8),
               FilledButton(
@@ -1197,8 +1211,8 @@ class _AddTracksToPlaylistSheetState
                       )
                     : Text(
                         _selectedIds.isEmpty
-                            ? 'Add'
-                            : 'Add (${_selectedIds.length})',
+                            ? l10n.commonAdd
+                            : '${l10n.commonAdd} (${_selectedIds.length})',
                       ),
               ),
             ],
@@ -1424,6 +1438,7 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       title: Row(
         children: [
@@ -1478,12 +1493,12 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
                   spacing: 8,
                   children: [
                     ChoiceChip(
-                      label: const Text('Replace tracks'),
+                      label: Text(l10n.playlistReplaceTracks),
                       selected: _mode == 'replace',
                       onSelected: (_) => setState(() => _mode = 'replace'),
                     ),
                     ChoiceChip(
-                      label: const Text('Append tracks'),
+                      label: Text(l10n.playlistAppendTracks),
                       selected: _mode == 'append',
                       onSelected: (_) => setState(() => _mode = 'append'),
                     ),
@@ -1505,7 +1520,7 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
                 const SizedBox(height: AppTokens.spaceXs),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Public playlist'),
+                  title: Text(l10n.playlistPublic),
                   value: _isPublic,
                   onChanged: (v) => setState(() => _isPublic = v),
                 ),
@@ -1521,11 +1536,11 @@ class _ImportM3U8DialogState extends State<_ImportM3U8Dialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('Import'),
+          child: Text(l10n.playlistImport),
         ),
       ],
     );

@@ -12,6 +12,7 @@ import '../../../core/desktop/desktop_shortcuts.dart';
 import '../../../core/desktop/update_service.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/updates/update_checker.dart' hide compareSemver;
+import '../../../l10n/l10n.dart';
 import '../desktop_settings_section.dart';
 import '../settings_widgets.dart';
 
@@ -34,6 +35,7 @@ class AboutSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final settings = ref.watch(settingsProvider);
 
     return Column(
@@ -43,7 +45,7 @@ class AboutSettingsSection extends ConsumerWidget {
           children: [
             SettingsActionRow(
               icon: LucideIcons.info,
-              title: 'Kikite',
+              title: l10n.appTitle,
               subtitle:
                   'v${UpdateChecker.defaultAppVersion} · ${platformClientName()}',
               showChevron: false,
@@ -51,8 +53,8 @@ class AboutSettingsSection extends ConsumerWidget {
             if (!kIsWeb) ...[
               SettingsToggleRow(
                 icon: LucideIcons.refreshCw,
-                title: 'Check for updates automatically',
-                subtitle: 'Periodically check GitHub Releases in the background',
+                title: l10n.settingsCheckUpdatesAuto,
+                subtitle: l10n.settingsCheckUpdatesAutoSubtitle,
                 value: settings.checkUpdatesEnabled,
                 onChanged: (v) => unawaited(
                   ref
@@ -70,11 +72,11 @@ class AboutSettingsSection extends ConsumerWidget {
           ],
         ),
         SettingsEditorialList(
-          subheading: 'Links',
+          subheading: l10n.settingsLinksHeading,
           children: [
             SettingsActionRow(
               icon: LucideIcons.code,
-              title: 'GitHub Repository',
+              title: l10n.settingsGitHubRepo,
               subtitle: 'github.com/Pulsar-DT/kikite',
               trailing: Icon(LucideIcons.externalLink, size: 15, color: c.dim),
               onTap: () => unawaited(
@@ -86,8 +88,8 @@ class AboutSettingsSection extends ConsumerWidget {
             ),
             SettingsActionRow(
               icon: LucideIcons.tag,
-              title: 'Releases',
-              subtitle: 'Download builds & view release notes',
+              title: l10n.settingsReleases,
+              subtitle: l10n.settingsReleasesSubtitle,
               trailing: Icon(LucideIcons.externalLink, size: 15, color: c.dim),
               onTap: () => unawaited(
                 openSettingsExternalLink(
@@ -98,8 +100,8 @@ class AboutSettingsSection extends ConsumerWidget {
             ),
             SettingsActionRow(
               icon: LucideIcons.bug,
-              title: 'Report an Issue',
-              subtitle: 'Submit bug reports or feature requests on GitHub',
+              title: l10n.settingsReportIssue,
+              subtitle: l10n.settingsReportIssueSubtitle,
               trailing: Icon(LucideIcons.externalLink, size: 15, color: c.dim),
               onTap: () => unawaited(
                 openSettingsExternalLink(
@@ -128,6 +130,7 @@ class _AppUpdatesTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final state = ref.watch(updateBannerProvider);
     final res = state.result;
@@ -196,7 +199,7 @@ class _AppUpdatesTile extends ConsumerWidget {
                     : () => unawaited(
                         ref.read(updateBannerProvider.notifier).checkNow(),
                       ),
-                child: const Text('Check for Updates'),
+                child: Text(l10n.settingsCheckForUpdates),
               ),
             ],
           );
@@ -210,7 +213,7 @@ class _AppUpdatesTile extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'App updates',
+                      l10n.settingsAppUpdates,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 14,
@@ -468,7 +471,7 @@ class _AndroidShizukuStatusRowState extends State<_AndroidShizukuStatusRow>
                   ),
               ],
               IconButton(
-                tooltip: 'Re-check Shizuku status',
+                tooltip: context.l10n.settingsReCheckShizuku,
                 icon: Icon(LucideIcons.refreshCw, size: 14, color: c.dim),
                 onPressed: _requesting ? null : () => unawaited(_refresh()),
                 visualDensity: VisualDensity.compact,

@@ -120,6 +120,20 @@ class AppearanceSettingsSection extends ConsumerWidget {
       return mode.subtitle!;
     }
 
+    String ambienceStyleLabel(AmbienceStyle style) => switch (style) {
+      AmbienceStyle.blur => l10n.ambienceBlur,
+      AmbienceStyle.coverBlur => style.label,
+      AmbienceStyle.gradient => l10n.ambienceGradient,
+      AmbienceStyle.solid => l10n.ambienceSolid,
+      AmbienceStyle.none => l10n.ambienceOff,
+    };
+
+    String tvModePreferenceLabel(TvModePreference mode) => switch (mode) {
+      TvModePreference.auto => l10n.tvModeAuto,
+      TvModePreference.on => l10n.tvModeOn,
+      TvModePreference.off => l10n.tvModeOff,
+    };
+
     final selectedLocaleCode = canonicalAppLocaleCode(settings.appLocale);
 
     return SettingsEditorialList(
@@ -153,7 +167,7 @@ class AppearanceSettingsSection extends ConsumerWidget {
               DropdownMenuItem<String>(
                 value: '',
                 child: Text(
-                  l10n.languageSystem,
+                  '${l10n.languageSystem} (${systemResolvedLocaleNativeLabel()})',
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -331,7 +345,7 @@ class AppearanceSettingsSection extends ConsumerWidget {
                   value: b,
                   label: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Text(b.label, maxLines: 1),
+                    child: Text(ambienceStyleLabel(b), maxLines: 1),
                   ),
                 ),
             ],
@@ -360,7 +374,7 @@ class AppearanceSettingsSection extends ConsumerWidget {
                   value: mode,
                   label: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Text(mode.label, maxLines: 1),
+                    child: Text(tvModePreferenceLabel(mode), maxLines: 1),
                   ),
                 ),
             ],

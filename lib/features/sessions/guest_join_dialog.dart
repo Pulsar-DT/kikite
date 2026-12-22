@@ -12,6 +12,7 @@ import '../../core/sessions/shared_session_controller.dart';
 import '../../core/sessions/shared_session_models.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 
 /// Resolves the best default display name for Temporary Guest Listen-Along Mode:
 /// 1. Last used guest display name
@@ -362,6 +363,7 @@ class _GuestListenAlongDialogState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final parsedHost = () {
       final raw = _serverCtrl.text.trim();
       final uri = Uri.tryParse(raw.contains('://') ? raw : 'https://$raw');
@@ -382,10 +384,10 @@ class _GuestListenAlongDialogState
         children: [
           Icon(LucideIcons.headphones, size: 18, color: c.accent),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
-              'Join Listen-Along as Guest',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              l10n.sessionJoinAsGuestTitle,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
           ),
         ],
@@ -457,8 +459,8 @@ class _GuestListenAlongDialogState
                   controller: _serverCtrl,
                   keyboardType: TextInputType.url,
                   textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Server URL',
+                  decoration: InputDecoration(
+                    labelText: l10n.onboardingServerUrl,
                     hintText: 'https://music.example.com',
                     isDense: true,
                   ),
@@ -474,8 +476,8 @@ class _GuestListenAlongDialogState
                   controller: _codeCtrl,
                   textCapitalization: TextCapitalization.characters,
                   textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Join code',
+                  decoration: InputDecoration(
+                    labelText: l10n.sessionJoinCode,
                     hintText: 'K7M9P2',
                     isDense: true,
                   ),
@@ -497,8 +499,8 @@ class _GuestListenAlongDialogState
                 controller: _nameCtrl,
                 autofocus: _isOneTapMode,
                 textInputAction: TextInputAction.done,
-                decoration: const InputDecoration(
-                  labelText: 'Display name',
+                decoration: InputDecoration(
+                  labelText: l10n.sessionDisplayName,
                   hintText: 'Your name in the session',
                   isDense: true,
                 ),
@@ -506,7 +508,7 @@ class _GuestListenAlongDialogState
               ),
               const SizedBox(height: AppTokens.spaceSm),
               Text(
-                'Temporary guest session — no server account will be saved.',
+                l10n.sessionGuestNotice,
                 style: TextStyle(fontSize: 12, color: c.dim),
               ),
               if (_error != null) ...[
@@ -523,7 +525,7 @@ class _GuestListenAlongDialogState
       actions: [
         TextButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('guest-join-submit-button'),
@@ -534,7 +536,7 @@ class _GuestListenAlongDialogState
                   height: 15,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Join as Guest'),
+              : Text(l10n.sessionJoinAsGuestAction),
         ),
       ],
     );

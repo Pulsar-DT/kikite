@@ -16,6 +16,7 @@ import '../../../core/mobile/battery_optimization_service.dart';
 import '../../../core/sessions/shared_session_controller.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets.dart';
+import '../../../l10n/l10n.dart';
 import '../../player/equalizer_sheet.dart';
 import '../../shares/shares_sheet.dart';
 import '../settings_widgets.dart';
@@ -149,6 +150,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final settings = ref.watch(settingsProvider);
     final onzokuProfiles =
@@ -184,9 +186,8 @@ class PlaybackSettingsSection extends ConsumerWidget {
           ),
         ),
         SettingsControlRow(
-          title: 'ReplayGain',
-          subtitle:
-              'Normalize playback loudness using track or album gain tags',
+          title: l10n.settingsReplayGain,
+          subtitle: l10n.settingsReplayGainSubtitle,
           desktopControlWidth: 320,
           control: SegmentedButton<ReplayGainMode>(
             showSelectedIcon: false,
@@ -222,7 +223,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'ReplayGain pre-amp',
+                      l10n.settingsReplayGainPreAmp,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 14,
@@ -259,8 +260,8 @@ class PlaybackSettingsSection extends ConsumerWidget {
           ),
         SettingsToggleRow(
           icon: LucideIcons.infinity,
-          title: 'Gapless playback',
-          subtitle: 'Seamless transitions between consecutive tracks',
+          title: l10n.settingsGaplessPlayback,
+          subtitle: l10n.settingsGaplessPlaybackSubtitle,
           value: settings.gaplessEnabled,
           onChanged: (v) =>
               ref.read(settingsProvider.notifier).setGaplessEnabled(v),
@@ -274,7 +275,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Crossfade',
+                    l10n.settingsCrossfade,
                     style: TextStyle(
                       color: c.text,
                       fontSize: 14,
@@ -369,17 +370,16 @@ class PlaybackSettingsSection extends ConsumerWidget {
         ),
         SettingsToggleRow(
           icon: LucideIcons.listPlus,
-          title: 'Auto-extend queue',
-          subtitle: 'Append similar tracks when fewer than 2 songs remain',
+          title: l10n.settingsAutoExtendQueue,
+          subtitle: l10n.settingsAutoExtendQueueSubtitle,
           value: settings.autoExtendEnabled,
           onChanged: (v) =>
               ref.read(settingsProvider.notifier).setAutoExtendEnabled(v),
         ),
         SettingsToggleRow(
           icon: LucideIcons.cloudDownload,
-          title: 'Prioritize server queue',
-          subtitle:
-              'Prefer the server play queue over the local queue on launch and when returning to the app while paused',
+          title: l10n.settingsPrioritizeServerQueue,
+          subtitle: l10n.settingsPrioritizeServerQueueSubtitle,
           value: settings.prioritizeServerQueue,
           onChanged: (v) => unawaited(
             ref.read(settingsProvider.notifier).setPrioritizeServerQueue(v),
@@ -388,9 +388,8 @@ class PlaybackSettingsSection extends ConsumerWidget {
         SettingsToggleRow(
           key: const Key('settings-mini-player-swipe-down-switch'),
           icon: LucideIcons.arrowDownToLine,
-          title: 'Swipe down mini player to stop',
-          subtitle:
-              'Slide the bottom mini player downward to stop playback and clear the queue',
+          title: l10n.settingsSwipeDownMiniPlayer,
+          subtitle: l10n.settingsSwipeDownMiniPlayerSubtitle,
           value: settings.miniPlayerSwipeDownToDismiss,
           onChanged: (v) => unawaited(
             ref
@@ -400,7 +399,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
         ),
         SettingsActionRow(
           icon: LucideIcons.monitorSpeaker,
-          title: 'Device name',
+          title: l10n.settingsDeviceName,
           subtitle: settings.sessionDeviceName.isNotEmpty
               ? settings.sessionDeviceName
               : defaultSessionDeviceName(),
@@ -418,7 +417,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
         if (isMobilePlatform) ...[
           SettingsToggleRow(
             icon: LucideIcons.signal,
-            title: 'Network-adaptive quality',
+            title: l10n.settingsNetworkAdaptiveQuality,
             subtitle:
                 'Use independent mobile data quality (${settings.mobileServerTranscodeProfile?.label ?? settings.mobileAudioQuality.label}) on next track',
             value: settings.adaptiveQuality,
@@ -432,7 +431,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Mobile data quality',
+                    l10n.settingsMobileDataQuality,
                     style: TextStyle(
                       color: c.text,
                       fontSize: 14,
@@ -482,9 +481,8 @@ class PlaybackSettingsSection extends ConsumerWidget {
           SettingsToggleRow(
             key: const Key('settings-keep-screen-on-switch'),
             icon: LucideIcons.sun,
-            title: 'Keep screen on while playing',
-            subtitle:
-                'Prevent the screen from sleeping during active audio playback',
+            title: l10n.settingsKeepScreenOn,
+            subtitle: l10n.settingsKeepScreenOnSubtitle,
             value: settings.keepScreenOnWhilePlaying,
             onChanged: (v) => unawaited(
               ref
@@ -497,8 +495,8 @@ class PlaybackSettingsSection extends ConsumerWidget {
         if (isDesktopOS)
           SettingsToggleRow(
             icon: LucideIcons.coffee,
-            title: 'Prevent sleep while playing',
-            subtitle: 'Prevents system sleep during playback',
+            title: l10n.settingsPreventSleep,
+            subtitle: l10n.settingsPreventSleepSubtitle,
             value: settings.wakeLockEnabled,
             onChanged: (v) => unawaited(
               ref.read(settingsProvider.notifier).setWakeLockEnabled(v),
@@ -506,7 +504,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
           ),
         SettingsActionRow(
           icon: LucideIcons.timer,
-          title: 'Sleep timer',
+          title: l10n.playerSleepTimer,
           subtitle: switch (ref.watch(
             playbackProvider.select((s) => s.sleepTimerMode),
           )) {
@@ -567,11 +565,12 @@ class _BatteryOptimizationRowState extends State<_BatteryOptimizationRow>
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final exempt = _isExempt ?? false;
     return SettingsActionRow(
       key: const Key('settings-battery-optimization-row'),
       icon: LucideIcons.batteryCharging,
-      title: 'Disable battery optimization',
+      title: l10n.settingsDisableBatteryOptimization,
       subtitle: exempt
           ? 'Unrestricted — protected from background kills'
           : 'Optimized — tap to prevent Android from killing playback in the background',
@@ -620,9 +619,10 @@ class _AudioOutputDeviceTile extends ConsumerWidget {
           );
         }
 
+        final l10n = context.l10n;
         return SettingsControlRow(
-          title: 'Audio output device',
-          subtitle: 'Select which audio output device receives playback.',
+          title: l10n.settingsAudioOutputDevice,
+          subtitle: l10n.settingsAudioOutputDeviceSubtitle,
           desktopControlWidth: 280,
           control: DropdownButtonFormField<String>(
             key: ValueKey('audio-device-$effectiveSelected-${devices.length}'),
@@ -697,8 +697,9 @@ class _SessionDeviceNameDialogState extends State<_SessionDeviceNameDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return AlertDialog(
-      title: const Text('Device name'),
+      title: Text(l10n.settingsDeviceName),
       content: TextField(
         controller: _ctrl,
         autofocus: true,
@@ -712,11 +713,11 @@ class _SessionDeviceNameDialogState extends State<_SessionDeviceNameDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_ctrl.text),
-          child: const Text('Save'),
+          child: Text(l10n.commonSave),
         ),
       ],
     );

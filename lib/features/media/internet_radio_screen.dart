@@ -9,6 +9,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 
 /// Internet Radio screen (`/radio`) backed by `getInternetRadioStations.view`
 /// and Subsonic CRUD endpoints.
@@ -115,21 +116,26 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
     if (client == null) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: dialogCtx.colors.elevated,
-        title: const Text('Delete Radio Station'),
-        content: Text('Remove "${station.name}" from your internet radio stations?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('Cancel'),
+      builder: (dialogCtx) {
+        final l10n = dialogCtx.l10n;
+        return AlertDialog(
+          backgroundColor: dialogCtx.colors.elevated,
+          title: Text(l10n.radioDeleteStation),
+          content: Text(
+            'Remove "${station.name}" from your internet radio stations?',
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: Text(l10n.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: Text(l10n.commonDelete),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true) return;
     try {
@@ -154,6 +160,7 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= AppLayoutClass.compactMax;
     final hPad = isWide ? AppTokens.spaceXl : AppTokens.spaceMd;
@@ -174,7 +181,7 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
             children: [
               if (GoRouter.maybeOf(context)?.canPop() ?? false) ...[
                 IconButton(
-                  tooltip: 'Back',
+                  tooltip: l10n.commonBack,
                   onPressed: () => context.pop(),
                   icon: const Icon(LucideIcons.chevronLeft, size: 22),
                 ),
@@ -185,14 +192,14 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Internet Radio',
+                      l10n.radioTitle,
                       style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Stream live internet radio stations configured on your server',
+                      l10n.radioSubtitle,
                       style: TextStyle(color: c.dim, fontSize: 13),
                     ),
                   ],
@@ -201,11 +208,11 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
               FilledButton.tonalIcon(
                 onPressed: () => unawaited(_showStationDialog()),
                 icon: const Icon(LucideIcons.plus, size: 16),
-                label: const Text('Add Station'),
+                label: Text(l10n.radioAddStation),
               ),
               const SizedBox(width: 4),
               IconButton(
-                tooltip: 'Refresh stations',
+                tooltip: l10n.radioRefreshStations,
                 onPressed: _loading ? null : () => unawaited(_load()),
                 icon: const Icon(LucideIcons.refreshCw, size: 18),
               ),
@@ -237,14 +244,14 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
                   Icon(LucideIcons.radio, size: 36, color: c.dim),
                   const SizedBox(height: AppTokens.spaceMd),
                   Text(
-                    'No internet radio stations',
+                    l10n.radioNoStations,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Add a stream URL to start listening to live radio stations.',
+                    l10n.radioNoStationsHint,
                     textAlign: TextAlign.center,
                     style: TextStyle(color: c.dim, fontSize: 13),
                   ),
@@ -252,7 +259,7 @@ class _InternetRadioScreenState extends ConsumerState<InternetRadioScreen> {
                   FilledButton.icon(
                     onPressed: () => unawaited(_showStationDialog()),
                     icon: const Icon(LucideIcons.plus, size: 16),
-                    label: const Text('Add Station'),
+                    label: Text(l10n.radioAddStation),
                   ),
                 ],
               ),
@@ -315,6 +322,7 @@ class _RadioStationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return InkWell(
       onTap: onPlay,
       child: Padding(
@@ -381,7 +389,7 @@ class _RadioStationTile extends StatelessWidget {
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
-                            'LIVE',
+                            l10n.radioLiveBadge,
                             style: TextStyle(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w800,
@@ -417,7 +425,7 @@ class _RadioStationTile extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             IconButton(
-              tooltip: 'Play station',
+              tooltip: l10n.radioPlayStation,
               onPressed: onPlay,
               icon: Icon(
                 Icons.play_arrow_rounded,
@@ -426,7 +434,7 @@ class _RadioStationTile extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: 'Edit station',
+              tooltip: l10n.radioEditStation,
               onPressed: onEdit,
               icon: Icon(LucideIcons.pencil, size: 15, color: c.dim),
             ),
@@ -484,6 +492,7 @@ class _StationEditorDialogState extends State<_StationEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
       title: Text(
@@ -500,8 +509,8 @@ class _StationEditorDialogState extends State<_StationEditorDialog> {
                 TextFormField(
                   controller: _nameCtrl,
                   autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Station name',
+                  decoration: InputDecoration(
+                    labelText: l10n.radioStationName,
                     hintText: 'e.g. SomaFM Groove Salad',
                   ),
                   validator: (v) =>
@@ -510,8 +519,8 @@ class _StationEditorDialogState extends State<_StationEditorDialog> {
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _streamCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Stream URL',
+                  decoration: InputDecoration(
+                    labelText: l10n.radioStreamUrl,
                     hintText: 'https://ice1.somafm.com/groovesalad-128-mp3',
                   ),
                   validator: (v) {
@@ -528,8 +537,8 @@ class _StationEditorDialogState extends State<_StationEditorDialog> {
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _homeCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Homepage URL (optional)',
+                  decoration: InputDecoration(
+                    labelText: l10n.radioHomepageUrl,
                     hintText: 'https://somafm.com',
                   ),
                   onFieldSubmitted: (_) => _submit(),
@@ -542,11 +551,13 @@ class _StationEditorDialogState extends State<_StationEditorDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
-          child: Text(widget.existing == null ? 'Add' : 'Save'),
+          child: Text(
+            widget.existing == null ? l10n.commonAdd : l10n.commonSave,
+          ),
         ),
       ],
     );

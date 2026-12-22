@@ -16,6 +16,7 @@ import '../../core/audio/playback_controller.dart';
 import '../../core/desktop/shortcut_bindings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../l10n/l10n.dart';
 import '../media/bookmarks_screen.dart';
 import '../player/expanded_player_screen.dart';
 import '../player/player_widgets.dart';
@@ -411,6 +412,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     required DesktopRightPanelTab rightPanelTab,
     required String query,
   }) {
+    final l10n = context.l10n;
     final pb = ref.watch(
       playbackProvider.select(
         (s) => (
@@ -456,7 +458,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     return <_PaletteAction>[
       _PaletteAction(
         icon: pb.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-        title: 'Play / Pause',
+        title: l10n.palettePlayPause,
         subtitle: pb.hasTrack
             ? (pb.playing ? 'Pause active playback' : 'Resume playback')
             : 'Toggle playback',
@@ -466,7 +468,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
       _PaletteAction(
         icon: LucideIcons.skipForward,
-        title: 'Next Track',
+        title: l10n.paletteNextTrack,
         subtitle: 'Skip to the next track in queue',
         shortcutHint: 'Shift+→',
         keywords: 'skip forward song',
@@ -474,7 +476,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
       _PaletteAction(
         icon: LucideIcons.skipBack,
-        title: 'Previous Track',
+        title: l10n.palettePreviousTrack,
         subtitle: 'Return to the previous track',
         shortcutHint: 'Shift+←',
         keywords: 'back song',
@@ -482,7 +484,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
       _PaletteAction(
         icon: LucideIcons.shuffle,
-        title: 'Toggle Shuffle',
+        title: l10n.paletteToggleShuffle,
         subtitle: pb.shuffled ? 'Shuffle is currently on' : 'Shuffle the queue',
         shortcutHint: 'S',
         keywords: 'random mix order',
@@ -490,7 +492,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
       _PaletteAction(
         icon: LucideIcons.repeat,
-        title: 'Cycle Repeat Mode',
+        title: l10n.paletteCycleRepeat,
         subtitle: 'Current: ${pb.repeatMode.label}',
         shortcutHint: 'R',
         keywords: 'loop repeat one all',
@@ -499,7 +501,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       if (pb.sleepTimer.isActive)
         _PaletteAction(
           icon: LucideIcons.timerOff,
-          title: 'Cancel Sleep Timer',
+          title: l10n.paletteCancelSleepTimer,
           subtitle: 'Active: ${pb.sleepTimer.formattedRemaining}',
           keywords: 'sleep timer off stop',
           onTap: () => _runAndClose(ctrl.cancelSleepTimer),
@@ -530,7 +532,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
       _PaletteAction(
         icon: LucideIcons.slidersHorizontal,
-        title: 'Equalizer',
+        title: l10n.playerEqualizer,
         subtitle: 'Open parametric and graphic EQ presets',
         keywords: 'eq audio sound bass treble frequencies',
         onTap: () => _runAndClose(() {
@@ -574,28 +576,28 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         ),
       _PaletteAction(
         icon: LucideIcons.house,
-        title: 'Go to Home',
+        title: l10n.paletteGoHome,
         subtitle: 'Jump to your home feed',
         keywords: 'home feed dashboard',
         onTap: () => _runAndClose(() => router.go('/')),
       ),
       _PaletteAction(
         icon: LucideIcons.library,
-        title: 'Go to Library',
+        title: l10n.paletteGoLibrary,
         subtitle: 'Browse albums, tracks, genres, folders, and artists',
         keywords: 'albums artists tracks genres decades folders music',
         onTap: () => _runAndClose(() => router.go('/library')),
       ),
       _PaletteAction(
         icon: LucideIcons.listMusic,
-        title: 'Go to Playlists',
+        title: l10n.paletteGoPlaylists,
         subtitle: 'View and manage your playlists',
         keywords: 'playlists collections',
         onTap: () => _runAndClose(() => router.go('/library?tab=playlists')),
       ),
       _PaletteAction(
         icon: LucideIcons.download,
-        title: 'Go to Downloads',
+        title: l10n.paletteGoDownloads,
         subtitle: 'Offline tracks and cached albums',
         keywords: 'offline cached downloads',
         onTap: () => _runAndClose(() => router.go('/downloads')),
@@ -645,7 +647,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         ),
       _PaletteAction(
         icon: LucideIcons.chartColumn,
-        title: 'Listening Stats',
+        title: l10n.navListeningStats,
         subtitle: 'View top artists, albums, tracks, and listening recap',
         keywords: 'stats analytics recap wrapped history plays',
         onTap: () => _runAndClose(() => unawaited(router.push('/stats'))),
@@ -685,7 +687,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         ),
         _PaletteAction(
           icon: LucideIcons.bookmark,
-          title: 'Bookmarks',
+          title: l10n.paletteBookmarks,
           subtitle: 'Resume tracks from saved playback positions',
           keywords: 'bookmarks saved positions resume timestamps',
           onTap: () => _runAndClose(() => unawaited(router.push('/bookmarks'))),
@@ -716,14 +718,14 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           ),
         _PaletteAction(
           icon: LucideIcons.radio,
-          title: 'Internet Radio',
+          title: l10n.radioTitle,
           subtitle: 'Stream live internet radio stations from your server',
           keywords: 'radio stations live streams broadcast',
           onTap: () => _runAndClose(() => unawaited(router.push('/radio'))),
         ),
         _PaletteAction(
           icon: LucideIcons.podcast,
-          title: 'Podcasts',
+          title: l10n.podcastsTitle,
           subtitle: 'Browse subscribed podcast channels and episodes',
           keywords: 'podcasts episodes rss channels feeds',
           onTap: () => _runAndClose(() => unawaited(router.push('/podcasts'))),
@@ -732,7 +734,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       if (srv?.isOnzoku == true)
         _PaletteAction(
           icon: LucideIcons.server,
-          title: 'Onzoku Manager',
+          title: l10n.settingsOnzokuManager,
           subtitle: 'Manage API keys, shares, invites, and federation',
           keywords: 'onzoku manager keys shares federation',
           onTap: () => _runAndClose(() => unawaited(router.push('/onzoku'))),
@@ -755,7 +757,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
       _PaletteAction(
         icon: LucideIcons.settings,
-        title: 'Go to Settings',
+        title: l10n.paletteGoSettings,
         subtitle: 'Appearance, playback, equalizer, and desktop preferences',
         keywords: 'preferences config options',
         onTap: () => _runAndClose(() => unawaited(router.push('/settings'))),
@@ -776,7 +778,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
       _PaletteAction(
         icon: LucideIcons.palette,
-        title: 'Cycle Color Theme',
+        title: l10n.paletteCycleTheme,
         subtitle: 'Current: ${settings.themeMode.label}',
         keywords: 'theme palette color scheme',
         onTap: () => _runAndClose(() {
@@ -799,7 +801,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           ),
       _PaletteAction(
         icon: LucideIcons.layers,
-        title: 'Cycle Player Layout',
+        title: l10n.paletteCycleLayout,
         subtitle: 'Current: $currentLayoutLabel',
         keywords: 'layout player preset switch workspace',
         onTap: () => _runAndClose(() {
@@ -869,7 +871,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       ),
       _PaletteAction(
         icon: LucideIcons.keyboard,
-        title: 'Keyboard Shortcuts',
+        title: l10n.paletteKeyboardShortcuts,
         subtitle: 'View all Kikite desktop shortcuts',
         shortcutHint: '?',
         keywords: 'hotkeys keybindings help',
@@ -886,6 +888,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final query = _ctrl.text.trim();
     final router = ref.read(routerProvider);
     final rightPanelOpen = ref.watch(
@@ -969,7 +972,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         ),
                         if (query.isNotEmpty)
                           IconButton(
-                            tooltip: 'Clear',
+                            tooltip: l10n.commonClear,
                             visualDensity: VisualDensity.compact,
                             onPressed: () {
                               _ctrl.clear();
@@ -1005,6 +1008,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     required List<VoidCallback> actionsOut,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final allQuickActions = _buildQuickActions(
       context: context,
       router: router,
@@ -1160,19 +1164,19 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                     children: [
                       _PaletteQuickIconButton(
                         icon: LucideIcons.listStart,
-                        tooltip: 'Play next',
+                        tooltip: l10n.actionPlayNext,
                         flashCheck: true,
                         onPressed: () => unawaited(ctrl.playNext([track])),
                       ),
                       _PaletteQuickIconButton(
                         icon: LucideIcons.listPlus,
-                        tooltip: 'Add to queue',
+                        tooltip: l10n.actionAddToQueue,
                         flashCheck: true,
                         onPressed: () => unawaited(ctrl.addToQueue([track])),
                       ),
                       _PaletteQuickIconButton(
                         icon: LucideIcons.radio,
-                        tooltip: 'Start radio',
+                        tooltip: l10n.actionStartRadio,
                         onPressed: () => _runAndClose(
                           () => unawaited(
                             ctrl.startRadio(track, fallbackPool: res.songs),
@@ -1205,7 +1209,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         }
 
         if (res.albums.isNotEmpty) {
-          children.add(const _PaletteSectionLabel('ALBUMS'));
+          children.add(_PaletteSectionLabel(l10n.searchAlbums.toUpperCase()));
           final ctrl = ref.read(playbackControllerProvider);
           for (final album in res.albums) {
             final idx = itemIndex++;
@@ -1273,7 +1277,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                       ),
                       _PaletteQuickIconButton(
                         icon: LucideIcons.listStart,
-                        tooltip: 'Play next',
+                        tooltip: l10n.actionPlayNext,
                         flashCheck: true,
                         onPressed: () {
                           unawaited(() async {
@@ -1286,7 +1290,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                       ),
                       _PaletteQuickIconButton(
                         icon: LucideIcons.listPlus,
-                        tooltip: 'Add to queue',
+                        tooltip: l10n.actionAddToQueue,
                         flashCheck: true,
                         onPressed: () {
                           unawaited(() async {
@@ -1299,7 +1303,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                       ),
                       _PaletteQuickIconButton(
                         icon: LucideIcons.radio,
-                        tooltip: 'Start radio',
+                        tooltip: l10n.actionStartRadio,
                         onPressed: () {
                           _runAndClose(() {
                             unawaited(() async {
@@ -1340,7 +1344,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         }
 
         if (res.artists.isNotEmpty) {
-          children.add(const _PaletteSectionLabel('ARTISTS'));
+          children.add(_PaletteSectionLabel(l10n.searchArtists.toUpperCase()));
           final ctrl = ref.read(playbackControllerProvider);
           for (final artist in res.artists) {
             final idx = itemIndex++;
@@ -1385,8 +1389,8 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                   ),
                   subtitle: Text(
                     artist.albumCount > 0
-                        ? '${artist.albumCount} ${artist.albumCount == 1 ? 'album' : 'albums'}'
-                        : 'Artist',
+                        ? l10n.albumCountLabel(artist.albumCount)
+                        : l10n.librarySortArtist,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 11.5, color: c.dim),
@@ -1721,13 +1725,14 @@ class _KeyboardShortcutsDialogState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final bindings = ref.watch(
       settingsProvider.select((s) => s.shortcutBindings),
     );
     String label(ShortcutAction a) => bindings.comboFor(a).displayLabel;
 
     final playbackShortcuts = <_ShortcutRowData>[
-      _ShortcutRowData(label(ShortcutAction.playPause), 'Play / Pause'),
+      _ShortcutRowData(label(ShortcutAction.playPause), l10n.palettePlayPause),
       _ShortcutRowData(
         '${label(ShortcutAction.seekBackward)} / ${label(ShortcutAction.seekForward)}',
         'Seek -5s / +5s',
@@ -1809,7 +1814,7 @@ class _KeyboardShortcutsDialogState
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Keyboard Shortcuts',
+                            l10n.paletteKeyboardShortcuts,
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w700,

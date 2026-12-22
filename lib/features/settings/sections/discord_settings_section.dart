@@ -10,6 +10,7 @@ import '../../../core/api/subsonic_client.dart';
 import '../../../core/desktop/desktop_shortcuts.dart';
 import '../../../core/desktop/discord_rpc_service.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../l10n/l10n.dart';
 import '../desktop_settings_section.dart';
 import '../qr_code_widget.dart';
 import '../settings_widgets.dart';
@@ -68,40 +69,40 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
 
     return SettingsEditorialList(
-      subheading: 'Desktop Rich Presence (Local IPC)',
+      subheading: l10n.settingsDesktopRichPresenceHeading,
       topPadding: topPadding,
       children: [
         SettingsToggleRow(
           icon: LucideIcons.radio,
           iconColor: settings.discordRpcEnabled ? c.accent : c.dim,
-          title: 'Discord Rich Presence',
-          subtitle:
-              'Broadcast current track to the local Discord client over IPC',
+          title: l10n.settingsCategoryDiscord,
+          subtitle: l10n.settingsDiscordRpcSubtitle,
           value: settings.discordRpcEnabled,
           onChanged: (v) => unawaited(notifier.setDiscordRpcEnabled(v)),
         ),
         if (settings.discordRpcEnabled) ...[
           SettingsToggleRow(
             icon: LucideIcons.pause,
-            title: 'Show when paused',
-            subtitle: 'Keep presence visible while playback is paused',
+            title: l10n.settingsShowWhenPaused,
+            subtitle: l10n.settingsShowWhenPausedSubtitle,
             value: settings.discordShowWhenPaused,
             onChanged: (v) => unawaited(notifier.setDiscordShowWhenPaused(v)),
           ),
           SettingsToggleRow(
             icon: LucideIcons.clock,
-            title: 'Show timestamps',
-            subtitle: 'Display elapsed/remaining progress bar in Discord',
+            title: l10n.settingsShowTimestamps,
+            subtitle: l10n.settingsShowTimestampsSubtitle,
             value: settings.discordShowTimestamps,
             onChanged: (v) => unawaited(notifier.setDiscordShowTimestamps(v)),
           ),
           SettingsControlRow(
-            title: 'Discord status display',
-            subtitle: 'Choose what appears as the primary status line',
+            title: l10n.settingsDiscordStatusDisplay,
+            subtitle: l10n.settingsDiscordStatusDisplaySubtitle,
             desktopControlWidth: 240,
             control: DropdownButtonFormField<int>(
               initialValue: settings.discordDisplayType,
@@ -125,8 +126,8 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
             ),
           ),
           SettingsControlRow(
-            title: 'Activity type',
-            subtitle: 'Verb shown next to Kikite in your Discord profile',
+            title: l10n.settingsActivityType,
+            subtitle: l10n.settingsActivityTypeSubtitle,
             desktopControlWidth: 240,
             control: DropdownButtonFormField<int>(
               initialValue: settings.discordActivityType,
@@ -151,7 +152,7 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
             ),
           ),
           SettingsControlRow(
-            title: 'Cover art source',
+            title: l10n.settingsCoverArtSource,
             subtitle: switch (settings.discordImagePriority) {
               DiscordImagePriority.server =>
                 'Uses public server art first; local/LAN servers fall back to MusicBrainz + CAA.',
@@ -184,7 +185,7 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
           ),
           SettingsActionRow(
             icon: LucideIcons.keyRound,
-            title: 'Discord Client ID',
+            title: l10n.settingsDiscordClientId,
             subtitle: settings.discordClientId,
             trailing: Icon(LucideIcons.pencil, size: 15, color: c.faint),
             onTap: () => unawaited(
@@ -281,9 +282,9 @@ class _ServerDiscordPresenceSectionState
   Future<void> _editClientId(String currentId) async {
     final saved = await showDialog<String>(
       context: context,
-      builder: (_) => DiscordClientIdDialog(
+      builder: (dialogCtx) => DiscordClientIdDialog(
         initialId: currentId,
-        title: 'Discord Application / Client ID',
+        title: dialogCtx.l10n.settingsDiscordAppClientId,
       ),
     );
     if (saved != null && mounted) {
@@ -414,6 +415,7 @@ class _ServerDiscordPresenceSectionState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final srv = ref.watch(activeServerProvider);
     if (srv != null && srv.id != _loadedServerId) {
@@ -425,7 +427,7 @@ class _ServerDiscordPresenceSectionState
     final cfg = _config ?? const OnzokuDiscordPresenceConfig();
     final statusLower = cfg.status.toLowerCase();
     final (statusLabel, statusColor) = switch (statusLower) {
-      'connected' => ('Connected', c.ok),
+      'connected' => (l10n.settingsConnected, c.ok),
       'connecting' => ('Connecting...', c.warn),
       'idle' => ('Idle — waiting for playback', c.dim),
       'auth_failed' => ('Token rejected', c.err),
@@ -437,7 +439,7 @@ class _ServerDiscordPresenceSectionState
     final controlsDisabled = _loading || _saving;
 
     return SettingsEditorialList(
-      subheading: 'Server-side Discord Presence (All Devices)',
+      subheading: l10n.settingsServerDiscordHeading,
       topPadding: 12,
       children: [
         Padding(
@@ -515,7 +517,7 @@ class _ServerDiscordPresenceSectionState
                   const SizedBox(width: 8),
                   IconButton(
                     key: const Key('settings-server-discord-refresh-button'),
-                    tooltip: 'Refresh',
+                    tooltip: l10n.commonRefresh,
                     visualDensity: VisualDensity.compact,
                     onPressed: controlsDisabled
                         ? null
@@ -551,9 +553,8 @@ class _ServerDiscordPresenceSectionState
           key: const Key('settings-server-discord-enabled-switch'),
           icon: LucideIcons.radio,
           iconColor: cfg.enabled ? c.accent : c.dim,
-          title: 'Enable server-side Discord Presence',
-          subtitle:
-              'Updates your Discord status from Web, Mobile, and Desktop via Onzoku',
+          title: l10n.settingsEnableServerDiscord,
+          subtitle: l10n.settingsEnableServerDiscordSubtitle,
           value: cfg.enabled,
           onChanged: controlsDisabled
               ? null
@@ -592,7 +593,7 @@ class _ServerDiscordPresenceSectionState
                             ? null
                             : () => unawaited(_removeToken()),
                         icon: const Icon(LucideIcons.trash2, size: 14),
-                        label: const Text('Disconnect'),
+                        label: Text(l10n.commonDisconnect),
                       ),
                   ],
                 ),
@@ -639,7 +640,7 @@ class _ServerDiscordPresenceSectionState
                     const SizedBox(width: 8),
                     FilledButton.tonal(
                       onPressed: _saving ? null : _saveManualToken,
-                      child: const Text('Save'),
+                      child: Text(l10n.commonSave),
                     ),
                   ],
                 ),
@@ -729,8 +730,8 @@ class _ServerDiscordPresenceSectionState
           ),
           SettingsToggleRow(
             icon: LucideIcons.pause,
-            title: 'Show when paused',
-            subtitle: 'Keep presence visible while playback is paused',
+            title: l10n.settingsShowWhenPaused,
+            subtitle: l10n.settingsShowWhenPausedSubtitle,
             value: cfg.showWhenPaused,
             onChanged: controlsDisabled
                 ? null
@@ -738,16 +739,16 @@ class _ServerDiscordPresenceSectionState
           ),
           SettingsToggleRow(
             icon: LucideIcons.clock,
-            title: 'Show timestamps',
-            subtitle: 'Display elapsed/remaining progress bar in Discord',
+            title: l10n.settingsShowTimestamps,
+            subtitle: l10n.settingsShowTimestampsSubtitle,
             value: cfg.showTimestamps,
             onChanged: controlsDisabled
                 ? null
                 : (v) => unawaited(_update(showTimestamps: v)),
           ),
           SettingsControlRow(
-            title: 'Status display text',
-            subtitle: 'Choose what appears as the primary status line',
+            title: l10n.settingsStatusDisplayText,
+            subtitle: l10n.settingsDiscordStatusDisplaySubtitle,
             desktopControlWidth: 240,
             control: DropdownButtonFormField<int>(
               initialValue: const [0, 1, 2].contains(cfg.displayType)
@@ -775,8 +776,8 @@ class _ServerDiscordPresenceSectionState
             ),
           ),
           SettingsControlRow(
-            title: 'Activity type',
-            subtitle: 'Verb shown next to Kikite in your Discord profile',
+            title: l10n.settingsActivityType,
+            subtitle: l10n.settingsActivityTypeSubtitle,
             desktopControlWidth: 240,
             control: DropdownButtonFormField<int>(
               initialValue: const [0, 2, 3, 5].contains(cfg.activityType)
@@ -805,7 +806,7 @@ class _ServerDiscordPresenceSectionState
             ),
           ),
           SettingsControlRow(
-            title: 'Cover art source',
+            title: l10n.settingsCoverArtSource,
             subtitle: switch (imagePriority) {
               DiscordImagePriority.server =>
                 'Uses public server art first; falls back to MusicBrainz + CAA.',
@@ -840,7 +841,7 @@ class _ServerDiscordPresenceSectionState
           ),
           SettingsActionRow(
             icon: LucideIcons.keyRound,
-            title: 'Discord Application / Client ID',
+            title: l10n.settingsDiscordAppClientId,
             subtitle: cfg.effectiveClientId,
             trailing: Icon(LucideIcons.pencil, size: 15, color: c.faint),
             onTap: controlsDisabled
@@ -1108,7 +1109,7 @@ class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
           ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(_completed),
-          child: Text(isCompleted ? 'Done' : 'Cancel'),
+          child: Text(isCompleted ? context.l10n.commonDone : context.l10n.commonCancel),
         ),
       ],
     );

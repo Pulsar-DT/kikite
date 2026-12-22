@@ -8,6 +8,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 import 'playlist_dialogs.dart';
 
 enum _RuleFieldKind { text, number, boolean, playlist }
@@ -625,9 +626,33 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
     );
   }
 
+  String _sortOptionLabel(
+    AppLocalizations l10n,
+    String key,
+    String fallback,
+  ) => switch (key) {
+    'recently_added' => l10n.homeRecentlyAdded,
+    'most_played' => l10n.homeMostPlayed,
+    'recently_played' => l10n.homeRecentlyPlayed,
+    _ => fallback,
+  };
+
+  String _ruleFieldLabel(AppLocalizations l10n, _RuleFieldSpec spec) =>
+      switch (spec.key) {
+        'genre' => l10n.tagEditorGenre,
+        'artist' => l10n.librarySortArtist,
+        'album' => l10n.librarySortAlbum,
+        'title' => l10n.librarySortTitle,
+        'year' => l10n.librarySortYear,
+        'playCount' => l10n.trackInfoPlayCount,
+        'bpm' => l10n.trackInfoBpm,
+        _ => spec.label,
+      };
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final regularPlaylists = ref
         .watch(playlistsProvider)
         .asData
@@ -666,7 +691,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                     child: Row(
                       children: [
                         Text(
-                          'Templates:',
+                          l10n.smartPlaylistTemplates,
                           style: TextStyle(
                             color: c.dim,
                             fontSize: 12,
@@ -705,8 +730,8 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
               const SizedBox(height: AppTokens.spaceSm),
               TextField(
                 controller: _commentCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Description (optional)',
+                decoration: InputDecoration(
+                  labelText: l10n.playlistDescriptionOptional,
                 ),
               ),
               const SizedBox(height: AppTokens.spaceMd),
@@ -720,9 +745,9 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
               LayoutBuilder(
                 builder: (context, constraints) {
                   final sortField = InputDecorator(
-                    decoration: const InputDecoration(
-                      labelText: 'Sort by',
-                      contentPadding: EdgeInsets.symmetric(
+                    decoration: InputDecoration(
+                      labelText: l10n.librarySortBy,
+                      contentPadding: const EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 4,
                       ),
@@ -737,7 +762,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                             DropdownMenuItem(
                               value: e.key,
                               child: Text(
-                                e.value,
+                                _sortOptionLabel(l10n, e.key, e.value),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -755,7 +780,9 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                     controller: _maxItemsCtrl,
                     keyboardType: TextInputType.number,
                     onChanged: (_) => _schedulePreview(),
-                    decoration: const InputDecoration(labelText: 'Max items'),
+                    decoration: InputDecoration(
+                      labelText: l10n.smartPlaylistMaxItems,
+                    ),
                   );
                   if (constraints.maxWidth < 360) {
                     return Column(
@@ -779,7 +806,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
               const SizedBox(height: AppTokens.spaceSm),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Public playlist'),
+                title: Text(l10n.playlistPublic),
                 value: _isPublic,
                 onChanged: (v) => setState(() => _isPublic = v),
               ),
@@ -798,11 +825,13 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
-          child: Text(widget.existing == null ? 'Create' : 'Save'),
+          child: Text(
+            widget.existing == null ? l10n.commonCreate : l10n.commonSave,
+          ),
         ),
       ],
     );
@@ -877,6 +906,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
     VoidCallback? onRemoveGroup,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final isRoot = depth == 0;
     final canRemoveRow =
         !isRoot || group.rows.length > 1 || group.groups.isNotEmpty;
@@ -902,7 +932,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                     ),
                   ),
                   ChoiceChip(
-                    label: const Text('All (AND)'),
+                    label: Text(l10n.smartPlaylistAllAnd),
                     visualDensity: VisualDensity.compact,
                     selected: group.match == 'all',
                     onSelected: (_) {
@@ -911,7 +941,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                     },
                   ),
                   ChoiceChip(
-                    label: const Text('Any (OR)'),
+                    label: Text(l10n.smartPlaylistAnyOr),
                     visualDensity: VisualDensity.compact,
                     selected: group.match == 'any',
                     onSelected: (_) {
@@ -959,13 +989,13 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
             TextButton.icon(
               onPressed: () => _addRow(group),
               icon: const Icon(LucideIcons.plus, size: 15),
-              label: const Text('Add rule'),
+              label: Text(l10n.smartPlaylistAddRule),
             ),
             if (depth < _maxUiGroupDepth)
               TextButton.icon(
                 onPressed: () => _addNestedGroup(group),
                 icon: const Icon(LucideIcons.folderPlus, size: 15),
-                label: const Text('Add rule group'),
+                label: Text(l10n.smartPlaylistAddGroup),
               ),
           ],
         ),
@@ -994,6 +1024,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
     required bool canRemove,
   }) {
     final c = context.colors;
+    final l10n = context.l10n;
     final row = group.rows[index];
     final spec = _specForField(row.field);
     final ops = _opsForField(row.field);
@@ -1023,9 +1054,9 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
             valueWidget = SizedBox(
               width: narrow ? valWidth : 112,
               child: InputDecorator(
-                decoration: const InputDecoration(
-                  labelText: 'Value',
-                  contentPadding: EdgeInsets.symmetric(
+                decoration: InputDecoration(
+                  labelText: l10n.smartPlaylistValue,
+                  contentPadding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 4,
                   ),
@@ -1035,9 +1066,15 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                     value: row.boolValue,
                     isDense: true,
                     isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(value: true, child: Text('Yes')),
-                      DropdownMenuItem(value: false, child: Text('No')),
+                    items: [
+                      DropdownMenuItem(
+                        value: true,
+                        child: Text(l10n.smartPlaylistYes),
+                      ),
+                      DropdownMenuItem(
+                        value: false,
+                        child: Text(l10n.smartPlaylistNo),
+                      ),
                     ],
                     onChanged: (val) {
                       if (val != null) {
@@ -1099,7 +1136,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                     : TextInputType.text,
                 onChanged: (_) => _schedulePreview(),
                 decoration: InputDecoration(
-                  labelText: 'Value',
+                  labelText: l10n.smartPlaylistValue,
                   hintText: spec.hint,
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(
@@ -1119,9 +1156,9 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
               SizedBox(
                 width: fieldWidth,
                 child: InputDecorator(
-                  decoration: const InputDecoration(
-                    labelText: 'Field',
-                    contentPadding: EdgeInsets.symmetric(
+                  decoration: InputDecoration(
+                    labelText: l10n.smartPlaylistField,
+                    contentPadding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 4,
                     ),
@@ -1136,7 +1173,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
                           DropdownMenuItem(
                             value: f.key,
                             child: Text(
-                              f.label,
+                              _ruleFieldLabel(l10n, f),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -1168,9 +1205,9 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
               SizedBox(
                 width: opWidth,
                 child: InputDecorator(
-                  decoration: const InputDecoration(
-                    labelText: 'Operator',
-                    contentPadding: EdgeInsets.symmetric(
+                  decoration: InputDecoration(
+                    labelText: l10n.smartPlaylistOperator,
+                    contentPadding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 4,
                     ),

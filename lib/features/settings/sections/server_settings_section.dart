@@ -14,6 +14,7 @@ import '../../../core/routing/deep_link.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets.dart';
 import '../../../core/web/web_settings.dart';
+import '../../../l10n/l10n.dart';
 import '../../shares/shares_sheet.dart';
 import '../../upload/upload_sheet.dart';
 import '../settings_widgets.dart';
@@ -90,7 +91,7 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
             appBar: AppBar(
               backgroundColor: ctx.colors.bg,
               surfaceTintColor: Colors.transparent,
-              title: const Text('Local Music'),
+              title: Text(ctx.l10n.settingsCategoryLocalLibrary),
             ),
             body: const SettingsLayoutScope(
               isDesktop: false,
@@ -108,6 +109,7 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final srvState = ref.watch(serversProvider);
     final srv = srvState.activeServer;
 
@@ -167,8 +169,8 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
                                   ? (scanProgress.totalFiles > 0
                                         ? 'Scanning… ${scanProgress.processedFiles} / ${scanProgress.totalFiles}'
                                         : 'Scanning local folders…')
-                                  : '${localIdx.trackCount} ${localIdx.trackCount == 1 ? 'track' : 'tracks'} · '
-                                        '${localIdx.enabledFolderCount} ${localIdx.enabledFolderCount == 1 ? 'folder' : 'folders'}',
+                                  : '${l10n.trackCountLabel(localIdx.trackCount)} · '
+                                        '${l10n.folderCountLabel(localIdx.enabledFolderCount)}',
                               style: TextStyle(color: c.dim, fontSize: 12.5),
                             ),
                           ],
@@ -210,7 +212,7 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
                         OutlinedButton.icon(
                           onPressed: () => _openLocalLibraryManager(context),
                           icon: const Icon(LucideIcons.folderOpen, size: 15),
-                          label: const Text('Local Music Folders'),
+                          label: Text(l10n.settingsLocalFoldersManageTitle),
                         ),
                       if (!locked)
                         OutlinedButton.icon(
@@ -229,17 +231,15 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
               if (!kIsWeb)
                 SettingsActionRow(
                   icon: LucideIcons.folderOpen,
-                  title: 'Manage local music folders',
-                  subtitle:
-                      'Add, enable, rescan, or remove folders on this device',
+                  title: l10n.settingsManageLocalFolders,
+                  subtitle: l10n.settingsManageLocalFoldersSubtitle,
                   onTap: () => _openLocalLibraryManager(context),
                 ),
               if (!locked)
                 SettingsActionRow(
                   icon: LucideIcons.server,
-                  title: 'Connect a remote server',
-                  subtitle:
-                      'Switch servers or add Onzoku / OpenSubsonic server',
+                  title: l10n.settingsConnectRemoteServer,
+                  subtitle: l10n.settingsConnectRemoteServerSubtitle,
                   onTap: () => context.push('/auth'),
                 ),
             ],
@@ -255,7 +255,7 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
             isOnzoku: srv?.isOnzoku == true,
             size: 18,
           ),
-          title: srv?.name ?? 'No server connected',
+          title: srv?.name ?? l10n.settingsNoServerConnected,
           subtitle: srv == null
               ? 'Add Onzoku or an OpenSubsonic server'
               : '${srv.baseUrl} · ${srv.serverType} ${srv.serverVersion}',
@@ -271,10 +271,10 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
         if (srv != null)
           SettingsActionRow(
             icon: LucideIcons.userCog,
-            title: 'Account',
+            title: l10n.settingsAccount,
             subtitle: srv.username.isNotEmpty
-                ? '${srv.username} · Manage account & password'
-                : 'Manage account & password',
+                ? '${srv.username} · ${l10n.settingsAccountSubtitle}'
+                : l10n.settingsAccountSubtitle,
             onTap: () => unawaited(
               showDialog<void>(
                 context: context,
@@ -285,12 +285,12 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
         if (srv != null)
           SettingsActionRow(
             icon: LucideIcons.scanSearch,
-            title: 'Library scan status',
+            title: l10n.settingsLibraryScanStatus,
             subtitle: srvState.scanStatus == null
                 ? 'Scan status unavailable'
                 : (srvState.scanStatus!.scanning
                       ? 'Scanning… ${srvState.scanStatus!.count} tracks indexed'
-                      : '${srvState.scanStatus!.count} tracks · ${srvState.scanStatus!.folderCount} folders${srvState.scanStatus!.lastScan.isNotEmpty ? ' · last ${srvState.scanStatus!.lastScan.split('T').first}' : ''}'),
+                      : '${l10n.trackCountLabel(srvState.scanStatus!.count)} · ${l10n.folderCountLabel(srvState.scanStatus!.folderCount)}${srvState.scanStatus!.lastScan.isNotEmpty ? ' · last ${srvState.scanStatus!.lastScan.split('T').first}' : ''}'),
             showChevron: false,
             trailing: srv.isAdmin
                 ? OutlinedButton(
@@ -327,23 +327,23 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
             (ref.watch(uploadSupportedProvider).asData?.value ?? false))
           SettingsActionRow(
             icon: LucideIcons.upload,
-            title: 'Upload music',
-            subtitle: 'Send audio files or archives via upload.view',
+            title: l10n.settingsUploadMusic,
+            subtitle: l10n.settingsUploadMusicSubtitle,
             onTap: () => showUploadDialog(context, ref),
           ),
         if (srv != null)
           SettingsActionRow(
             icon: LucideIcons.share2,
-            title: 'Manage shares',
-            subtitle: 'View, copy, or revoke your shared media links',
+            title: l10n.settingsManageShares,
+            subtitle: l10n.settingsManageSharesSubtitle,
             onTap: () => showSharesManagerDialog(context, ref),
           ),
         if (srv != null && srv.isOnzoku)
           SettingsActionRow(
             key: const Key('settings-server-api-keys'),
             icon: LucideIcons.keyRound,
-            title: 'API keys',
-            subtitle: 'Generate and revoke personal API keys for your account',
+            title: l10n.settingsApiKeys,
+            subtitle: l10n.settingsApiKeysSubtitle,
             onTap: () => unawaited(
               showDialog<void>(
                 context: context,
@@ -355,9 +355,8 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
           SettingsActionRow(
             key: const Key('settings-server-pair-device'),
             icon: LucideIcons.tv,
-            title: 'Pair a TV / Device',
-            subtitle:
-                'Approve a 6-character pairing code shown on another screen',
+            title: l10n.settingsPairTvDevice,
+            subtitle: l10n.settingsPairTvDeviceSubtitle,
             onTap: () => unawaited(
               showDialog<void>(
                 context: context,
@@ -369,9 +368,8 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
           SettingsActionRow(
             icon: LucideIcons.externalLink,
             iconColor: c.accent,
-            title: 'Open in Kikite App',
-            subtitle:
-                'Sign in to ${srv.name} in the installed desktop or mobile app',
+            title: l10n.settingsOpenInKikiteApp,
+            subtitle: l10n.settingsOpenInKikiteAppSubtitle,
             trailing: _openingInApp
                 ? const SizedBox(
                     width: 16,
@@ -385,16 +383,15 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
           SettingsActionRow(
             icon: LucideIcons.shield,
             iconColor: c.accent,
-            title: 'Server admin',
-            subtitle:
-                'Overview, scan, users, keys, sonic, transcode & logs',
+            title: l10n.settingsServerAdmin,
+            subtitle: l10n.settingsServerAdminSubtitle,
             onTap: () => context.push('/admin'),
           ),
         if (srv != null)
           SettingsActionRow(
             icon: LucideIcons.logOut,
             iconColor: c.err,
-            title: 'Sign out',
+            title: l10n.commonSignOut,
             titleColor: c.err,
             subtitle: srv.username.isNotEmpty
                 ? 'Signed in as ${srv.username}'
@@ -412,7 +409,7 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.of(dialogCtx).pop(false),
-                      child: const Text('Cancel'),
+                      child: Text(dialogCtx.l10n.commonCancel),
                     ),
                     FilledButton(
                       style: FilledButton.styleFrom(
@@ -420,7 +417,7 @@ class _ServerSettingsSectionState extends ConsumerState<ServerSettingsSection> {
                         foregroundColor: Colors.white,
                       ),
                       onPressed: () => Navigator.of(dialogCtx).pop(true),
-                      child: const Text('Sign out'),
+                      child: Text(dialogCtx.l10n.commonSignOut),
                     ),
                   ],
                 ),
@@ -651,6 +648,7 @@ class _AccountManagementDialogState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
       title: Text(_isOnzoku ? 'Manage account' : 'Change password'),
@@ -669,7 +667,9 @@ class _AccountManagementDialogState
                     TextField(
                       controller: _userCtrl,
                       enabled: _isOnzoku && !_saving,
-                      decoration: const InputDecoration(labelText: 'Username'),
+                      decoration: InputDecoration(
+                        labelText: l10n.onboardingUsername,
+                      ),
                     ),
                     if (_isOnzoku) ...[
                       const SizedBox(height: 10),
@@ -735,7 +735,7 @@ class _AccountManagementDialogState
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: (_loading || _saving) ? null : () => unawaited(_save()),
@@ -745,7 +745,7 @@ class _AccountManagementDialogState
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Save'),
+              : Text(l10n.commonSave),
         ),
       ],
     );
@@ -877,6 +877,7 @@ class _PersonalApiKeysDialogState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
 
     return AlertDialog(
       backgroundColor: c.elevated,
@@ -941,7 +942,7 @@ class _PersonalApiKeysDialogState
                               ),
                             ),
                             IconButton(
-                              tooltip: 'Copy',
+                              tooltip: l10n.commonCopy,
                               onPressed: () => Clipboard.setData(
                                 ClipboardData(text: _createdKey!),
                               ),
@@ -1033,7 +1034,7 @@ class _PersonalApiKeysDialogState
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+          child: Text(l10n.commonClose),
         ),
       ],
     );
@@ -1098,10 +1099,11 @@ class _PairDeviceDialogState extends ConsumerState<_PairDeviceDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
 
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: const Text('Pair a TV / Device'),
+      title: Text(l10n.settingsPairTvDevice),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -1146,7 +1148,7 @@ class _PairDeviceDialogState extends ConsumerState<_PairDeviceDialog> {
       actions: [
         TextButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('pair-device-submit'),

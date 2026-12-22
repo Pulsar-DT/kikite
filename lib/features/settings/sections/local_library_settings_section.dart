@@ -14,6 +14,7 @@ import '../../../core/downloads/download_folder_service.dart';
 import '../../../core/local_library/local_library_client.dart';
 import '../../../core/persistence/app_database.dart' show LocalFolder;
 import '../../../core/theme/tokens.dart';
+import '../../../l10n/l10n.dart';
 import '../../playlists/playlist_dialogs.dart' show invalidatePlaylistCaches;
 import '../settings_widgets.dart';
 
@@ -194,7 +195,7 @@ class _LocalLibrarySettingsSectionState
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('Cancel'),
+            child: Text(dialogCtx.l10n.commonCancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -202,7 +203,7 @@ class _LocalLibrarySettingsSectionState
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Remove'),
+            child: Text(dialogCtx.l10n.commonRemove),
           ),
         ],
       ),
@@ -219,6 +220,7 @@ class _LocalLibrarySettingsSectionState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final index = ref.watch(localLibraryIndexProvider);
     final scanProgress = ref.watch(localLibraryScanProgressProvider);
@@ -269,7 +271,7 @@ class _LocalLibrarySettingsSectionState
                             children: [
                               Flexible(
                                 child: Text(
-                                  'Local Music Library',
+                                  l10n.settingsCategoryLocalLibrary,
                                   style: TextStyle(
                                     color: c.text,
                                     fontSize: 15,
@@ -302,8 +304,8 @@ class _LocalLibrarySettingsSectionState
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${index.trackCount} ${index.trackCount == 1 ? 'track' : 'tracks'} · '
-                            '${index.enabledFolderCount} ${index.enabledFolderCount == 1 ? 'folder' : 'folders'} enabled'
+                            '${l10n.trackCountLabel(index.trackCount)} · '
+                            '${l10n.folderCountLabel(index.enabledFolderCount)} enabled'
                             '${index.folderCount > index.enabledFolderCount ? ' (${index.folderCount} total)' : ''}',
                             style: TextStyle(color: c.dim, fontSize: 12.5),
                           ),
@@ -388,7 +390,7 @@ class _LocalLibrarySettingsSectionState
                           ? null
                           : () => unawaited(_pickAndAddFolder()),
                       icon: const Icon(LucideIcons.folderPlus, size: 15),
-                      label: const Text('Add Folder'),
+                      label: Text(l10n.onboardingAddFolder),
                     ),
                     OutlinedButton.icon(
                       key: const Key('local-library-rescan-button'),
@@ -420,7 +422,7 @@ class _LocalLibrarySettingsSectionState
                             ? null
                             : () => unawaited(_importM3uPlaylist()),
                         icon: const Icon(LucideIcons.upload, size: 15),
-                        label: const Text('Import M3U Playlist'),
+                        label: Text(l10n.settingsImportM3u),
                       ),
                   ],
                 ),
@@ -537,7 +539,7 @@ class _LocalLibrarySettingsSectionState
             ),
           ),
         SettingsEditorialList(
-          subheading: 'Music folders',
+          subheading: l10n.settingsMusicFolders,
           topPadding: 8,
           children: [
             if (index.folders.isEmpty)
@@ -547,7 +549,7 @@ class _LocalLibrarySettingsSectionState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'No local folders configured',
+                      l10n.settingsNoFoldersAdded,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 14,
@@ -597,6 +599,7 @@ class _LocalFolderRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
 
     return Padding(
@@ -633,7 +636,7 @@ class _LocalFolderRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${folder.trackCount} ${folder.trackCount == 1 ? 'track' : 'tracks'} · ${_formatLastScanned(folder.lastScannedAt)}',
+                  '${l10n.trackCountLabel(folder.trackCount)} · ${_formatLastScanned(folder.lastScannedAt)}',
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
               ],
@@ -642,7 +645,7 @@ class _LocalFolderRow extends StatelessWidget {
           const SizedBox(width: 8),
           Switch(value: folder.enabled, onChanged: onToggleEnabled),
           IconButton(
-            tooltip: 'Rescan folder',
+            tooltip: l10n.settingsRescanFolder,
             visualDensity: VisualDensity.compact,
             onPressed: scanning || !folder.enabled ? null : onRescan,
             icon: Icon(
@@ -652,7 +655,7 @@ class _LocalFolderRow extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: 'Remove folder',
+            tooltip: l10n.settingsRemoveFolder,
             visualDensity: VisualDensity.compact,
             onPressed: onDelete,
             icon: Icon(LucideIcons.trash2, size: 16, color: c.err),

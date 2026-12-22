@@ -1,3 +1,5 @@
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'generated/app_localizations.dart';
@@ -121,6 +123,22 @@ Locale resolveKikiteLocale(
     }
   }
   return const Locale('en');
+}
+
+/// Returns the native label for the operating system's resolved Kikite locale
+/// (e.g. `'English'`, `'简体中文'`, `'日本語'`), independent of any manual in-app
+/// override, so the "System default (...)" option always reflects the true OS
+/// language.
+String systemResolvedLocaleNativeLabel() {
+  final osLocale = resolveKikiteLocale(
+    PlatformDispatcher.instance.locales,
+    AppLocalizations.supportedLocales,
+  );
+  final code = canonicalAppLocaleCode(osLocale.toString());
+  for (final opt in kSupportedAppLocales) {
+    if (opt.code == code) return opt.nativeLabel;
+  }
+  return kSupportedAppLocales.first.nativeLabel;
 }
 
 final AppLocalizations _fallbackEn = AppLocalizationsEn();

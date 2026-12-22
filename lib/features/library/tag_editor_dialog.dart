@@ -10,6 +10,7 @@ import '../../app/providers.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 
 /// Invalidates library, home, search, and detail caches after a tag mutation.
 void invalidateTagCaches(
@@ -107,7 +108,7 @@ void _showBeetsQueuedSnackBar(BuildContext context, int count) {
       ),
       action: router != null
           ? SnackBarAction(
-              label: 'Open Tagging',
+              label: context.l10n.tagEditorOpenTagging,
               onPressed: () => unawaited(router.push('/onzoku?tab=tagging')),
             )
           : null,
@@ -338,7 +339,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
     final c = context.colors;
     final busy = _saving || _enqueueing;
     final heading = (widget.initialTitle?.isNotEmpty == true)
-        ? 'Edit tags — ${widget.initialTitle}'
+        ? '${context.l10n.actionEditTags} — ${widget.initialTitle}'
         : 'Edit song tags';
 
     return AlertDialog(
@@ -386,16 +387,16 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                     TextField(
                       controller: _titleCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Title',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.librarySortTitle,
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
                     TextField(
                       controller: _artistCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Artist(s)',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.tagEditorArtists,
                         helperText: 'Separate multiple artists with ;',
                       ),
                     ),
@@ -403,16 +404,16 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                     TextField(
                       controller: _albumCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Album',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.librarySortAlbum,
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
                     TextField(
                       controller: _albumArtistCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Album Artist(s)',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.tagEditorAlbumArtists,
                         helperText: 'Separate multiple artists with ;',
                       ),
                     ),
@@ -424,8 +425,8 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                           child: TextField(
                             controller: _genreCtrl,
                             enabled: !busy,
-                            decoration: const InputDecoration(
-                              labelText: 'Genre',
+                            decoration: InputDecoration(
+                              labelText: context.l10n.tagEditorGenre,
                             ),
                           ),
                         ),
@@ -438,8 +439,8 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
                             ],
-                            decoration: const InputDecoration(
-                              labelText: 'Year',
+                            decoration: InputDecoration(
+                              labelText: context.l10n.trackInfoYear,
                             ),
                           ),
                         ),
@@ -456,8 +457,8 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
                             ],
-                            decoration: const InputDecoration(
-                              labelText: 'Track',
+                            decoration: InputDecoration(
+                              labelText: context.l10n.tagEditorTrack,
                             ),
                           ),
                         ),
@@ -470,8 +471,8 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
                             ],
-                            decoration: const InputDecoration(
-                              labelText: 'Track Total',
+                            decoration: InputDecoration(
+                              labelText: context.l10n.tagEditorTrackTotal,
                             ),
                           ),
                         ),
@@ -484,8 +485,8 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
                             ],
-                            decoration: const InputDecoration(
-                              labelText: 'Disc',
+                            decoration: InputDecoration(
+                              labelText: context.l10n.tagEditorDisc,
                             ),
                           ),
                         ),
@@ -498,8 +499,8 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
                             ],
-                            decoration: const InputDecoration(
-                              labelText: 'Disc Total',
+                            decoration: InputDecoration(
+                              labelText: context.l10n.tagEditorDiscTotal,
                             ),
                           ),
                         ),
@@ -509,8 +510,8 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                     TextField(
                       controller: _labelCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Label',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.tagEditorLabel,
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
@@ -519,8 +520,8 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                       enabled: !busy,
                       minLines: 2,
                       maxLines: 4,
-                      decoration: const InputDecoration(
-                        labelText: 'Comment',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.trackInfoComment,
                       ),
                     ),
                   ],
@@ -538,11 +539,11 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(LucideIcons.sparkles, size: 15),
-            label: const Text('Auto-tag with Beets'),
+            label: Text(context.l10n.tagEditorAutoTagBeets),
           ),
         TextButton(
           onPressed: busy ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.l10n.commonCancel),
         ),
         FilledButton(
           onPressed: (_loading || _loadError != null || busy) ? null : _save,
@@ -552,7 +553,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Save'),
+              : Text(context.l10n.commonSave),
         ),
       ],
     );
@@ -806,7 +807,7 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      '$trackCount ${trackCount == 1 ? 'track' : 'tracks'} · '
+                      '${context.l10n.trackCountLabel(trackCount)} · '
                       'Only modified fields are written to all tracks in this album',
                       style: TextStyle(color: c.dim, fontSize: 12.5),
                     ),
@@ -818,16 +819,16 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                     TextField(
                       controller: _albumCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Album Title',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.tagEditorAlbumTitle,
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
                     TextField(
                       controller: _albumArtistCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Album Artist(s)',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.tagEditorAlbumArtists,
                         helperText: 'Separate multiple artists with ;',
                       ),
                     ),
@@ -848,8 +849,8 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                           child: TextField(
                             controller: _genreCtrl,
                             enabled: !busy,
-                            decoration: const InputDecoration(
-                              labelText: 'Genre',
+                            decoration: InputDecoration(
+                              labelText: context.l10n.tagEditorGenre,
                             ),
                           ),
                         ),
@@ -862,8 +863,8 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
                             ],
-                            decoration: const InputDecoration(
-                              labelText: 'Year',
+                            decoration: InputDecoration(
+                              labelText: context.l10n.trackInfoYear,
                             ),
                           ),
                         ),
@@ -873,8 +874,8 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                     TextField(
                       controller: _labelCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Label',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.tagEditorLabel,
                       ),
                     ),
                   ],
@@ -892,11 +893,11 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(LucideIcons.sparkles, size: 15),
-            label: const Text('Auto-tag Album with Beets'),
+            label: Text(context.l10n.tagEditorAutoTagAlbumBeets),
           ),
         TextButton(
           onPressed: busy ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.l10n.commonCancel),
         ),
         FilledButton(
           onPressed: (_loading || _loadError != null || busy) ? null : _save,
@@ -906,7 +907,7 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Save'),
+              : Text(context.l10n.commonSave),
         ),
       ],
     );
@@ -1108,8 +1109,8 @@ class _ArtistTagEditorDialogState
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      '$albumCount ${albumCount == 1 ? 'album' : 'albums'} · '
-                      '$songCount ${songCount == 1 ? 'track' : 'tracks'}',
+                      '${context.l10n.albumCountLabel(albumCount)} · '
+                      '${context.l10n.trackCountLabel(songCount)}',
                       style: TextStyle(color: c.dim, fontSize: 12.5),
                     ),
                     const SizedBox(height: AppTokens.spaceMd),
@@ -1120,8 +1121,8 @@ class _ArtistTagEditorDialogState
                     TextField(
                       controller: _nameCtrl,
                       enabled: !busy,
-                      decoration: const InputDecoration(
-                        labelText: 'New Artist Name',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.tagEditorNewArtistName,
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
@@ -1163,11 +1164,11 @@ class _ArtistTagEditorDialogState
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(LucideIcons.sparkles, size: 15),
-            label: const Text('Auto-tag Artist with Beets'),
+            label: Text(context.l10n.tagEditorAutoTagArtistBeets),
           ),
         TextButton(
           onPressed: busy ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(context.l10n.commonCancel),
         ),
         FilledButton(
           onPressed: (_loading || _loadError != null || busy) ? null : _save,
@@ -1177,7 +1178,7 @@ class _ArtistTagEditorDialogState
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Save'),
+              : Text(context.l10n.commonSave),
         ),
       ],
     );
@@ -1209,7 +1210,7 @@ class _DialogLoadError extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: onRetry,
             icon: const Icon(LucideIcons.refreshCw, size: 15),
-            label: const Text('Retry'),
+            label: Text(context.l10n.commonRetry),
           ),
         ],
       ),

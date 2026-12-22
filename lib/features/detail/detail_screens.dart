@@ -24,6 +24,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../core/utils/formatters.dart';
+import '../../l10n/l10n.dart';
 import '../../shared/bulk_track_selection.dart';
 import '../../shared/widgets/star_rating.dart';
 import '../library/tag_editor_dialog.dart';
@@ -166,7 +167,7 @@ Future<bool> _confirmRemoveContainerDownload(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(false),
-          child: const Text('Cancel'),
+          child: Text(ctx.l10n.commonCancel),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
@@ -174,7 +175,7 @@ Future<bool> _confirmRemoveContainerDownload(
             foregroundColor: AppAccent.onAccentFor(c.err),
           ),
           onPressed: () => Navigator.of(ctx).pop(true),
-          child: const Text('Remove'),
+          child: Text(ctx.l10n.commonRemove),
         ),
       ],
     ),
@@ -205,7 +206,7 @@ class _DesktopBackStrip extends StatelessWidget {
               children: [
                 Icon(LucideIcons.chevronLeft, size: 16, color: c.dim),
                 const SizedBox(width: 4),
-                Text('Back', style: TextStyle(color: c.dim, fontSize: 12.5)),
+                Text(context.l10n.commonBack, style: TextStyle(color: c.dim, fontSize: 12.5)),
               ],
             ),
           ),
@@ -317,7 +318,7 @@ class _DetailTrackFilterBar extends StatelessWidget {
                     ),
                     suffixIcon: controller.text.isNotEmpty
                         ? IconButton(
-                            tooltip: 'Clear filter',
+                            tooltip: context.l10n.detailClearFilter,
                             padding: EdgeInsets.zero,
                             visualDensity: VisualDensity.compact,
                             onPressed: onClear,
@@ -449,14 +450,14 @@ class ActionPills extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             icon: const Icon(Icons.play_arrow_rounded, size: 20),
-            label: const Text('Play', style: TextStyle(fontSize: 14)),
+            label: Text(context.l10n.commonPlay, style: const TextStyle(fontSize: 14)),
           ),
         ),
         SizedBox(
           width: 48,
           height: 42,
           child: Tooltip(
-            message: 'Shuffle',
+            message: context.l10n.commonShuffle,
             child: OutlinedButton(
               onPressed: _haptic(onShuffle),
               style: secondaryIconStyle,
@@ -469,7 +470,9 @@ class ActionPills extends StatelessWidget {
             width: 48,
             height: 42,
             child: Tooltip(
-              message: isStarred ? 'Remove from favorites' : 'Add to favorites',
+              message: isStarred
+                  ? context.l10n.actionUnstarTrack
+                  : context.l10n.actionStarTrack,
               child: OutlinedButton(
                 onPressed: _haptic(onToggleStar),
                 style: secondaryIconStyle,
@@ -503,7 +506,7 @@ class ActionPills extends StatelessWidget {
             width: 48,
             height: 42,
             child: Tooltip(
-              message: 'Start radio',
+              message: context.l10n.actionStartRadio,
               child: OutlinedButton(
                 onPressed: _haptic(onRadio),
                 style: secondaryIconStyle,
@@ -516,7 +519,7 @@ class ActionPills extends StatelessWidget {
             width: 48,
             height: 42,
             child: Tooltip(
-              message: 'Share',
+              message: context.l10n.commonShare,
               child: OutlinedButton(
                 onPressed: _haptic(onShare),
                 style: secondaryIconStyle,
@@ -535,7 +538,7 @@ class ActionPills extends StatelessWidget {
                 minimumSize: const Size(0, 42),
               ),
               icon: const Icon(LucideIcons.listPlus, size: 16),
-              label: const Text('Save playlist'),
+              label: Text(context.l10n.detailSavePlaylist),
             ),
           ),
         if (onAddTracks != null)
@@ -549,7 +552,7 @@ class ActionPills extends StatelessWidget {
                 minimumSize: const Size(0, 42),
               ),
               icon: const Icon(LucideIcons.plus, size: 16),
-              label: const Text('Add tracks'),
+              label: Text(context.l10n.detailAddTracks),
             ),
           ),
         if (onEdit != null)
@@ -557,7 +560,7 @@ class ActionPills extends StatelessWidget {
             width: 48,
             height: 42,
             child: Tooltip(
-              message: 'Edit playlist',
+              message: context.l10n.playlistEdit,
               child: OutlinedButton(
                 onPressed: _haptic(onEdit),
                 style: secondaryIconStyle,
@@ -583,7 +586,7 @@ class ActionPills extends StatelessWidget {
             width: 48,
             height: 42,
             child: Tooltip(
-              message: 'Edit tags',
+              message: context.l10n.actionEditTags,
               child: OutlinedButton(
                 onPressed: _haptic(onEditTags),
                 style: secondaryIconStyle,
@@ -606,7 +609,7 @@ class ActionPills extends StatelessWidget {
                 ),
               ),
               child: PopupMenuButton<String>(
-                tooltip: 'Playlist tools',
+                tooltip: context.l10n.detailPlaylistTools,
                 padding: EdgeInsets.zero,
                 color: context.colors.elevated,
                 icon: Icon(
@@ -636,7 +639,7 @@ class ActionPills extends StatelessWidget {
                           spacing: 10,
                           children: [
                             Icon(LucideIcons.listFilter, size: 16, color: c.dim),
-                            const Text('Remove Duplicates'),
+                            Text(ctx.l10n.detailRemoveDuplicates),
                           ],
                         ),
                       ),
@@ -648,7 +651,7 @@ class ActionPills extends StatelessWidget {
                           spacing: 10,
                           children: [
                             Icon(LucideIcons.arrowUpDown, size: 16, color: c.dim),
-                            const Text('Sort & Save Order…'),
+                            Text(ctx.l10n.detailSortAndSaveOrder),
                           ],
                         ),
                       ),
@@ -660,7 +663,7 @@ class ActionPills extends StatelessWidget {
                           spacing: 10,
                           children: [
                             Icon(LucideIcons.copy, size: 16, color: c.dim),
-                            const Text('Clone Playlist…'),
+                            Text(ctx.l10n.detailClonePlaylist),
                           ],
                         ),
                       ),
@@ -674,7 +677,7 @@ class ActionPills extends StatelessWidget {
             width: 48,
             height: 42,
             child: Tooltip(
-              message: 'Delete playlist',
+              message: context.l10n.actionDeletePlaylist,
               child: OutlinedButton(
                 onPressed: _haptic(onDelete, medium: true),
                 style: secondaryIconStyle,
@@ -1036,7 +1039,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                       Expanded(
                         child: _DetailTrackFilterBar(
                           controller: _filterCtrl,
-                          hintText: 'Filter tracks…',
+                          hintText: context.l10n.detailFilterTracks,
                           onChanged: (v) => setState(() => _filterQuery = v),
                           onClear: () {
                             _filterCtrl.clear();
@@ -1313,7 +1316,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
                   icon: LucideIcons.calendar,
                 ),
               _MetaPill(
-                label: '$count ${count == 1 ? 'track' : 'tracks'}',
+                label: context.l10n.trackCountLabel(count),
                 icon: LucideIcons.music,
               ),
               if (durLabel.isNotEmpty)
@@ -1783,7 +1786,7 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                   ),
                 if (bundle.topSongs.isNotEmpty) ...[
                   const SizedBox(height: AppTokens.spaceXl),
-                  const SectionHeader(title: 'Top songs'),
+                  SectionHeader(title: context.l10n.detailTopSongs),
                   for (var i = 0; i < visibleTopSongs.length; i++)
                     buildPlayableTrackRow(
                       context: context,
@@ -1823,7 +1826,7 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                 if (albums.isNotEmpty) ...[
                   const SizedBox(height: AppTokens.spaceXl),
                   SectionHeader(
-                    title: 'Albums',
+                    title: context.l10n.libraryAlbums,
                     trailing: Text(
                       '${albums.length}',
                       style: TextStyle(color: c.faint, fontSize: 12),
@@ -1834,7 +1837,7 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                 if (singles.isNotEmpty) ...[
                   const SizedBox(height: AppTokens.spaceXl),
                   SectionHeader(
-                    title: 'Singles & EPs',
+                    title: context.l10n.detailSinglesAndEps,
                     trailing: Text(
                       '${singles.length}',
                       style: TextStyle(color: c.faint, fontSize: 12),
@@ -1844,7 +1847,7 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                 ],
                 if (bundle.info.similarArtists.isNotEmpty) ...[
                   const SizedBox(height: AppTokens.spaceXl),
-                  const SectionHeader(title: 'Similar artists'),
+                  SectionHeader(title: context.l10n.detailSimilarArtists),
                   SizedBox(
                     height: 104,
                     child: ListView.separated(
@@ -2156,7 +2159,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
           SnackBar(
             content: Text('Removed "${removed.title}" from playlist'),
             action: SnackBarAction(
-              label: 'Undo',
+              label: context.l10n.detailUndo,
               onPressed: () => unawaited(
                 _undoRemoveTrack(pl, previous, current.length, removed),
               ),
@@ -2519,7 +2522,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     Expanded(
                       child: _DetailTrackFilterBar(
                         controller: _filterCtrl,
-                        hintText: 'Filter playlist…',
+                        hintText: context.l10n.detailFilterPlaylist,
                         onChanged: (v) => setState(() => _filterQuery = v),
                         onClear: () {
                           _filterCtrl.clear();
@@ -2555,7 +2558,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'This playlist has no tracks yet.',
+                  context.l10n.detailPlaylistEmpty,
                   style: TextStyle(color: c.dim),
                 ),
                 const SizedBox(height: AppTokens.spaceMd),
@@ -2564,7 +2567,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     showAddTracksToPlaylistDialog(context, ref, pl),
                   ),
                   icon: const Icon(LucideIcons.plus, size: 16),
-                  label: const Text('Add tracks'),
+                  label: Text(context.l10n.detailAddTracks),
                 ),
               ],
             ),
@@ -2652,7 +2655,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 ),
               ),
               IconButton(
-                tooltip: 'Remove from playlist',
+                tooltip: context.l10n.actionRemoveFromPlaylist,
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(
                   minWidth: 32,
@@ -2703,7 +2706,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               ),
               if (!isSmartPlaylist)
                 IconButton(
-                  tooltip: 'Remove from playlist',
+                  tooltip: context.l10n.actionRemoveFromPlaylist,
                   visualDensity: VisualDensity.compact,
                   constraints: const BoxConstraints(
                     minWidth: 32,
@@ -2813,7 +2816,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                                   const SizedBox(height: 6),
                                   Text(
                                     [
-                                      '$count ${count == 1 ? 'track' : 'tracks'}',
+                                      context.l10n.trackCountLabel(count),
                                       if (durLabel.isNotEmpty) durLabel,
                                     ].join(' · '),
                                     textAlign: TextAlign.center,
@@ -2929,7 +2932,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               if (isSmartPlaylist)
                 const _MetaPill(label: 'Smart', icon: LucideIcons.sparkles),
               _MetaPill(
-                label: '$count ${count == 1 ? 'track' : 'tracks'}',
+                label: context.l10n.trackCountLabel(count),
                 icon: LucideIcons.music,
               ),
               if (durLabel.isNotEmpty)
@@ -3280,7 +3283,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
                   width: 44,
                   height: 48,
                   child: PopupMenuButton<String>(
-                    tooltip: 'Track options',
+                    tooltip: context.l10n.detailTrackOptions,
                     padding: EdgeInsets.zero,
                     color: c.elevated,
                     icon: Icon(
@@ -3312,7 +3315,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
                           spacing: 10,
                           children: [
                             Icon(LucideIcons.listStart, size: 16, color: c.dim),
-                            const Text('Play next'),
+                            Text(context.l10n.actionPlayNext),
                           ],
                         ),
                       ),
@@ -3323,7 +3326,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
                           spacing: 10,
                           children: [
                             Icon(LucideIcons.listPlus, size: 16, color: c.dim),
-                            const Text('Add to queue'),
+                            Text(context.l10n.actionAddToQueue),
                           ],
                         ),
                       ),
@@ -3334,7 +3337,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
                           spacing: 10,
                           children: [
                             Icon(LucideIcons.ellipsis, size: 16, color: c.dim),
-                            const Text('More options…'),
+                            Text(context.l10n.detailMoreOptions),
                           ],
                         ),
                       ),
@@ -3347,7 +3350,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
                           children: [
                             Icon(LucideIcons.trash2, size: 16, color: c.err),
                             Text(
-                              'Remove from playlist',
+                              context.l10n.actionRemoveFromPlaylist,
                               style: TextStyle(color: c.err),
                             ),
                           ],
@@ -3575,8 +3578,7 @@ class _QuickPickDetailScreenState extends ConsumerState<QuickPickDetailScreen> {
                 ),
                 metaPills: [
                   _MetaPill(
-                    label:
-                        '${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'}',
+                    label: context.l10n.trackCountLabel(tracks.length),
                     icon: LucideIcons.music,
                   ),
                   if (durLabel.isNotEmpty)

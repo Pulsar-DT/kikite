@@ -11,6 +11,7 @@ import '../../app/providers.dart';
 import '../../core/audio/equalizer.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 
 bool _isDesktopPlatform() =>
     !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
@@ -95,7 +96,7 @@ class _EqualizerSheetContent extends ConsumerWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Equalizer & Audio DSP',
+                  context.l10n.eqTitle,
                   style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w700,
@@ -104,7 +105,7 @@ class _EqualizerSheetContent extends ConsumerWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Close',
+                tooltip: context.l10n.commonClose,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: Icon(LucideIcons.x, size: 18, color: c.dim),
               ),
@@ -222,7 +223,7 @@ class EqualizerEditorPanel extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '10-band equalizer',
+                      context.l10n.eq10Band,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 14,
@@ -260,10 +261,10 @@ class EqualizerEditorPanel extends StatelessWidget {
                   key: ValueKey('eq-preset-$currentPreset-${customPresets.length}'),
                   initialValue: currentPreset,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Preset',
+                  decoration: InputDecoration(
+                    labelText: context.l10n.eqPreset,
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
+                    contentPadding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 10,
                     ),
@@ -302,7 +303,7 @@ class EqualizerEditorPanel extends StatelessWidget {
                 key: const Key('eq-save-preset-btn'),
                 onPressed: () => unawaited(_promptSavePreset(context)),
                 icon: const Icon(LucideIcons.save, size: 14),
-                label: const Text('Save Preset…'),
+                label: Text(context.l10n.eqSavePreset),
               ),
               if (selectedIsCustom)
                 OutlinedButton.icon(
@@ -313,7 +314,7 @@ class EqualizerEditorPanel extends StatelessWidget {
                   },
                   icon: Icon(LucideIcons.trash2, size: 14, color: c.err),
                   label: Text(
-                    'Delete',
+                    context.l10n.commonDelete,
                     style: TextStyle(color: c.err),
                   ),
                 ),
@@ -324,7 +325,7 @@ class EqualizerEditorPanel extends StatelessWidget {
                   onChanged(EqualizerConfig.flat(enabled: config.enabled));
                 },
                 icon: const Icon(LucideIcons.rotateCcw, size: 14),
-                label: const Text('Reset'),
+                label: Text(context.l10n.commonReset),
               ),
             ],
           ),
@@ -369,7 +370,7 @@ class EqualizerEditorPanel extends StatelessWidget {
                 Row(
                   children: [
                     Text(
-                      'Preamp',
+                      context.l10n.eqPreamp,
                       style: TextStyle(
                         color: c.text,
                         fontSize: 13,
@@ -562,7 +563,7 @@ class AudioDspControlsPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'AUDIOPHILE DSP',
+            context.l10n.eqAudiophileDsp,
             style: TextStyle(
               color: c.dim,
               fontSize: 11,
@@ -575,9 +576,8 @@ class AudioDspControlsPanel extends StatelessWidget {
             _DspSwitchTile(
               key: const Key('dsp-exclusive-mode-switch'),
               icon: LucideIcons.cpu,
-              title: 'Exclusive / bit-perfect audio mode',
-              subtitle:
-                  'Requests exclusive hardware access via mpv audio-exclusive',
+              title: context.l10n.eqExclusiveMode,
+              subtitle: context.l10n.eqExclusiveModeSubtitle,
               value: dspConfig.audioExclusiveMode,
               onChanged: onExclusiveModeChanged,
             ),
@@ -585,7 +585,7 @@ class AudioDspControlsPanel extends StatelessWidget {
             _DspSwitchTile(
               key: const Key('dsp-skip-silence-switch'),
               icon: LucideIcons.fastForward,
-              title: 'Skip silence',
+              title: context.l10n.eqSkipSilence,
               subtitle: isDesktop
                   ? 'Trims long silent passages below -45 dB'
                   : 'Automatically skips silent passages during playback',
@@ -596,8 +596,8 @@ class AudioDspControlsPanel extends StatelessWidget {
             _DspSwitchTile(
               key: const Key('dsp-mono-downmix-switch'),
               icon: LucideIcons.audioWaveform,
-              title: 'Mono downmix',
-              subtitle: 'Fold left and right channels equally to mono',
+              title: context.l10n.eqMonoDownmix,
+              subtitle: context.l10n.eqMonoDownmixSubtitle,
               value: dspConfig.monoDownmix,
               onChanged: onMonoDownmixChanged,
             ),
@@ -613,7 +613,7 @@ class AudioDspControlsPanel extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  'L/R Stereo balance',
+                  context.l10n.eqStereoBalance,
                   style: TextStyle(
                     color: c.text,
                     fontSize: 13.5,
@@ -675,7 +675,7 @@ class AudioDspControlsPanel extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  'Pitch shift',
+                  context.l10n.eqPitchShift,
                   style: TextStyle(
                     color: c.text,
                     fontSize: 13.5,
@@ -819,14 +819,14 @@ class _SaveEqualizerPresetDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Save EQ Preset'),
+      title: Text(context.l10n.eqSavePresetTitle),
       content: TextField(
         controller: _ctrl,
         autofocus: true,
         maxLength: 36,
-        decoration: const InputDecoration(
+        decoration: InputDecoration(
           hintText: 'e.g., Studio Headphones',
-          helperText: 'Saves current 10-band EQ curve and preamp',
+          helperText: context.l10n.eqSavePresetSubtitle,
         ),
         onSubmitted: (v) {
           final trimmed = v.trim();
@@ -838,7 +838,7 @@ class _SaveEqualizerPresetDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () {
@@ -847,7 +847,7 @@ class _SaveEqualizerPresetDialogState
               Navigator.of(context).pop(trimmed);
             }
           },
-          child: const Text('Save'),
+          child: Text(context.l10n.commonSave),
         ),
       ],
     );

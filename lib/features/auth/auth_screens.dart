@@ -18,6 +18,7 @@ import '../../core/routing/deep_link.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../l10n/l10n.dart';
+import '../../l10n/language_menu_button.dart';
 import '../sessions/guest_join_dialog.dart';
 
 Future<void> _enterLocalMusicDirectly(
@@ -256,8 +257,9 @@ class ServerListScreen extends ConsumerWidget {
       appBar: AppBar(
         backgroundColor: c.bg,
         surfaceTintColor: Colors.transparent,
-        title: const Text('Servers'),
+        title: Text(l10n.authServers),
         actions: [
+          const KikiteLanguageMenuButton(),
           IconButton(
             tooltip: l10n.navSettings,
             onPressed: () => context.push('/settings'),
@@ -294,7 +296,7 @@ class ServerListScreen extends ConsumerWidget {
                   FilledButton.icon(
                     onPressed: () => context.push('/auth/add'),
                     icon: const Icon(LucideIcons.plus, size: 18),
-                    label: const Text('Add server'),
+                    label: Text(l10n.authAddServer),
                   ),
                   if (!kIsWeb && !serverLocked) ...[
                     const SizedBox(height: AppTokens.spaceSm),
@@ -430,7 +432,7 @@ class ServerListScreen extends ConsumerWidget {
                                     )
                                   else
                                     IconButton(
-                                      tooltip: 'Edit server',
+                                      tooltip: l10n.authEditServer,
                                       visualDensity: VisualDensity.compact,
                                       padding: EdgeInsets.zero,
                                       constraints: const BoxConstraints.tightFor(
@@ -580,7 +582,7 @@ class ServerListScreen extends ConsumerWidget {
                     OutlinedButton.icon(
                       onPressed: () => context.push('/auth/add'),
                       icon: const Icon(LucideIcons.plus, size: 18),
-                      label: const Text('Add server'),
+                      label: Text(l10n.authAddServer),
                     ),
                   ],
                 ],
@@ -615,6 +617,7 @@ class OnboardingScreen extends ConsumerWidget {
         scrolledUnderElevation: 2,
         surfaceTintColor: c.text,
         actions: [
+          const KikiteLanguageMenuButton(),
           IconButton(
             tooltip: l10n.navSettings,
             onPressed: () => context.push('/settings'),
@@ -711,7 +714,9 @@ class OnboardingScreen extends ConsumerWidget {
                     },
                     icon: Icon(LucideIcons.headphones, size: 15, color: c.dim),
                     label: Text(
-                      'Join a Listen-Along as Guest',
+                      l10n.localeName == 'en'
+                          ? 'Join a Listen-Along as Guest'
+                          : l10n.sessionJoinAsGuestTitle,
                       style: TextStyle(fontSize: 13, color: c.dim),
                     ),
                   ),
@@ -734,6 +739,7 @@ class AddServerScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final compact = MediaQuery.sizeOf(context).height < 900;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return Scaffold(
@@ -742,7 +748,11 @@ class AddServerScreen extends StatelessWidget {
         elevation: 0,
         scrolledUnderElevation: 2,
         surfaceTintColor: c.text,
-        title: Text(existing == null ? 'Add server' : 'Edit server'),
+        title: Text(existing == null ? l10n.authAddServer : l10n.authEditServer),
+        actions: const [
+          KikiteLanguageMenuButton(),
+          SizedBox(width: 6),
+        ],
       ),
       body: Center(
         child: ConstrainedBox(
@@ -777,7 +787,9 @@ class AddServerScreen extends StatelessWidget {
                         color: c.dim,
                       ),
                       label: Text(
-                        'Join a Listen-Along as Guest',
+                        l10n.localeName == 'en'
+                            ? 'Join a Listen-Along as Guest'
+                            : l10n.sessionJoinAsGuestTitle,
                         style: TextStyle(fontSize: 13, color: c.dim),
                       ),
                     ),

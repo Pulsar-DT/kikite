@@ -11,6 +11,7 @@ import '../../core/desktop/desktop_shortcuts.dart';
 import '../../core/desktop/discord_rpc_service.dart';
 import '../../core/desktop/update_service.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 import 'settings_widgets.dart';
 
 /// Shared dialog for editing a Discord Application / Client ID.
@@ -18,11 +19,11 @@ class DiscordClientIdDialog extends StatefulWidget {
   const DiscordClientIdDialog({
     super.key,
     required this.initialId,
-    this.title = 'Discord Client ID',
+    this.title,
   });
 
   final String initialId;
-  final String title;
+  final String? title;
 
   @override
   State<DiscordClientIdDialog> createState() => _DiscordClientIdDialogState();
@@ -46,9 +47,10 @@ class _DiscordClientIdDialogState extends State<DiscordClientIdDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
-      title: Text(widget.title),
+      title: Text(widget.title ?? l10n.settingsDiscordClientId),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -71,15 +73,15 @@ class _DiscordClientIdDialogState extends State<DiscordClientIdDialog> {
         TextButton(
           onPressed: () =>
               Navigator.of(context).pop(DiscordRpcConfig.defaultClientId),
-          child: const Text('Reset'),
+          child: Text(l10n.commonReset),
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_ctrl.text),
-          child: const Text('Save'),
+          child: Text(l10n.commonSave),
         ),
       ],
     );
@@ -182,6 +184,7 @@ class _KeyboardShortcutsEditorDialogState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final bindings = ref.watch(
       settingsProvider.select((s) => s.shortcutBindings),
     );
@@ -196,7 +199,7 @@ class _KeyboardShortcutsEditorDialogState
           children: [
             Icon(LucideIcons.keyboard, size: 18, color: c.accent),
             const SizedBox(width: 8),
-            const Expanded(child: Text('Keyboard shortcuts')),
+            Expanded(child: Text(l10n.settingsKeyboardShortcuts)),
             if (bindings.hasCustomizations)
               TextButton.icon(
                 key: const Key('shortcuts-reset-all-btn'),
@@ -264,7 +267,7 @@ class _KeyboardShortcutsEditorDialogState
             ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
+            child: Text(l10n.commonClose),
           ),
         ],
       ),
@@ -341,7 +344,7 @@ class _ShortcutEditorRow extends StatelessWidget {
           if (isCustomized)
             IconButton(
               key: Key('shortcut-reset-${action.id}'),
-              tooltip: 'Reset to default',
+              tooltip: context.l10n.settingsResetToDefault,
               icon: Icon(LucideIcons.rotateCcw, size: 14, color: c.dim),
               visualDensity: VisualDensity.compact,
               onPressed: onReset,
@@ -381,6 +384,7 @@ class DesktopSettingsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
+    final l10n = context.l10n;
     final settings = ref.watch(settingsProvider);
     final updateState = ref.watch(desktopUpdateProvider);
     final notifier = ref.read(settingsProvider.notifier);
@@ -388,45 +392,45 @@ class DesktopSettingsSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showHeader) const SettingsMobileSectionHeader(title: 'Desktop'),
+        if (showHeader)
+          SettingsMobileSectionHeader(title: l10n.settingsDesktopHeading),
         SettingsEditorialList(
           children: [
             SettingsToggleRow(
               icon: LucideIcons.coffee,
-              title: 'Prevent sleep while playing',
-              subtitle: 'Prevents system sleep during playback',
+              title: l10n.settingsPreventSleep,
+              subtitle: l10n.settingsPreventSleepSubtitle,
               value: settings.wakeLockEnabled,
               onChanged: (v) => unawaited(notifier.setWakeLockEnabled(v)),
             ),
             SettingsToggleRow(
               icon: LucideIcons.radio,
               iconColor: settings.discordRpcEnabled ? c.accent : c.dim,
-              title: 'Discord Rich Presence',
-              subtitle:
-                  'Broadcast current track to the local Discord client over IPC',
+              title: l10n.settingsCategoryDiscord,
+              subtitle: l10n.settingsDiscordRpcSubtitle,
               value: settings.discordRpcEnabled,
               onChanged: (v) => unawaited(notifier.setDiscordRpcEnabled(v)),
             ),
             if (settings.discordRpcEnabled) ...[
               SettingsToggleRow(
                 icon: LucideIcons.pause,
-                title: 'Show when paused',
-                subtitle: 'Keep presence visible while playback is paused',
+                title: l10n.settingsShowWhenPaused,
+                subtitle: l10n.settingsShowWhenPausedSubtitle,
                 value: settings.discordShowWhenPaused,
                 onChanged: (v) =>
                     unawaited(notifier.setDiscordShowWhenPaused(v)),
               ),
               SettingsToggleRow(
                 icon: LucideIcons.clock,
-                title: 'Show timestamps',
-                subtitle: 'Display elapsed/remaining progress bar in Discord',
+                title: l10n.settingsShowTimestamps,
+                subtitle: l10n.settingsShowTimestampsSubtitle,
                 value: settings.discordShowTimestamps,
                 onChanged: (v) =>
                     unawaited(notifier.setDiscordShowTimestamps(v)),
               ),
               SettingsControlRow(
-                title: 'Discord status display',
-                subtitle: 'Choose what appears as the primary status line',
+                title: l10n.settingsDiscordStatusDisplay,
+                subtitle: l10n.settingsDiscordStatusDisplaySubtitle,
                 desktopControlWidth: 240,
                 control: DropdownButtonFormField<int>(
                   initialValue: settings.discordDisplayType,
@@ -450,8 +454,8 @@ class DesktopSettingsSection extends ConsumerWidget {
                 ),
               ),
               SettingsControlRow(
-                title: 'Activity type',
-                subtitle: 'Verb shown next to Kikite in your Discord profile',
+                title: l10n.settingsActivityType,
+                subtitle: l10n.settingsActivityTypeSubtitle,
                 desktopControlWidth: 240,
                 control: DropdownButtonFormField<int>(
                   initialValue: settings.discordActivityType,
@@ -476,7 +480,7 @@ class DesktopSettingsSection extends ConsumerWidget {
                 ),
               ),
               SettingsControlRow(
-                title: 'Cover art source',
+                title: l10n.settingsCoverArtSource,
                 subtitle: switch (settings.discordImagePriority) {
                   DiscordImagePriority.server =>
                     'Uses public server art first; local/LAN servers fall back to MusicBrainz + CAA.',
@@ -509,7 +513,7 @@ class DesktopSettingsSection extends ConsumerWidget {
               ),
               SettingsActionRow(
                 icon: LucideIcons.keyRound,
-                title: 'Discord Client ID',
+                title: l10n.settingsDiscordClientId,
                 subtitle: settings.discordClientId,
                 trailing: Icon(LucideIcons.pencil, size: 15, color: c.faint),
                 onTap: () => unawaited(
@@ -519,7 +523,7 @@ class DesktopSettingsSection extends ConsumerWidget {
             ],
             SettingsActionRow(
               icon: LucideIcons.keyboard,
-              title: 'Keyboard shortcuts',
+              title: l10n.settingsKeyboardShortcuts,
               subtitle: settings.shortcutBindings.hasCustomizations
                   ? '${settings.shortcutBindings.overrides.length} customized · View & remap global shortcuts'
                   : 'View & remap shortcuts (Space, H, Y, I, Ctrl/Cmd+F, …)',

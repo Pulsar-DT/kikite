@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../l10n/l10n.dart';
 import '../../workspace/layout_wireframe_preview.dart';
 import '../../workspace/modular_workspace_screen.dart';
 import '../../workspace/workspace_layout.dart';
@@ -196,6 +197,7 @@ class _PlayerLayoutsSettingsSectionState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final settings = ref.watch(settingsProvider);
     final wsState = ref.watch(workspaceLayoutProvider);
@@ -244,7 +246,7 @@ class _PlayerLayoutsSettingsSectionState
               ),
               const SizedBox(height: AppTokens.spaceMd),
               _SectionHeader(
-                title: 'Layouts',
+                title: l10n.settingsLayoutsTitle,
                 subtitle:
                     'Tap a layout to activate it, or edit for ${selectedBucket.aspectRatioLabel} (${selectedBucket.label}).',
               ),
@@ -283,9 +285,8 @@ class _PlayerLayoutsSettingsSectionState
                 ),
               const SizedBox(height: AppTokens.spaceLg),
               _SectionHeader(
-                title: 'Sub-layouts (_)',
-                subtitle:
-                    'Triggered by Layout Buttons inside other layouts',
+                title: l10n.settingsSubLayoutsTitle,
+                subtitle: l10n.settingsSubLayoutsSubtitle,
                 trailing: TextButton.icon(
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
@@ -348,23 +349,22 @@ class _PlayerLayoutsSettingsSectionState
         ),
         const SizedBox(height: AppTokens.spaceSm),
         SettingsEditorialList(
-          subheading: 'Player Display Options',
+          subheading: l10n.settingsPlayerDisplayOptions,
           children: [
             SettingsControlRow(
-              title: 'Default side panel tab',
-              subtitle:
-                  'Initial tab shown when opening the expanded player side panel',
+              title: l10n.settingsDefaultSidePanelTab,
+              subtitle: l10n.settingsDefaultSidePanelTabSubtitle,
               desktopControlWidth: 240,
               control: SegmentedButton<String>(
                 showSelectedIcon: false,
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: 'lyrics',
-                    label: Text('Lyrics'),
+                    label: Text(l10n.navLyrics),
                   ),
                   ButtonSegment(
                     value: 'queue',
-                    label: Text('Queue'),
+                    label: Text(l10n.navQueue),
                   ),
                 ],
                 selected: {
@@ -381,9 +381,8 @@ class _PlayerLayoutsSettingsSectionState
             ),
             SettingsToggleRow(
               icon: LucideIcons.audioLines,
-              title: 'Show inline audio specs',
-              subtitle:
-                  'Display codec, sample rate, bit depth, and bitrate pills on the player',
+              title: l10n.settingsShowInlineAudioSpecs,
+              subtitle: l10n.settingsShowInlineAudioSpecsSubtitle,
               value: settings.expandedShowAudioSpecs,
               onChanged: (v) => unawaited(
                 ref
@@ -393,9 +392,8 @@ class _PlayerLayoutsSettingsSectionState
             ),
             SettingsToggleRow(
               icon: LucideIcons.slidersHorizontal,
-              title: 'Show persistent bottom bar',
-              subtitle:
-                  'Keep the docked transport and scrubber bar visible at the bottom',
+              title: l10n.settingsShowPersistentBottomBar,
+              subtitle: l10n.settingsShowPersistentBottomBarSubtitle,
               value: settings.expandedShowBottomBar,
               onChanged: (v) => unawaited(
                 ref
@@ -405,9 +403,8 @@ class _PlayerLayoutsSettingsSectionState
             ),
             SettingsToggleRow(
               icon: LucideIcons.panelRightOpen,
-              title: 'Show side panel (Queue / Lyrics)',
-              subtitle:
-                  'Open the side panel alongside artwork on wide screens',
+              title: l10n.settingsShowSidePanel,
+              subtitle: l10n.settingsShowSidePanelSubtitle,
               value: settings.expandedShowSidePanel,
               onChanged: (v) => unawaited(
                 ref
@@ -417,9 +414,8 @@ class _PlayerLayoutsSettingsSectionState
             ),
             SettingsToggleRow(
               icon: LucideIcons.sparkles,
-              title: 'Show ambient visualizer',
-              subtitle:
-                  'Render subtle audio-reactive ambience behind the expanded player',
+              title: l10n.settingsShowAmbientVisualizer,
+              subtitle: l10n.settingsShowAmbientVisualizerSubtitle,
               value: settings.expandedShowVisualizer,
               onChanged: (v) => unawaited(
                 ref
@@ -773,6 +769,7 @@ class _CompactLayoutRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final bucketLayout = preset.layoutFor(bucket);
     final tileCount = bucketLayout.tiles.length;
     final clampedAspect = bucketLayout
@@ -880,7 +877,7 @@ class _CompactLayoutRow extends StatelessWidget {
               const SizedBox(width: 4),
               IconButton(
                 key: Key('layout-preview-btn-${preset.id}'),
-                tooltip: 'Preview layout',
+                tooltip: l10n.settingsPreviewLayout,
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: const EdgeInsets.all(6),
@@ -888,7 +885,7 @@ class _CompactLayoutRow extends StatelessWidget {
                 icon: Icon(LucideIcons.eye, size: 15, color: c.dim),
               ),
               IconButton(
-                tooltip: 'Edit layout',
+                tooltip: l10n.settingsEditLayout,
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: const EdgeInsets.all(6),
@@ -896,7 +893,7 @@ class _CompactLayoutRow extends StatelessWidget {
                 icon: Icon(LucideIcons.pencil, size: 15, color: c.dim),
               ),
               PopupMenuButton<_LayoutCardAction>(
-                tooltip: 'Layout options',
+                tooltip: l10n.settingsLayoutOptions,
                 icon: Icon(LucideIcons.ellipsis, size: 15, color: c.dim),
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -940,7 +937,7 @@ class _CompactLayoutRow extends StatelessWidget {
                       children: [
                         Icon(LucideIcons.trash2, size: 15, color: c.err),
                         const SizedBox(width: 8),
-                        Text('Delete', style: TextStyle(color: c.err)),
+                        Text(l10n.commonDelete, style: TextStyle(color: c.err)),
                       ],
                     ),
                   ),
@@ -1046,6 +1043,7 @@ class _NewLayoutDialogState extends State<_NewLayoutDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: c.elevated,
       title: Text(_isSubLayout ? 'New Sub-layout' : 'New Layout'),
@@ -1059,7 +1057,7 @@ class _NewLayoutDialogState extends State<_NewLayoutDialog> {
               controller: _ctrl,
               autofocus: true,
               decoration: InputDecoration(
-                labelText: 'Layout name',
+                labelText: l10n.settingsLayoutName,
                 hintText: _isSubLayout ? 'Lyrics View' : 'My Studio',
                 prefixText: _isSubLayout ? '_' : null,
               ),
@@ -1069,9 +1067,7 @@ class _NewLayoutDialogState extends State<_NewLayoutDialog> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Sub-layout (_)'),
-              subtitle: const Text(
-                'Triggered by Layout Buttons inside other layouts',
-              ),
+              subtitle: Text(l10n.settingsSubLayoutsSubtitle),
               value: _isSubLayout,
               onChanged: (v) => setState(() => _isSubLayout = v),
             ),
@@ -1101,11 +1097,11 @@ class _NewLayoutDialogState extends State<_NewLayoutDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('Create'),
+          child: Text(l10n.commonCreate),
         ),
       ],
     );
@@ -1161,6 +1157,7 @@ class _RenameLayoutDialogState extends State<_RenameLayoutDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: context.colors.elevated,
       title: const Text('Rename Layout'),
@@ -1174,7 +1171,7 @@ class _RenameLayoutDialogState extends State<_RenameLayoutDialog> {
               controller: _ctrl,
               autofocus: true,
               decoration: InputDecoration(
-                labelText: 'Layout name',
+                labelText: l10n.settingsLayoutName,
                 prefixText: _isSubLayout ? '_' : null,
               ),
               onSubmitted: (_) => _submit(),
@@ -1195,7 +1192,7 @@ class _RenameLayoutDialogState extends State<_RenameLayoutDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
@@ -1298,6 +1295,7 @@ class _LayoutLivePreviewOverlayState
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final l10n = context.l10n;
     final activeLayoutId = ref.watch(
       settingsProvider.select((s) => s.expandedPlayerLayout),
     );
@@ -1382,7 +1380,7 @@ class _LayoutLivePreviewOverlayState
                                     if (widget.presets.length > 1) ...[
                                       IconButton(
                                         key: const Key('layout-preview-prev'),
-                                        tooltip: 'Previous preset',
+                                        tooltip: l10n.settingsPreviousPreset,
                                         visualDensity: VisualDensity.compact,
                                         constraints: const BoxConstraints(
                                           minWidth: 28,
@@ -1398,7 +1396,7 @@ class _LayoutLivePreviewOverlayState
                                       ),
                                       IconButton(
                                         key: const Key('layout-preview-next'),
-                                        tooltip: 'Next preset',
+                                        tooltip: l10n.settingsNextPreset,
                                         visualDensity: VisualDensity.compact,
                                         constraints: const BoxConstraints(
                                           minWidth: 28,
@@ -1445,7 +1443,7 @@ class _LayoutLivePreviewOverlayState
                                               ),
                                               const SizedBox(width: 4),
                                               Text(
-                                                'Back',
+                                                l10n.commonBack,
                                                 style: TextStyle(
                                                   color: c.accent,
                                                   fontSize: 11.5,
@@ -1527,7 +1525,7 @@ class _LayoutLivePreviewOverlayState
                                     ],
                                     IconButton(
                                       key: const Key('layout-preview-close'),
-                                      tooltip: 'Close preview',
+                                      tooltip: l10n.settingsClosePreview,
                                       visualDensity: VisualDensity.compact,
                                       constraints: const BoxConstraints(
                                         minWidth: 28,

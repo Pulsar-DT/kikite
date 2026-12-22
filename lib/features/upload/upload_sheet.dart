@@ -17,6 +17,7 @@ import '../../core/api/subsonic_auth.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
+import '../../l10n/l10n.dart';
 
 const Set<String> _kAudioExts = {
   'flac',
@@ -614,7 +615,9 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
     if (!_isDesktopPlatform()) return;
     String? dirPath;
     try {
-      dirPath = await getDirectoryPath(confirmButtonText: 'Add Folder');
+      dirPath = await getDirectoryPath(
+        confirmButtonText: context.l10n.uploadAddFolder,
+      );
     } catch (_) {
       dirPath = null;
     }
@@ -974,14 +977,16 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      isOnzoku ? 'Upload & manage music' : 'Upload music',
+                      isOnzoku
+                          ? 'Upload & manage music'
+                          : context.l10n.settingsUploadMusic,
                       style: Theme.of(context).textTheme.titleMedium,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: context.l10n.commonClose,
                     onPressed:
                         _uploading ? null : () => Navigator.of(context).pop(),
                     icon: const Icon(LucideIcons.x, size: 18),
@@ -992,10 +997,10 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                 const SizedBox(height: AppTokens.spaceSm),
                 SegmentedButton<int>(
                   segments: [
-                    const ButtonSegment(
+                    ButtonSegment(
                       value: 0,
-                      label: Text('Upload files'),
-                      icon: Icon(LucideIcons.uploadCloud, size: 15),
+                      label: Text(context.l10n.uploadFilesTitle),
+                      icon: const Icon(LucideIcons.uploadCloud, size: 15),
                     ),
                     ButtonSegment(
                       value: 1,
@@ -1032,8 +1037,8 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                             'upload-folder-$effectiveValue-${folders.length}',
                           ),
                           initialValue: effectiveValue,
-                          decoration: const InputDecoration(
-                            labelText: 'Upload destination',
+                          decoration: InputDecoration(
+                            labelText: context.l10n.uploadDestination,
                           ),
                           items: [
                             for (final f in folders)
@@ -1059,13 +1064,13 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                           'upload-folder-$effectiveValue-${folders.length}',
                         ),
                         initialValue: effectiveValue,
-                        decoration: const InputDecoration(
-                          labelText: 'Upload destination',
+                        decoration: InputDecoration(
+                          labelText: context.l10n.uploadDestination,
                         ),
                         items: [
-                          const DropdownMenuItem(
+                          DropdownMenuItem(
                             value: '',
-                            child: Text('Server default'),
+                            child: Text(context.l10n.uploadServerDefault),
                           ),
                           for (final f in folders)
                             DropdownMenuItem(value: f.id, child: Text(f.name)),
@@ -1085,13 +1090,13 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                     OutlinedButton.icon(
                       onPressed: _uploading ? null : _pickFiles,
                       icon: const Icon(LucideIcons.filePlus, size: 15),
-                      label: const Text('Add Files'),
+                      label: Text(context.l10n.uploadAddFiles),
                     ),
                     if (_isDesktopPlatform())
                       OutlinedButton.icon(
                         onPressed: _uploading ? null : _pickFolder,
                         icon: const Icon(LucideIcons.folderPlus, size: 15),
-                        label: const Text('Add Folder'),
+                        label: Text(context.l10n.uploadAddFolder),
                       ),
                     if (_queue.isNotEmpty && !_uploading)
                       TextButton(
@@ -1100,7 +1105,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                           _summaryMessage = null;
                         }),
                         child: Text(
-                          'Clear all',
+                          context.l10n.downloadsClearAll,
                           style: TextStyle(color: c.dim, fontSize: 12.5),
                         ),
                       ),
@@ -1131,7 +1136,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                'No files queued yet',
+                                context.l10n.uploadNoFilesQueued,
                                 style: TextStyle(
                                   fontWeight: FontWeight.w600,
                                   fontSize: 13.5,
@@ -1240,7 +1245,9 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                       OutlinedButton.icon(
                         onPressed: _cancelled ? null : _cancelUpload,
                         icon: const Icon(LucideIcons.x, size: 15),
-                        label: Text(_cancelled ? 'Cancelling…' : 'Cancel'),
+                        label: Text(
+                          _cancelled ? 'Cancelling…' : context.l10n.commonCancel,
+                        ),
                       ),
                       const SizedBox(width: 8),
                     ],
@@ -1294,7 +1301,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          'Drop audio files or folders to upload',
+                          context.l10n.uploadDropHint,
                           style: TextStyle(
                             color: c.text,
                             fontSize: 14,
@@ -1388,7 +1395,7 @@ class _UploadQueueTile extends StatelessWidget {
         c.accent,
       ),
       UploadQueueStatus.done => (
-        'Done',
+        context.l10n.commonDone,
         c.ok.withValues(alpha: 0.16),
         c.ok,
       ),
@@ -1398,7 +1405,7 @@ class _UploadQueueTile extends StatelessWidget {
         c.warn,
       ),
       UploadQueueStatus.error => (
-        'Error',
+        context.l10n.commonError,
         c.err.withValues(alpha: 0.16),
         c.err,
       ),
@@ -1576,7 +1583,7 @@ class _ManageUploadsPane extends ConsumerWidget {
           ),
         ],
         Text(
-          'Your upload library',
+          context.l10n.uploadYourLibrary,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w700,
@@ -1638,7 +1645,9 @@ class _ManageUploadsPane extends ConsumerWidget {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          own.shared ? 'Public to all' : 'Private',
+                          own.shared
+                              ? 'Public to all'
+                              : context.l10n.uploadPrivate,
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
@@ -1664,7 +1673,7 @@ class _ManageUploadsPane extends ConsumerWidget {
                           (cl) => cl.forceScanOnzokuLibrary(own.id),
                         ),
                         icon: const Icon(LucideIcons.refreshCw, size: 13),
-                        label: const Text('Scan'),
+                        label: Text(context.l10n.uploadScan),
                       ),
                       OutlinedButton.icon(
                         onPressed: () => onRunAction(
@@ -1684,7 +1693,7 @@ class _ManageUploadsPane extends ConsumerWidget {
                       OutlinedButton.icon(
                         onPressed: () => onBrowse(own.id, own.name),
                         icon: const Icon(LucideIcons.disc3, size: 13),
-                        label: const Text('Browse'),
+                        label: Text(context.l10n.uploadBrowse),
                       ),
                     ],
                   ),
@@ -1758,14 +1767,14 @@ class _ManageUploadsPane extends ConsumerWidget {
                                   'Scan started for ${lib.name}',
                                   (cl) => cl.forceScanOnzokuLibrary(lib.id),
                                 ),
-                                child: const Text('Scan'),
+                                child: Text(context.l10n.uploadScan),
                               ),
                               OutlinedButton(
                                 onPressed: () => onRunAction(
                                   '${lib.name} shared with all users',
                                   (cl) => cl.setOnzokuLibraryShared(lib.id, true),
                                 ),
-                                child: const Text('Visible to all'),
+                                child: Text(context.l10n.uploadVisibleToAll),
                               ),
                               OutlinedButton(
                                 onPressed: () => onRunAction(
@@ -1773,11 +1782,11 @@ class _ManageUploadsPane extends ConsumerWidget {
                                   (cl) =>
                                       cl.setOnzokuLibraryShared(lib.id, false),
                                 ),
-                                child: const Text('Private'),
+                                child: Text(context.l10n.uploadPrivate),
                               ),
                               OutlinedButton(
                                 onPressed: () => onBrowse(lib.id, lib.name),
-                                child: const Text('Browse'),
+                                child: Text(context.l10n.uploadBrowse),
                               ),
                               OutlinedButton(
                                 onPressed: () => onRunAction(
@@ -1785,7 +1794,7 @@ class _ManageUploadsPane extends ConsumerWidget {
                                   (cl) => cl.removeOnzokuLibrary(lib.id),
                                 ),
                                 child: Text(
-                                  'Remove',
+                                  context.l10n.commonRemove,
                                   style: TextStyle(color: c.err),
                                 ),
                               ),
@@ -2139,8 +2148,8 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                         'share-folder-$effectiveValue-${folders.length}',
                       ),
                       initialValue: effectiveValue,
-                      decoration: const InputDecoration(
-                        labelText: 'Destination folder',
+                      decoration: InputDecoration(
+                        labelText: context.l10n.uploadDestinationFolder,
                       ),
                       items: [
                         for (final f in folders)
@@ -2190,7 +2199,13 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
                     onPressed: _uploading
                         ? _cancelTransfer
                         : () => Navigator.of(context).pop(),
-                    child: Text(_uploading ? 'Cancel' : (_finished ? 'Done' : 'Cancel')),
+                    child: Text(
+                      _uploading
+                          ? context.l10n.commonCancel
+                          : (_finished
+                                ? context.l10n.commonDone
+                                : context.l10n.commonCancel),
+                    ),
                   ),
                   const SizedBox(width: 8),
                   FilledButton.icon(

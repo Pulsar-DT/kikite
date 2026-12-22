@@ -790,4 +790,1189 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get tvPressOkToPlay => 'Pulsa OK para reproducir';
+
+  @override
+  String get settingsSearchHint => 'Buscar ajustes…';
+
+  @override
+  String get settingsCategoryServerDesc =>
+      'Administra servidores conectados, cuenta, análisis de biblioteca y enlaces compartidos.';
+
+  @override
+  String get settingsCategoryLocalLibraryDesc =>
+      'Administra carpetas de música locales, análisis y listas M3U en este dispositivo.';
+
+  @override
+  String get settingsCategoryAppearanceDesc =>
+      'Tema, paleta de acento, ambiente y marco de ventana.';
+
+  @override
+  String get settingsCategoryPlayerLayoutsDesc =>
+      'Preajustes, subdiseños, proporciones, colores, uso compartido y opciones de visualización del reproductor.';
+
+  @override
+  String get settingsCategoryPlaybackDesc =>
+      'Calidad de transmisión, ReplayGain, fundido cruzado, ecualizador, dispositivo de salida y temporizador.';
+
+  @override
+  String get settingsCategoryDownloadsDesc =>
+      'Ubicación de descargas, límite de almacenamiento, reglas de Wi-Fi y gestión de pistas sin conexión.';
+
+  @override
+  String get settingsCategoryDiscordDesc =>
+      'Rich Presence local de escritorio por IPC.';
+
+  @override
+  String get settingsCategoryAdvancedDesc =>
+      'Extensiones del protocolo OpenSubsonic, atajos de teclado, registros de diagnóstico y conformidad de letras.';
+
+  @override
+  String get settingsCategoryAboutDesc =>
+      'Versión de la app, actualizaciones automáticas y enlaces del proyecto.';
+
+  @override
+  String get settingsManageLocalFolders =>
+      'Administrar carpetas de música locales';
+
+  @override
+  String get settingsManageLocalFoldersSubtitle =>
+      'Añade, activa, vuelve a analizar o quita carpetas en este dispositivo';
+
+  @override
+  String get settingsConnectRemoteServer => 'Conectar un servidor remoto';
+
+  @override
+  String get settingsConnectRemoteServerSubtitle =>
+      'Cambia de servidor o añade un servidor Onzoku / OpenSubsonic';
+
+  @override
+  String get settingsAccount => 'Cuenta';
+
+  @override
+  String get settingsAccountSubtitle =>
+      'Administra el usuario, correo electrónico y contraseña';
+
+  @override
+  String get settingsLibraryScanStatus => 'Estado del análisis de biblioteca';
+
+  @override
+  String get settingsLibraryScanStatusSubtitle =>
+      'Comprueba las pistas indexadas e inicia análisis de la biblioteca';
+
+  @override
+  String get settingsUploadMusic => 'Subir música';
+
+  @override
+  String get settingsUploadMusicSubtitle =>
+      'Envía archivos de audio o archivos comprimidos al servidor';
+
+  @override
+  String get settingsManageShares => 'Administrar enlaces compartidos';
+
+  @override
+  String get settingsManageSharesSubtitle =>
+      'Ver, copiar o revocar enlaces multimedia compartidos';
+
+  @override
+  String get settingsApiKeys => 'Claves API';
+
+  @override
+  String get settingsApiKeysSubtitle =>
+      'Genera y revoca claves API personales para tu cuenta';
+
+  @override
+  String get settingsPairTvDevice => 'Vincular un TV / Dispositivo';
+
+  @override
+  String get settingsPairTvDeviceSubtitle =>
+      'Aprueba un código de vinculación de 6 caracteres mostrado en otra pantalla';
+
+  @override
+  String get settingsOpenInKikiteApp => 'Abrir en la app Kikite';
+
+  @override
+  String get settingsOpenInKikiteAppSubtitle =>
+      'Inicia sesión en este servidor en la aplicación nativa';
+
+  @override
+  String get settingsServerAdmin => 'Administración del servidor';
+
+  @override
+  String get settingsServerAdminSubtitle =>
+      'Resumen, análisis, usuarios, claves, similitud sonora, transcodificación y registros';
+
+  @override
+  String get settingsSignOutSubtitle =>
+      'Quita el servidor y cierra la sesión activa';
+
+  @override
+  String get settingsOnzokuManager => 'Gestor de Onzoku';
+
+  @override
+  String get settingsOnzokuManagerSubtitle =>
+      'Cambia a las herramientas dedicadas de Onzoku para etiquetas, subidas, similitud sonora y servidor';
+
+  @override
+  String get settingsConnectedServer => 'Servidor conectado';
+
+  @override
+  String get settingsLocalFoldersActiveSubtitle =>
+      'Carpetas locales activas — cambia o conecta un servidor remoto';
+
+  @override
+  String get settingsSwitchServersSubtitle =>
+      'Cambia, añade o edita conexiones de servidor';
+
+  @override
+  String get settingsMusicFolders => 'Carpetas de música';
+
+  @override
+  String get settingsRescanFolder => 'Volver a analizar carpeta';
+
+  @override
+  String get settingsRemoveFolder => 'Quitar carpeta';
+
+  @override
+  String get settingsLocalFoldersManageTitle => 'Carpetas de música locales';
+
+  @override
+  String get settingsLocalFoldersManageSubtitle =>
+      'Administra carpetas del dispositivo para reproducción local sin conexión';
+
+  @override
+  String get settingsAddFolderSubtitle =>
+      'Elige o arrastra una carpeta de este dispositivo para indexar archivos de audio';
+
+  @override
+  String get settingsRescanLocalLibrary => 'Volver a analizar biblioteca local';
+
+  @override
+  String get settingsRescanLocalLibrarySubtitle =>
+      'Analiza las carpetas locales configuradas en busca de pistas nuevas o actualizadas';
+
+  @override
+  String get settingsImportM3u => 'Importar lista M3U';
+
+  @override
+  String get settingsImportM3uSubtitle =>
+      'Importa una lista .m3u o .m3u8 en Música local';
+
+  @override
+  String get settingsLayoutsTitle => 'Diseños';
+
+  @override
+  String get settingsSubLayoutsTitle => 'Subdiseños (_)';
+
+  @override
+  String get settingsSubLayoutsSubtitle =>
+      'Activados por botones de diseño dentro de otros diseños';
+
+  @override
+  String get settingsPlayerDisplayOptions =>
+      'Opciones de visualización del reproductor';
+
+  @override
+  String get settingsDefaultSidePanelTab =>
+      'Pestaña predeterminada del panel lateral';
+
+  @override
+  String get settingsDefaultSidePanelTabSubtitle =>
+      'Pestaña inicial al abrir el panel lateral del reproductor expandido';
+
+  @override
+  String get settingsShowInlineAudioSpecs =>
+      'Mostrar detalles de audio en línea';
+
+  @override
+  String get settingsShowInlineAudioSpecsSubtitle =>
+      'Muestra etiquetas de códec, frecuencia de muestreo, profundidad de bits y tasa de bits en el reproductor';
+
+  @override
+  String get settingsShowPersistentBottomBar =>
+      'Mostrar barra inferior persistente';
+
+  @override
+  String get settingsShowPersistentBottomBarSubtitle =>
+      'Mantiene visible la barra inferior fija de controles y progreso';
+
+  @override
+  String get settingsShowSidePanel => 'Mostrar panel lateral (Cola / Letra)';
+
+  @override
+  String get settingsShowSidePanelSubtitle =>
+      'Abre el panel lateral junto a la carátula en pantallas anchas';
+
+  @override
+  String get settingsShowAmbientVisualizer => 'Mostrar visualizador ambiental';
+
+  @override
+  String get settingsShowAmbientVisualizerSubtitle =>
+      'Muestra un ambiente sutil reactivo al audio detrás del reproductor expandido';
+
+  @override
+  String get settingsPreviewLayout => 'Previsualizar diseño';
+
+  @override
+  String get settingsEditLayout => 'Editar diseño';
+
+  @override
+  String get settingsLayoutOptions => 'Opciones de diseño';
+
+  @override
+  String get settingsLayoutName => 'Nombre del diseño';
+
+  @override
+  String get settingsPreviousPreset => 'Preajuste anterior';
+
+  @override
+  String get settingsNextPreset => 'Preajuste siguiente';
+
+  @override
+  String get settingsClosePreview => 'Cerrar vista previa';
+
+  @override
+  String get settingsReplayGain => 'ReplayGain';
+
+  @override
+  String get settingsReplayGainSubtitle =>
+      'Normaliza el volumen de reproducción usando etiquetas de ganancia de pista o álbum';
+
+  @override
+  String get settingsGaplessPlayback => 'Reproducción sin pausas';
+
+  @override
+  String get settingsGaplessPlaybackSubtitle =>
+      'Transiciones fluidas entre pistas consecutivas';
+
+  @override
+  String get settingsAutoExtendQueue => 'Ampliar cola automáticamente';
+
+  @override
+  String get settingsAutoExtendQueueSubtitle =>
+      'Añade pistas similares cuando queden menos de 2 canciones';
+
+  @override
+  String get settingsPrioritizeServerQueue => 'Priorizar cola del servidor';
+
+  @override
+  String get settingsPrioritizeServerQueueSubtitle =>
+      'Prefiere la cola de reproducción del servidor frente a la cola local al iniciar y al volver a la app en pausa';
+
+  @override
+  String get settingsSwipeDownMiniPlayer =>
+      'Deslizar el minirreproductor hacia abajo para detener';
+
+  @override
+  String get settingsSwipeDownMiniPlayerSubtitle =>
+      'Desliza el minirreproductor inferior hacia abajo para detener la reproducción y vaciar la cola';
+
+  @override
+  String get settingsDeviceName => 'Nombre del dispositivo';
+
+  @override
+  String get settingsNetworkAdaptiveQuality => 'Calidad adaptable a la red';
+
+  @override
+  String get settingsKeepScreenOn =>
+      'Mantener pantalla encendida al reproducir';
+
+  @override
+  String get settingsKeepScreenOnSubtitle =>
+      'Evita que la pantalla se apague durante la reproducción de audio activa';
+
+  @override
+  String get settingsPreventSleep => 'Evitar suspensión al reproducir';
+
+  @override
+  String get settingsPreventSleepSubtitle =>
+      'Impide que el sistema entre en suspensión durante la reproducción';
+
+  @override
+  String get settingsDisableBatteryOptimization =>
+      'Desactivar optimización de batería';
+
+  @override
+  String get settingsAudioOutputDevice => 'Dispositivo de salida de audio';
+
+  @override
+  String get settingsAudioOutputDeviceSubtitle =>
+      'Selecciona qué dispositivo de salida de audio recibe la reproducción.';
+
+  @override
+  String get settingsDownloadFormat => 'Formato de descarga';
+
+  @override
+  String get settingsOfflineStorageLimit =>
+      'Límite de almacenamiento sin conexión';
+
+  @override
+  String get settingsOfflineStorageLimitSubtitle =>
+      'Las pistas sin conexión menos escuchadas recientemente se eliminan automáticamente al superar el límite.';
+
+  @override
+  String get settingsAutoSyncCollections =>
+      'Sincronizar automáticamente colecciones descargadas';
+
+  @override
+  String get settingsAutoSyncCollectionsSubtitle =>
+      'Descarga automáticamente nuevas pistas añadidas a listas y álbumes descargados por Wi-Fi';
+
+  @override
+  String get settingsAutoDownloadStarred =>
+      'Descargar automáticamente pistas favoritas';
+
+  @override
+  String get settingsAutoDownloadStarredSubtitle =>
+      'Guarda automáticamente las pistas marcadas como favoritas para escucharlas sin conexión';
+
+  @override
+  String get settingsOfflineStorageAndDownloads =>
+      'Almacenamiento sin conexión y descargas';
+
+  @override
+  String get settingsCacheAndStorage => 'Caché y almacenamiento';
+
+  @override
+  String get settingsAudioStreamCache => 'Caché de transmisión de audio';
+
+  @override
+  String get settingsAudioStreamCacheSubtitle =>
+      'Pistas próximas precargadas en disco para reproducción instantánea. Las menos usadas recientemente se eliminan al superar el límite.';
+
+  @override
+  String get settingsCoverArtCache => 'Caché de carátulas';
+
+  @override
+  String get settingsCoverArtCacheSubtitle =>
+      'Carátulas de álbumes y artistas guardadas en disco. Las imágenes menos usadas recientemente se eliminan al superar el límite.';
+
+  @override
+  String get settingsDesktopRichPresenceHeading =>
+      'Rich Presence de escritorio (IPC local)';
+
+  @override
+  String get settingsDiscordRpcSubtitle =>
+      'Transmite la pista actual al cliente local de Discord mediante IPC';
+
+  @override
+  String get settingsShowWhenPaused => 'Mostrar en pausa';
+
+  @override
+  String get settingsShowWhenPausedSubtitle =>
+      'Mantiene visible el estado mientras la reproducción está en pausa';
+
+  @override
+  String get settingsShowTimestamps => 'Mostrar marcas de tiempo';
+
+  @override
+  String get settingsShowTimestampsSubtitle =>
+      'Muestra la barra de progreso transcurrido/restante en Discord';
+
+  @override
+  String get settingsDiscordStatusDisplay =>
+      'Visualización del estado en Discord';
+
+  @override
+  String get settingsDiscordStatusDisplaySubtitle =>
+      'Elige qué aparece como línea principal de estado';
+
+  @override
+  String get settingsActivityType => 'Tipo de actividad';
+
+  @override
+  String get settingsActivityTypeSubtitle =>
+      'Verbo mostrado junto a Kikite en tu perfil de Discord';
+
+  @override
+  String get settingsCoverArtSource => 'Origen de la carátula';
+
+  @override
+  String get settingsDiscordClientId => 'ID de cliente de Discord';
+
+  @override
+  String get settingsDiscordAppClientId =>
+      'ID de aplicación / cliente de Discord';
+
+  @override
+  String get settingsServerDiscordHeading =>
+      'Presencia de Discord en el servidor (Todos los dispositivos)';
+
+  @override
+  String get settingsEnableServerDiscord =>
+      'Activar presencia de Discord en el servidor';
+
+  @override
+  String get settingsEnableServerDiscordSubtitle =>
+      'Actualiza tu estado de Discord desde Web, móvil y escritorio mediante Onzoku';
+
+  @override
+  String get settingsStatusDisplayText => 'Texto de visualización del estado';
+
+  @override
+  String get settingsOpenSubsonicExtensions => 'Extensiones OpenSubsonic';
+
+  @override
+  String get settingsExtFormPost => 'Usar solicitudes POST (formPost)';
+
+  @override
+  String get settingsExtSongLyrics => 'Letras estructuradas (songLyrics)';
+
+  @override
+  String get settingsExtSongLyricsV2 =>
+      'Letras sincronizadas por palabra (songLyrics v2)';
+
+  @override
+  String get settingsExtSonicSimilarity => 'Similitud sonora (sonicSimilarity)';
+
+  @override
+  String get settingsExtIndexBasedQueue =>
+      'Cola basada en índices (indexBasedQueue)';
+
+  @override
+  String get settingsExtPlaybackReport =>
+      'Informes de reproducción (playbackReport)';
+
+  @override
+  String get settingsExtTranscodeOffset =>
+      'Desplazamiento de tiempo de transcodificación (transcodeOffset)';
+
+  @override
+  String get settingsToolsAndDiagnostics => 'Herramientas y diagnóstico';
+
+  @override
+  String get settingsKeyboardShortcuts => 'Atajos de teclado';
+
+  @override
+  String get settingsKeyboardShortcutsSubtitle =>
+      'Espacio/K reproducir-pausar, flechas buscar y volumen, Mayús+flechas saltar';
+
+  @override
+  String get settingsAppLogs => 'Registros de la app';
+
+  @override
+  String get settingsAppLogsSubtitle =>
+      'Ver, filtrar y exportar registros del cliente';
+
+  @override
+  String get settingsCheckLyricsConformance =>
+      'Comprobar conformidad de letras';
+
+  @override
+  String get settingsDesktopHeading => 'Escritorio';
+
+  @override
+  String get settingsResetToDefault => 'Restablecer valores predeterminados';
+
+  @override
+  String get settingsCheckUpdatesAuto =>
+      'Buscar actualizaciones automáticamente';
+
+  @override
+  String get settingsCheckUpdatesAutoSubtitle =>
+      'Comprueba periódicamente las versiones en GitHub en segundo plano';
+
+  @override
+  String get settingsLinksHeading => 'Enlaces';
+
+  @override
+  String get settingsGitHubRepo => 'Repositorio de GitHub';
+
+  @override
+  String get settingsReleases => 'Versiones';
+
+  @override
+  String get settingsReleasesSubtitle =>
+      'Descarga compilaciones y consulta las notas de la versión';
+
+  @override
+  String get settingsReportIssue => 'Informar de un problema';
+
+  @override
+  String get settingsReportIssueSubtitle =>
+      'Envía informes de errores o solicitudes de funciones en GitHub';
+
+  @override
+  String get settingsReCheckShizuku => 'Volver a comprobar estado de Shizuku';
+
+  @override
+  String get ambienceOff => 'Desactivado';
+
+  @override
+  String get ambienceSolid => 'Sólido';
+
+  @override
+  String get ambienceGradient => 'Degradado';
+
+  @override
+  String get ambienceBlur => 'Desenfoque';
+
+  @override
+  String get tvModeAuto => 'Auto';
+
+  @override
+  String get tvModeOn => 'Activado';
+
+  @override
+  String get tvModeOff => 'Desactivado';
+
+  @override
+  String get detailAddTracks => 'Añadir pistas';
+
+  @override
+  String get detailClearFilter => 'Limpiar filtro';
+
+  @override
+  String get detailClonePlaylist => 'Clonar lista…';
+
+  @override
+  String get detailFilterPlaylist => 'Filtrar lista…';
+
+  @override
+  String get detailFilterTracks => 'Filtrar pistas…';
+
+  @override
+  String get detailMoreOptions => 'Más opciones…';
+
+  @override
+  String get detailPlaylistTools => 'Herramientas de lista';
+
+  @override
+  String get detailRemoveDuplicates => 'Quitar duplicados';
+
+  @override
+  String get detailSavePlaylist => 'Guardar lista';
+
+  @override
+  String get detailSimilarArtists => 'Artistas similares';
+
+  @override
+  String get detailSinglesAndEps => 'Sencillos y EP';
+
+  @override
+  String get detailSortAndSaveOrder => 'Ordenar y guardar orden…';
+
+  @override
+  String get detailPlaylistEmpty => 'Esta lista aún no tiene pistas.';
+
+  @override
+  String get detailTopSongs => 'Canciones populares';
+
+  @override
+  String get detailTrackOptions => 'Opciones de pista';
+
+  @override
+  String get detailUndo => 'Deshacer';
+
+  @override
+  String get lyricsAddOrEdit => 'Añadir / editar letra';
+
+  @override
+  String get lyricsBilingual => 'Bilingüe';
+
+  @override
+  String get lyricsCopyLine => 'Copiar línea';
+
+  @override
+  String get lyricsCopyQuote => 'Copiar cita compartible';
+
+  @override
+  String get lyricsLoadError => 'No se pudo cargar la letra';
+
+  @override
+  String get lyricsFollow => 'Seguir';
+
+  @override
+  String get lyricsInstrumental => 'Instrumental';
+
+  @override
+  String get lyricsOptions => 'Opciones de letra';
+
+  @override
+  String get lyricsTrack => 'Pista de letra';
+
+  @override
+  String get lyricsNoneFound => 'No se encontró letra';
+
+  @override
+  String get lyricsNoTrackPlaying => 'Ninguna pista en reproducción';
+
+  @override
+  String get lyricsOpenSyncedEditor => 'Abrir editor de letra sincronizada';
+
+  @override
+  String get lyricsInstrumentalNotice =>
+      'La fuente marca esta grabación como instrumental.';
+
+  @override
+  String get lyricsStartPlayingHint =>
+      'Reproduce una pista para cargar la letra sincronizada.';
+
+  @override
+  String get lyricsTapToReset => 'Toca para restablecer';
+
+  @override
+  String get lyricsTimingOffset => 'Desfase de tiempo (guardado por pista)';
+
+  @override
+  String get trackInfoTitle => 'Información y créditos de la pista';
+
+  @override
+  String get trackInfoAudioSpecs => 'Especificaciones de audio';
+
+  @override
+  String get trackInfoFormat => 'Formato';
+
+  @override
+  String get trackInfoBitrate => 'Tasa de bits';
+
+  @override
+  String get trackInfoResolution => 'Resolución';
+
+  @override
+  String get trackInfoChannels => 'Canales';
+
+  @override
+  String get trackInfoDuration => 'Duración';
+
+  @override
+  String get trackInfoFileSize => 'Tamaño del archivo';
+
+  @override
+  String get trackInfoFilePath => 'Ruta del archivo';
+
+  @override
+  String get trackInfoMetadata => 'Metadatos';
+
+  @override
+  String get trackInfoTrackDisc => 'Pista / Disco';
+
+  @override
+  String get trackInfoYear => 'Año';
+
+  @override
+  String get trackInfoBpm => 'BPM';
+
+  @override
+  String get trackInfoGenres => 'Géneros';
+
+  @override
+  String get trackInfoMoods => 'Estados de ánimo';
+
+  @override
+  String get trackInfoPlayCount => 'Reproducciones';
+
+  @override
+  String get trackInfoLastPlayed => 'Última reproducción';
+
+  @override
+  String get trackInfoAverageRating => 'Valoración media';
+
+  @override
+  String get trackInfoReplayGainTrack => 'ReplayGain (pista)';
+
+  @override
+  String get trackInfoReplayGainAlbum => 'ReplayGain (álbum)';
+
+  @override
+  String get trackInfoCredits => 'Créditos y notas';
+
+  @override
+  String get trackInfoComposer => 'Compositor';
+
+  @override
+  String get trackInfoComment => 'Comentario';
+
+  @override
+  String get trackInfoNoDetails => 'Sin detalles disponibles';
+
+  @override
+  String get eqTitle => 'Ecualizador y DSP de audio';
+
+  @override
+  String get eq10Band => 'Ecualizador de 10 bandas';
+
+  @override
+  String get eqAudiophileDsp => 'DSP AUDIÓFILO';
+
+  @override
+  String get eqPreset => 'Preajuste';
+
+  @override
+  String get eqSavePreset => 'Guardar preajuste…';
+
+  @override
+  String get eqSavePresetTitle => 'Guardar preajuste de EQ';
+
+  @override
+  String get eqSavePresetSubtitle =>
+      'Guarda la curva actual de EQ de 10 bandas y el preamplificador';
+
+  @override
+  String get eqPreamp => 'Preamplificador';
+
+  @override
+  String get eqExclusiveMode => 'Modo de audio exclusivo / bit-perfect';
+
+  @override
+  String get eqExclusiveModeSubtitle =>
+      'Solicita acceso exclusivo al hardware mediante mpv audio-exclusive';
+
+  @override
+  String get eqMonoDownmix => 'Mezcla a mono';
+
+  @override
+  String get eqMonoDownmixSubtitle =>
+      'Combina los canales izquierdo y derecho por igual en mono';
+
+  @override
+  String get eqStereoBalance => 'Balance estéreo I/D';
+
+  @override
+  String get eqPitchShift => 'Cambio de tono';
+
+  @override
+  String get eqSkipSilence => 'Omitir silencios';
+
+  @override
+  String get sessionTitle => 'Sesión de escucha';
+
+  @override
+  String get sessionRefresh => 'Actualizar sesiones';
+
+  @override
+  String get sessionListenHere => 'Escuchar aquí';
+
+  @override
+  String get sessionListenHereSubtitle =>
+      'Reproducir audio sincronizado también en este dispositivo';
+
+  @override
+  String get sessionShareTitle => 'Compartir sesión (Escuchar juntos)';
+
+  @override
+  String get sessionShareSubtitle =>
+      'Permite que otros usuarios de este servidor se unan con un código';
+
+  @override
+  String get sessionShowInDiscord => 'Mostrar en Discord RPC';
+
+  @override
+  String get sessionGuestAccess => 'Acceso de invitados';
+
+  @override
+  String get sessionJoinCode => 'Código de unión';
+
+  @override
+  String get sessionJoin => 'Unirse';
+
+  @override
+  String get sessionLeave => 'Salir';
+
+  @override
+  String get sessionLeaveFull => 'Salir de la sesión';
+
+  @override
+  String get sessionJoinRemoteGuest =>
+      'Unirse a Escuchar juntos remoto como invitado';
+
+  @override
+  String get sessionJoinAsGuestTitle =>
+      'Unirse a Escuchar juntos como invitado';
+
+  @override
+  String get sessionJoinAsGuestAction => 'Unirse como invitado';
+
+  @override
+  String get sessionDisplayName => 'Nombre visible';
+
+  @override
+  String get sessionGuestNotice =>
+      'Sesión temporal de invitado — no se guardará ninguna cuenta del servidor.';
+
+  @override
+  String get sessionControl => 'Control';
+
+  @override
+  String get sessionListenOnly => 'Solo escuchar';
+
+  @override
+  String get sessionFullQueue => 'Cola completa';
+
+  @override
+  String get playlistEdit => 'Editar lista';
+
+  @override
+  String get playlistClone => 'Clonar lista';
+
+  @override
+  String get playlistDeleteConfirm => '¿Eliminar lista?';
+
+  @override
+  String get playlistDescription => 'Descripción';
+
+  @override
+  String get playlistDescriptionOptional => 'Descripción (opcional)';
+
+  @override
+  String get playlistPublic => 'Lista pública';
+
+  @override
+  String get playlistImport => 'Importar';
+
+  @override
+  String get playlistDuplicateTracks => 'Pistas duplicadas';
+
+  @override
+  String get playlistAddAnyway => 'Añadir de todos modos';
+
+  @override
+  String get playlistInPlaylist => 'En la lista';
+
+  @override
+  String get playlistAscending => 'Ascendente';
+
+  @override
+  String get playlistDescending => 'Descendente';
+
+  @override
+  String get playlistAppendTracks => 'Añadir pistas al final';
+
+  @override
+  String get playlistReplaceTracks => 'Reemplazar pistas';
+
+  @override
+  String get playlistNoDuplicates => 'No se encontraron pistas duplicadas';
+
+  @override
+  String get smartPlaylistTemplates => 'Plantillas:';
+
+  @override
+  String get smartPlaylistAddRule => 'Añadir regla';
+
+  @override
+  String get smartPlaylistAddGroup => 'Añadir grupo de reglas';
+
+  @override
+  String get smartPlaylistAllAnd => 'Todas (AND)';
+
+  @override
+  String get smartPlaylistAnyOr => 'Cualquiera (OR)';
+
+  @override
+  String get smartPlaylistField => 'Campo';
+
+  @override
+  String get smartPlaylistOperator => 'Operador';
+
+  @override
+  String get smartPlaylistValue => 'Valor';
+
+  @override
+  String get smartPlaylistMaxItems => 'Máx. elementos';
+
+  @override
+  String get smartPlaylistYes => 'Sí';
+
+  @override
+  String get smartPlaylistNo => 'No';
+
+  @override
+  String get sharesTitle => 'Enlaces compartidos';
+
+  @override
+  String get sharesCreateLink => 'Crear enlace compartido';
+
+  @override
+  String get sharesEditShare => 'Editar enlace compartido';
+
+  @override
+  String get sharesDeleteShare => 'Eliminar enlace compartido';
+
+  @override
+  String get sharesDeleteConfirm => '¿Eliminar enlace compartido?';
+
+  @override
+  String get sharesCopyUrl => 'Copiar URL';
+
+  @override
+  String get sharesShowQr => 'Mostrar código QR';
+
+  @override
+  String get sharesExpires => 'Caduca';
+
+  @override
+  String get sharesNever => 'Nunca';
+
+  @override
+  String get sharesIn24Hours => 'En 24 horas';
+
+  @override
+  String get sharesIn7Days => 'En 7 días';
+
+  @override
+  String get sharesIn30Days => 'En 30 días';
+
+  @override
+  String get sharesPasswordOptional => 'Contraseña (opcional)';
+
+  @override
+  String get sharesLeaveBlankOpen => 'Déjalo en blanco para un enlace abierto';
+
+  @override
+  String get sharesRemovePassword => 'Quitar protección por contraseña';
+
+  @override
+  String get sharesUpdated => 'Enlace compartido actualizado';
+
+  @override
+  String get sleepTimerEndOfTrack => 'Fin de la pista actual';
+
+  @override
+  String get sleepTimerTurnOff => 'Desactivar temporizador';
+
+  @override
+  String get paletteGoHome => 'Ir a Inicio';
+
+  @override
+  String get paletteGoLibrary => 'Ir a Biblioteca';
+
+  @override
+  String get paletteGoPlaylists => 'Ir a Listas';
+
+  @override
+  String get paletteGoDownloads => 'Ir a Descargas';
+
+  @override
+  String get paletteGoSettings => 'Ir a Ajustes';
+
+  @override
+  String get palettePlayPause => 'Reproducir / Pausar';
+
+  @override
+  String get paletteNextTrack => 'Pista siguiente';
+
+  @override
+  String get palettePreviousTrack => 'Pista anterior';
+
+  @override
+  String get paletteToggleShuffle => 'Alternar aleatorio';
+
+  @override
+  String get paletteCycleRepeat => 'Cambiar modo de repetición';
+
+  @override
+  String get paletteCancelSleepTimer => 'Cancelar temporizador';
+
+  @override
+  String get paletteCycleTheme => 'Cambiar tema de color';
+
+  @override
+  String get paletteCycleLayout => 'Cambiar diseño del reproductor';
+
+  @override
+  String get paletteBookmarks => 'Marcadores';
+
+  @override
+  String get paletteKeyboardShortcuts => 'Atajos de teclado';
+
+  @override
+  String get podcastsTitle => 'Podcasts';
+
+  @override
+  String get podcastsSubtitle =>
+      'Administra suscripciones, descarga episodios y escucha';
+
+  @override
+  String get podcastsSubscribe => 'Suscribirse';
+
+  @override
+  String get podcastsSubscribeTitle => 'Suscribirse al podcast';
+
+  @override
+  String get podcastsRssFeedUrl => 'URL del feed RSS';
+
+  @override
+  String get podcastsNoSubscriptions => 'Sin suscripciones a podcasts';
+
+  @override
+  String get podcastsNoEpisodes =>
+      'Aún no hay episodios disponibles para este canal.';
+
+  @override
+  String get podcastsNoRecentEpisodes =>
+      'No hay episodios de podcast recientes';
+
+  @override
+  String get podcastsPlayEpisode => 'Reproducir episodio';
+
+  @override
+  String get podcastsDownloadEpisode => 'Descargar episodio en el servidor';
+
+  @override
+  String get podcastsDeleteChannel => 'Eliminar canal';
+
+  @override
+  String get podcastsDeleteEpisode => 'Eliminar episodio';
+
+  @override
+  String get podcastsUnsubscribe => 'Cancelar suscripción al canal';
+
+  @override
+  String get podcastsRefreshAll =>
+      'Actualizar todos los podcasts en el servidor';
+
+  @override
+  String get radioTitle => 'Radio por internet';
+
+  @override
+  String get radioSubtitle =>
+      'Escucha emisoras de radio por internet en directo configuradas en tu servidor';
+
+  @override
+  String get radioAddStation => 'Añadir emisora';
+
+  @override
+  String get radioEditStation => 'Editar emisora';
+
+  @override
+  String get radioDeleteStation => 'Eliminar emisora de radio';
+
+  @override
+  String get radioNoStations => 'No hay emisoras de radio por internet';
+
+  @override
+  String get radioNoStationsHint =>
+      'Añade una URL de transmisión para empezar a escuchar emisoras de radio en directo.';
+
+  @override
+  String get radioStationName => 'Nombre de la emisora';
+
+  @override
+  String get radioStreamUrl => 'URL de transmisión';
+
+  @override
+  String get radioHomepageUrl => 'URL de la página web (opcional)';
+
+  @override
+  String get radioPlayStation => 'Reproducir emisora';
+
+  @override
+  String get radioRefreshStations => 'Actualizar emisoras';
+
+  @override
+  String get radioLiveBadge => 'EN DIRECTO';
+
+  @override
+  String get tagEditorOpenTagging => 'Abrir etiquetado';
+
+  @override
+  String get tagEditorArtists => 'Artista(s)';
+
+  @override
+  String get tagEditorAlbumArtists => 'Artista(s) del álbum';
+
+  @override
+  String get tagEditorAlbumTitle => 'Título del álbum';
+
+  @override
+  String get tagEditorGenre => 'Género';
+
+  @override
+  String get tagEditorTrack => 'Pista';
+
+  @override
+  String get tagEditorTrackTotal => 'Total de pistas';
+
+  @override
+  String get tagEditorDisc => 'Disco';
+
+  @override
+  String get tagEditorDiscTotal => 'Total de discos';
+
+  @override
+  String get tagEditorLabel => 'Sello discográfico';
+
+  @override
+  String get tagEditorAutoTagBeets => 'Etiquetar automáticamente con Beets';
+
+  @override
+  String get tagEditorAutoTagAlbumBeets =>
+      'Etiquetar álbum automáticamente con Beets';
+
+  @override
+  String get tagEditorAutoTagArtistBeets =>
+      'Etiquetar artista automáticamente con Beets';
+
+  @override
+  String get tagEditorNewArtistName => 'Nuevo nombre del artista';
+
+  @override
+  String get uploadFilesTitle => 'Subir archivos';
+
+  @override
+  String get uploadAddFiles => 'Añadir archivos';
+
+  @override
+  String get uploadAddFolder => 'Añadir carpeta';
+
+  @override
+  String get uploadBrowse => 'Explorar';
+
+  @override
+  String get uploadDestination => 'Destino de subida';
+
+  @override
+  String get uploadDestinationFolder => 'Carpeta de destino';
+
+  @override
+  String get uploadServerDefault => 'Predeterminado del servidor';
+
+  @override
+  String get uploadYourLibrary => 'Tu biblioteca de subidas';
+
+  @override
+  String get uploadPrivate => 'Privado';
+
+  @override
+  String get uploadVisibleToAll => 'Visible para todos';
+
+  @override
+  String get uploadDropHint =>
+      'Arrastra archivos de audio o carpetas para subir';
+
+  @override
+  String get uploadNoFilesQueued => 'Aún no hay archivos en cola';
+
+  @override
+  String get uploadScan => 'Analizar';
+
+  @override
+  String get authServers => 'Servidores';
+
+  @override
+  String get authAddServer => 'Añadir servidor';
+
+  @override
+  String get authEditServer => 'Editar servidor';
+
+  @override
+  String get settingsReplayGainPreAmp => 'Preamplificación ReplayGain';
+
+  @override
+  String get settingsCrossfade => 'Fundido cruzado';
+
+  @override
+  String get settingsMobileDataQuality => 'Calidad en datos móviles';
+
+  @override
+  String get settingsDownloadsFolder => 'Carpeta de descargas';
+
+  @override
+  String get settingsMetadataLyricsCache => 'Caché de metadatos y letras';
+
+  @override
+  String get settingsAppUpdates => 'Actualizaciones de la app';
+
+  @override
+  String get settingsCheckForUpdates => 'Buscar actualizaciones';
 }
