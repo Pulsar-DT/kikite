@@ -10,7 +10,7 @@ Kikite 在 **Linux、macOS 与 Windows** 上提供了一个轻量级、跨平台
 
 如果你想直接使用现成的小组件、插件、命令行工具或 SDK，请访问官方配套仓库：
 
-👉 **[`github.com/Pulsar-DT/kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations)**
+👉 **[`github.com/Pulsar-DT/kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md)**
 
 包含基于 IPC v1 构建的官方集成与工具链：
 - **Linux：** Waybar、Polybar、Hyprland、KDE Plasma、Denial

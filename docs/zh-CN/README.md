@@ -2,7 +2,7 @@
 
 # Kikite 文档
 
-欢迎查阅 **Kikite**（`v0.0.93`）官方文档。Kikite 是一款基于 Flutter 构建的统一跨平台音乐播放器，支持 **OpenSubsonic**、**[Onzoku](https://github.com/Pulsar-DT/onzoku)** 以及独立**本地文件夹**。
+欢迎查阅 **Kikite**（`v0.0.93`）官方文档。Kikite 是一款基于 Flutter 构建的统一跨平台音乐播放器，支持 **OpenSubsonic**、**[Onzoku](https://github.com/Pulsar-DT/onzoku/blob/main/README.zh-CN.md)** 以及独立**本地文件夹**。
 
 ![Kikite 桌面端主页与快速精选](../images/desktop-hero.png)
 
@@ -18,7 +18,7 @@
 | **[同步听歌与 Discord RPC](./listen-along-and-discord-rpc.md)** | 共享会话、联邦同步听歌、临时访客模式（`guestToken`）、二维码分享、NTP/RTT 协同起播、**PLL 微同步**、**循环同步**、快速**「在此设备收听」**无缝接力、客户端 IPC Discord RPC（`设置 → Discord`）、服务端 Discord 状态展示（**Onzoku 管理器（`/onzoku`）→ Discord Presence**）以及 `kikite://session/<CODE>` 深度链接。 |
 | **[歌词、元数据与上传](./lyrics-metadata-and-uploads.md)** | 支持拖拽与多格式的**同步歌词编辑器**（`.lrc`、`.elrc`、`.srt`、`.vtt`、`.ttml`、`.ass`、`.txt`）、**LRCLIB 发布**、本地文件夹旁挂 `.lrc` 编辑、**Picard 风格 MusicBrainz 标签器**（可视化候选匹配、逐曲差异对比、搜索/MBID 对话框、浏览器 `[Tagger]` `tport` 监听、纯 POST `/release/add` 与 `/recording/create` 投稿、一键 MetaBrainz OAuth2 PKCE）、**Onzoku 管理器（`/onzoku`）**、流派/年代/文件夹浏览、多选批量操作、声学桥接（Acoustic Bridge）、智能播放列表以及车载/系统媒体集成。 |
 | **[主题与界面自定义](./themes-and-customization.md)** | 10 套主题（8 套精选多色调主题 + **Material You** 与 **Material You AMOLED**）、**Material Color Utilities（Celebi + Score + HCT）**封面取色、**自动浅色/深色**系统主题组合、`matugen`/GTK/XDG Portal 实时热重载、主窗口/设置/管理器无边框标题栏、桌面窗口透明与不透明度滑块、Wayland SNI 托盘、下滑收起迷你播放器、折叠屏适配与云端偏好同步。 |
-| **[桌面 IPC 协议（v1）](./ipc.md)** | 跨平台本地 HTTP/JSON + SSE（Linux/macOS 另支持 Unix 套接字）桥接，包含发现文件、`/search`、`/cover`、`/lyrics` 与 `/control`，以及官方 **[kikite-integrations](https://github.com/Pulsar-DT/kikite-integrations)** 插件套件（Waybar、Polybar、Hyprland、KDE Plasma、Denial、SketchyBar、macOS MenuBar、Windows、OBS、`kikite-ctl`、Go SDK）。 |
+| **[桌面 IPC 协议（v1）](./ipc.md)** | 跨平台本地 HTTP/JSON + SSE（Linux/macOS 另支持 Unix 套接字）桥接，包含发现文件、`/search`、`/cover`、`/lyrics` 与 `/control`，以及官方 **[kikite-integrations](https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md)** 插件套件（Waybar、Polybar、Hyprland、KDE Plasma、Denial、SketchyBar、macOS MenuBar、Windows、OBS、`kikite-ctl`、Go SDK）。 |
 | **[故障排查与常见问题](./troubleshooting-and-faq.md)** | 流媒体与转码音质、清理本地与服务端缓存、Linux 原生 Wayland + Vulkan 依赖与旧版凭证库迁移、本地文件夹模式、MusicBrainz `tport`/OAuth2、桌面 IPC、Discord RPC、隐私说明与诊断方法。 |
 
 ---
@@ -27,7 +27,7 @@
 
 - **GitHub Wiki：** [github.com/Pulsar-DT/kikite/wiki](https://github.com/Pulsar-DT/kikite/wiki)
 - **发布版本与下载：** [github.com/Pulsar-DT/kikite/releases](https://github.com/Pulsar-DT/kikite/releases)
-- **桌面集成与 Go SDK：** [github.com/Pulsar-DT/kikite-integrations](https://github.com/Pulsar-DT/kikite-integrations)
-- **配套服务端（Onzoku）：** [github.com/Pulsar-DT/onzoku](https://github.com/Pulsar-DT/onzoku)
+- **桌面集成与 Go SDK：** [github.com/Pulsar-DT/kikite-integrations](https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md)
+- **配套服务端（Onzoku）：** [github.com/Pulsar-DT/onzoku](https://github.com/Pulsar-DT/onzoku/blob/main/README.zh-CN.md)
 - **隐私政策：** [PRIVACY.md](../../PRIVACY.md)
 - **更新日志：** [CHANGELOG.md](../../CHANGELOG.md)

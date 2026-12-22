@@ -2,7 +2,7 @@
 
 # 快速上手 Kikite
 
-Kikite 是一款跨平台音乐播放器，支持 **[Onzoku](https://github.com/Pulsar-DT/onzoku)**、任意 **OpenSubsonic / Subsonic** 服务器（如 Navidrome、Gonic 或 Subsonic）以及完全无需服务器的独立**本地文件夹模式**。即使未配置任何服务器，你也可以直接启动 Kikite，以临时访客身份加入好友的 Onzoku 同步听歌（Listen-Along）会话。
+Kikite 是一款跨平台音乐播放器，支持 **[Onzoku](https://github.com/Pulsar-DT/onzoku/blob/main/README.zh-CN.md)**、任意 **OpenSubsonic / Subsonic** 服务器（如 Navidrome、Gonic 或 Subsonic）以及完全无需服务器的独立**本地文件夹模式**。即使未配置任何服务器，你也可以直接启动 Kikite，以临时访客身份加入好友的 Onzoku 同步听歌（Listen-Along）会话。
 
 ![Kikite 桌面端主页](../images/desktop-hero.png)
 

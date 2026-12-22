@@ -5,10 +5,10 @@
 <div align="center">
   <img src="assets/icons/kikite-github-icon.svg" alt="Kikite" width="84" height="84" />
   <h1>Kikite</h1>
-  <p><strong>面向 OpenSubsonic、<a href="https://github.com/Pulsar-DT/onzoku">Onzoku</a> 与独立本地文件夹的统一跨平台音乐播放器 — 基于 Flutter 构建，支持桌面端、移动端、电视端、折叠屏、Web 与车载系统。</strong></p>
+  <p><strong>面向 OpenSubsonic、<a href="https://github.com/Pulsar-DT/onzoku/blob/main/README.zh-CN.md">Onzoku</a> 与独立本地文件夹的统一跨平台音乐播放器 — 基于 Flutter 构建，支持桌面端、移动端、电视端、折叠屏、Web 与车载系统。</strong></p>
 
   <p>
-    <a href="https://github.com/Pulsar-DT/onzoku"><img src="https://img.shields.io/badge/Companion%20Server-Onzoku-0f766e?style=flat-square&logo=go&logoColor=white" alt="Companion Server: Onzoku" /></a>
+    <a href="https://github.com/Pulsar-DT/onzoku/blob/main/README.zh-CN.md"><img src="https://img.shields.io/badge/Companion%20Server-Onzoku-0f766e?style=flat-square&logo=go&logoColor=white" alt="Companion Server: Onzoku" /></a>
     <a href="https://github.com/Pulsar-DT/kikite/releases"><img src="https://img.shields.io/github/v/release/Pulsar-DT/kikite?include_prereleases&style=flat-square&color=0f766e" alt="Release" /></a>
     <a href="https://github.com/Pulsar-DT/kikite/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Pulsar-DT/kikite/release.yml?style=flat-square&label=CI" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Flutter-3.50%2B-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter" />
@@ -23,9 +23,9 @@
     <a href="#核心亮点">核心亮点</a> •
     <a href="https://github.com/Pulsar-DT/kikite/wiki"><strong>Wiki</strong></a> •
     <a href="docs/zh-CN/README.md">文档</a> •
-    <a href="https://github.com/Pulsar-DT/kikite-integrations">桌面集成</a> •
+    <a href="https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md">桌面集成</a> •
     <a href="#从源码构建">源码构建</a> •
-    <a href="https://github.com/Pulsar-DT/onzoku">Onzoku 服务端</a> •
+    <a href="https://github.com/Pulsar-DT/onzoku/blob/main/README.zh-CN.md">Onzoku 服务端</a> •
     <a href="PRIVACY.md">隐私政策</a>
   </p>
 </div>
@@ -47,9 +47,9 @@
 | **Linux** | [`x64 .deb`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.deb) · [`x64 .rpm`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.rpm) · [`x64 .pkg.tar.zst`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.pkg.tar.zst) · [`x64 .AppImage`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.AppImage) · [`x64 .tar.gz`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-x64.tar.gz)<br>[`ARM64 .deb`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.deb) · [`ARM64 .rpm`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.rpm) · [`ARM64 .pkg.tar.zst`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.pkg.tar.zst) · [`ARM64 .AppImage`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.AppImage) · [`ARM64 .tar.gz`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-linux-arm64.tar.gz) | **原生 Wayland + Vulkan + Impeller**（零 GTK、零 OpenGL、零 X11）；支持 Debian/Ubuntu、Fedora/openSUSE、Arch、[Flatpak](linux/packaging/flatpak/README.md)、[Nix Flake](flake.nix) 与 [Denial OS](linux/packaging/denial/README.md) |
 | **Android** | [`arm64 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-arm64.apk) · [`armv7 .apk`](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-android-armv7.apk) | 支持 Android Auto（自动恢复播放）、**Android TV / Google TV / Fire TV**（Leanback 10-Foot 界面）、桌面小组件、10 段 EQ、Chromecast 与折叠屏 |
 | **iOS** | [`.ipa`（未签名）](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-ios-unsigned.ipa) | 支持 Apple CarPlay 与 Siri 语音播放 |
-| **Web** | [`.tar.gz` 静态 SPA](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-web.tar.gz) · [`ghcr.io/pulsar-dt/kikite`](https://github.com/Pulsar-DT/kikite/pkgs/container/kikite) | 支持 Web Audio API 10 段 EQ/DSP 与音量无关频谱可视化；已**开箱内置**于 [`ghcr.io/pulsar-dt/onzoku`](https://github.com/Pulsar-DT/onzoku) |
+| **Web** | [`.tar.gz` 静态 SPA](https://github.com/Pulsar-DT/kikite/releases/latest/download/kikite-web.tar.gz) · [`ghcr.io/pulsar-dt/kikite`](https://github.com/Pulsar-DT/kikite/pkgs/container/kikite) | 支持 Web Audio API 10 段 EQ/DSP 与音量无关频谱可视化；已**开箱内置**于 [`ghcr.io/pulsar-dt/onzoku`](https://github.com/Pulsar-DT/onzoku/blob/main/README.zh-CN.md) |
 
-兼容**任意 OpenSubsonic / Subsonic 服务器**（[Onzoku](https://github.com/Pulsar-DT/onzoku)、Navidrome、Gonic、Subsonic），也支持完全离线的**[本地文件夹模式](docs/zh-CN/getting-started.md#本地文件夹模式离线无需服务器)**，或通过[临时访客模式](docs/zh-CN/listen-along-and-discord-rpc.md)在**无需配置任何服务器**的情况下直接加入好友的 Onzoku 同步听歌（Listen-Along）会话。
+兼容**任意 OpenSubsonic / Subsonic 服务器**（[Onzoku](https://github.com/Pulsar-DT/onzoku/blob/main/README.zh-CN.md)、Navidrome、Gonic、Subsonic），也支持完全离线的**[本地文件夹模式](docs/zh-CN/getting-started.md#本地文件夹模式离线无需服务器)**，或通过[临时访客模式](docs/zh-CN/listen-along-and-discord-rpc.md)在**无需配置任何服务器**的情况下直接加入好友的 Onzoku 同步听歌（Listen-Along）会话。
 
 ---
 
@@ -153,7 +153,7 @@
 
 - **Linux 原生 Wayland + Vulkan + Impeller 与全套打包体系** — 自研独立 Linux 运行器，**零 GTK、零 GLib、零 OpenGL、零 X11**，支持帧同步 Vulkan 窗口缩放、Wayland SNI 系统托盘、XDG Portals，并提供 `.deb`、`.rpm`、`.pkg.tar.zst`（Arch）、`.AppImage`、`.tar.gz`、Flatpak、Nix Flake 与 Denial OS 安装包。（[指南 →](docs/zh-CN/getting-started.md#linux-原生-wayland--vulkan--impeller-与打包)）
 - **独立本地文件夹模式** — 无需配置任何服务器即可完全离线使用 Kikite：纯 Dart 增量标签扫描器（20+ 格式）、ReplayGain、文件夹与内嵌封面、M3U/M3U8 导入导出以及旁挂 `.lrc` / `.lyricsfile.yaml` 歌词编辑。（[指南 →](docs/zh-CN/getting-started.md#本地文件夹模式离线无需服务器)）
-- **跨平台桌面 IPC v1 与集成生态** — 统一的本地 HTTP/JSON + SSE（Linux/macOS 另支持 Unix 套接字）桥接协议，附带发现文件、`/search`、`/cover`、`/lyrics` 与播放控制接口。现成插件托管于 **[`kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations)**，涵盖 **Waybar、Polybar、Hyprland、KDE Plasma、Denial、SketchyBar、macOS MenuBar、Windows、OBS、`kikite-ctl` 与 Go SDK**。（[协议 →](docs/zh-CN/ipc.md)）
+- **跨平台桌面 IPC v1 与集成生态** — 统一的本地 HTTP/JSON + SSE（Linux/macOS 另支持 Unix 套接字）桥接协议，附带发现文件、`/search`、`/cover`、`/lyrics` 与播放控制接口。现成插件托管于 **[`kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md)**，涵盖 **Waybar、Polybar、Hyprland、KDE Plasma、Denial、SketchyBar、macOS MenuBar、Windows、OBS、`kikite-ctl` 与 Go SDK**。（[协议 →](docs/zh-CN/ipc.md)）
 - **10 段 EQ、发烧级 DSP、极速起播与音量无关频谱可视化** — 带前级增益与自定义预设的 10 段均衡器（桌面端、Android、Web）、跳过静音、单声道混音、立体声平衡、音高偏移、独占模式、A-B 循环、双卡座重叠淡入淡出、极速起播与队列切换、500 MiB 完整性校验音频/封面缓存，以及**全平台 7 种风格的音量无关实时 FFT 可视化**（Android、iOS、macOS、Linux、Windows、Web）。（[指南 →](docs/zh-CN/audio-visualizer-and-playback.md)）
 - **高精度同步听歌与 Discord RPC** — 支持共享、联邦与免配置临时访客会话，具备 NTP/RTT 协同起播、**PLL 微同步**、**循环同步**、快速**「在此设备收听」**无缝接力、二维码分享，以及客户端和服务端双模式 Discord RPC。（[指南 →](docs/zh-CN/listen-along-and-discord-rpc.md)）
 - **Picard 风格 MusicBrainz 标签器与多格式歌词编辑器** — 可视化候选匹配与逐曲差异预览、搜索/MBID 查询、浏览器 `[Tagger]` `tport` 回环监听、纯 POST 的 MusicBrainz 发行版（`/release/add`）与独立录音（`/recording/create`）投稿，以及**一键 MetaBrainz OAuth2（PKCE）**登录；同时内置会话安全的歌词编辑器，支持拖拽导入/导出多种格式（`.lrc`、`.elrc`、`.srt`、`.vtt`、`.ttml`、`.ass`、`.txt`）与 **LRCLIB 直接发布**。（[指南 →](docs/zh-CN/lyrics-metadata-and-uploads.md)）
@@ -174,7 +174,7 @@
 | **[同步听歌与 Discord RPC](docs/zh-CN/listen-along-and-discord-rpc.md)** | 共享/联邦/访客会话、协同起播、PLL 微同步、循环同步、快速「在此设备收听」、二维码与 Discord RPC |
 | **[歌词、元数据与上传](docs/zh-CN/lyrics-metadata-and-uploads.md)** | 多格式歌词编辑器与 LRCLIB 发布、Picard 风格 MusicBrainz 标签器（`tport`、投稿、OAuth2）、Onzoku 管理器、流派/年代/文件夹 |
 | **[主题与界面自定义](docs/zh-CN/themes-and-customization.md)** | 10 套主题（含 `Material You AMOLED`）、Celebi/Score/HCT 封面取色、自动浅色/深色、`matugen`、窗口透明与无边框窗口 |
-| **[桌面 IPC 协议（v1）](docs/zh-CN/ipc.md)** | 跨平台 HTTP/JSON + SSE（+ Unix 套接字）IPC、`/search`、`/cover`、`/lyrics`、`/control`、发现文件与 [`kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations) |
+| **[桌面 IPC 协议（v1）](docs/zh-CN/ipc.md)** | 跨平台 HTTP/JSON + SSE（+ Unix 套接字）IPC、`/search`、`/cover`、`/lyrics`、`/control`、发现文件与 [`kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md) |
 | **[故障排查与常见问题](docs/zh-CN/troubleshooting-and-faq.md)** | 流媒体/转码、清理缓存、Linux Wayland/Vulkan 依赖、本地文件夹、MusicBrainz `tport`、IPC 与诊断信息 |
 
 ---
@@ -217,4 +217,4 @@ flutter analyze && flutter test
 
 </details>
 
-- 配套服务端：**[Onzoku](https://github.com/Pulsar-DT/onzoku)** · 桌面集成：**[kikite-integrations](https://github.com/Pulsar-DT/kikite-integrations)** · 贡献指南：[`AGENTS.md`](AGENTS.md) · 隐私政策：[`PRIVACY.md`](PRIVACY.md) · 更新日志：[`CHANGELOG.md`](CHANGELOG.md) · 许可证：[`LICENSE`](LICENSE)
+- 配套服务端：**[Onzoku](https://github.com/Pulsar-DT/onzoku/blob/main/README.zh-CN.md)** · 桌面集成：**[kikite-integrations](https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md)** · 贡献指南：[`AGENTS.md`](AGENTS.md) · 隐私政策：[`PRIVACY.md`](PRIVACY.md) · 更新日志：[`CHANGELOG.md`](CHANGELOG.md) · 许可证：[`LICENSE`](LICENSE)

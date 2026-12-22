@@ -77,7 +77,7 @@ Linux 端 Kikite 采用**原生 Wayland + Vulkan + Impeller** 运行器，实现
 ### 桌面端 IPC 集成无法连接
 - Kikite 默认监听 `127.0.0.1:47823`（若 `47823` 被占用则自动回退至临时端口），并将当前实际端口与 Unix 套接字路径写入 `ipc.json`（详见[桌面端 IPC 协议](./ipc.md)）。
 - 在脚本或小组件中请始终读取 `ipc.json`，切勿硬编码端口 `47823`。
-- 浏览器网页发出的带 `Origin` 请求头的访问会因 CSRF 防护被主动拒绝（`403 Forbidden`）；请改用原生工具、`curl` 或 **[`kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations)**。
+- 浏览器网页发出的带 `Origin` 请求头的访问会因 CSRF 防护被主动拒绝（`403 Forbidden`）；请改用原生工具、`curl` 或 **[`kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md)**。
 
 ### Discord Rich Presence 未显示
 - **桌面端 IPC：** 请确保已启动 Discord 桌面客户端（而不仅仅是在浏览器中打开 Discord 网页版），并且已在 **Settings → Discord → Discord Rich Presence** 中开启开关。
