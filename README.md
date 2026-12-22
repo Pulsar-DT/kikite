@@ -1,3 +1,7 @@
+<p align="right">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
+
 <div align="center">
   <img src="assets/icons/kikite-github-icon.svg" alt="Kikite" width="84" height="84" />
   <h1>Kikite</h1>
@@ -23,10 +27,6 @@
     <a href="#building-from-source">Build</a> •
     <a href="https://github.com/Pulsar-DT/onzoku">Onzoku Server</a> •
     <a href="PRIVACY.md">Privacy</a>
-  </p>
-
-  <p>
-    <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
   </p>
 </div>
 
