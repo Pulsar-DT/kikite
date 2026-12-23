@@ -56,6 +56,7 @@ class KikiteDesktopHandler {
 
   void EmitMaximizedChanged(bool maximized);
   void EmitVisibilityChanged(bool visible);
+  void EmitSystemBottomInsetChanged(double bottom);
   void EmitDeepLink(const std::string& link);
 
   void StartSingleInstanceServer();

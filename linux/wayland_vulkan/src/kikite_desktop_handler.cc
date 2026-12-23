@@ -276,6 +276,13 @@ KikiteDesktopHandler::KikiteDesktopHandler(flutter::BinaryMessenger* messenger,
       win->SetFrameless(is_frameless_);
       win->SetMaximizedCallback(
           [this](bool maximized) { EmitMaximizedChanged(maximized); });
+      win->SetSystemBottomInsetCallback([this](uint32_t bottom) {
+        EmitSystemBottomInsetChanged(static_cast<double>(bottom));
+      });
+      if (const uint32_t initial_bottom = win->SystemBottomInset();
+          initial_bottom > 0) {
+        EmitSystemBottomInsetChanged(static_cast<double>(initial_bottom));
+      }
       win->SetCloseInterceptor([this]() -> bool {
         if (minimize_to_tray_) {
           if (view_) {
@@ -340,6 +347,7 @@ KikiteDesktopHandler::~KikiteDesktopHandler() {
   if (view_) {
     if (auto win = view_->GetWindow()) {
       win->SetMaximizedCallback(nullptr);
+      win->SetSystemBottomInsetCallback(nullptr);
       win->SetCloseInterceptor(nullptr);
     }
     if (auto* disp = dynamic_cast<Display*>(view_->GetIDisplay())) {
@@ -361,6 +369,13 @@ void KikiteDesktopHandler::EmitVisibilityChanged(bool visible) {
   window_channel_->InvokeMethod(
       "onVisibilityChanged",
       std::make_unique<flutter::EncodableValue>(visible));
+}
+
+void KikiteDesktopHandler::EmitSystemBottomInsetChanged(double bottom) {
+  if (!window_channel_) return;
+  window_channel_->InvokeMethod(
+      "onSystemInsetsChanged",
+      std::make_unique<flutter::EncodableValue>(bottom));
 }
 
 void KikiteDesktopHandler::EmitDeepLink(const std::string& link) {
@@ -522,6 +537,11 @@ void KikiteDesktopHandler::HandleWindowMethodCall(
   }
   if (method == "isMaximized") {
     result->Success(flutter::EncodableValue(win->IsMaximized()));
+    return;
+  }
+  if (method == "getSystemBottomInset") {
+    result->Success(flutter::EncodableValue(
+        static_cast<double>(win->SystemBottomInset())));
     return;
   }
   if (method == "close") {

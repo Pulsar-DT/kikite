@@ -238,6 +238,9 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
       },
     );
     _bindDeepLinks();
+    if (DesktopWindow.isSupported) {
+      unawaited(DesktopWindow.syncSystemBottomInset());
+    }
   }
 
   String? _pendingDeepLinkRoute;
@@ -796,49 +799,57 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
       themeAnimationDuration: Duration.zero,
       routerConfig: router,
       builder: (context, child) {
-        final mq = MediaQuery.of(context);
-        final w = mq.size.width;
-        final desktopScale = w >= 1650
-            ? 1.14
-            : w >= 1360
-                ? 1.07
-                : 1.0;
-        final scaledData = desktopScale == 1.0
-            ? mq
-            : mq.copyWith(
-                textScaler: TextScaler.linear(
-                  mq.textScaler.scale(1.0) * desktopScale,
-                ),
-              );
-
-        return MediaQuery(
-          data: scaledData,
-          child: Focus(
-            autofocus: true,
-            skipTraversal: true,
-            onKeyEvent: (_, event) => handleDesktopKeyEvent(
-              event: event,
-              context: context,
-              ref: ref,
-              hasTrack: hasTrack,
-              isTextInputFocused: isTextInputFocused,
-              getPreMuteVolume: () => _preMuteVolume,
-              setPreMuteVolume: (v) => _preMuteVolume = v,
-              onNavigateBack: _navigateHistoryBack,
-              onNavigateForward: _navigateHistoryForward,
-            ),
-            child: Stack(
-              children: [
-                if (child != null) RepaintBoundary(child: child),
-                if (_showSplash)
-                  Positioned.fill(
-                    child: ColdStartSplashOverlay(
-                      onFinished: () => setState(() => _showSplash = false),
+        return ValueListenableBuilder<double>(
+          valueListenable: DesktopWindow.systemBottomInsetNotifier,
+          builder: (context, systemBottomInset, _) {
+            final baseMq = applySystemBottomInset(
+              MediaQuery.of(context),
+              systemBottomInset,
+            );
+            final w = baseMq.size.width;
+            final desktopScale = w >= 1650
+                ? 1.14
+                : w >= 1360
+                    ? 1.07
+                    : 1.0;
+            final scaledData = desktopScale == 1.0
+                ? baseMq
+                : baseMq.copyWith(
+                    textScaler: TextScaler.linear(
+                      baseMq.textScaler.scale(1.0) * desktopScale,
                     ),
-                  ),
-              ],
-            ),
-          ),
+                  );
+
+            return MediaQuery(
+              data: scaledData,
+              child: Focus(
+                autofocus: true,
+                skipTraversal: true,
+                onKeyEvent: (_, event) => handleDesktopKeyEvent(
+                  event: event,
+                  context: context,
+                  ref: ref,
+                  hasTrack: hasTrack,
+                  isTextInputFocused: isTextInputFocused,
+                  getPreMuteVolume: () => _preMuteVolume,
+                  setPreMuteVolume: (v) => _preMuteVolume = v,
+                  onNavigateBack: _navigateHistoryBack,
+                  onNavigateForward: _navigateHistoryForward,
+                ),
+                child: Stack(
+                  children: [
+                    if (child != null) RepaintBoundary(child: child),
+                    if (_showSplash)
+                      Positioned.fill(
+                        child: ColdStartSplashOverlay(
+                          onFinished: () => setState(() => _showSplash = false),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
         );
       },
     );

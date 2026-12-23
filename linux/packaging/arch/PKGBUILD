@@ -7,7 +7,7 @@
 # GitHub Release (`sudo pacman -U kikite-linux-x64.pkg.tar.zst`).
 
 pkgname=kikite-bin
-pkgver="${KIKITE_PKGVER:-0.0.92}"
+pkgver="${KIKITE_PKGVER:-0.0.100}"
 pkgrel="${KIKITE_PKGREL:-1}"
 pkgdesc='Native Wayland & Vulkan music player for OpenSubsonic, Onzoku, and local folders'
 arch=('x86_64' 'aarch64')
@@ -37,16 +37,26 @@ optdepends=(
 # Never strip Dart AOT ELF snapshots (libapp.so).
 options=('!strip' '!debug')
 
-source_x86_64=("${pkgname}-${pkgver}-x64.tar.gz::https://github.com/Pulsar-DT/kikite/releases/download/v${pkgver}/kikite-linux-x64.tar.gz")
-source_aarch64=("${pkgname}-${pkgver}-arm64.tar.gz::https://github.com/Pulsar-DT/kikite/releases/download/v${pkgver}/kikite-linux-arm64.tar.gz")
+# Pulsar-DT Release Signing Key
+# Import with: curl -fsSL https://raw.githubusercontent.com/Pulsar-DT/.github/main/SIGNING_KEY.asc | gpg --import
+validpgpkeys=('66610A5C43187CAAE2A0545DDD8C0255C8930B4A')
+
+source_x86_64=(
+  "${pkgname}-${pkgver}-x64.tar.gz::https://github.com/Pulsar-DT/kikite/releases/download/v${pkgver}/kikite-linux-x64.tar.gz"
+  "${pkgname}-${pkgver}-x64.tar.gz.asc::https://github.com/Pulsar-DT/kikite/releases/download/v${pkgver}/kikite-linux-x64.tar.gz.asc"
+)
+source_aarch64=(
+  "${pkgname}-${pkgver}-arm64.tar.gz::https://github.com/Pulsar-DT/kikite/releases/download/v${pkgver}/kikite-linux-arm64.tar.gz"
+  "${pkgname}-${pkgver}-arm64.tar.gz.asc::https://github.com/Pulsar-DT/kikite/releases/download/v${pkgver}/kikite-linux-arm64.tar.gz.asc"
+)
 source=(
   "com.pulsar.kikite.metainfo.xml::https://raw.githubusercontent.com/Pulsar-DT/kikite/v${pkgver}/linux/packaging/com.pulsar.kikite.appdata.xml"
   "LICENSE::https://raw.githubusercontent.com/Pulsar-DT/kikite/v${pkgver}/LICENSE"
 )
 
 sha256sums=('SKIP' 'SKIP')
-sha256sums_x86_64=('SKIP')
-sha256sums_aarch64=('SKIP')
+sha256sums_x86_64=('SKIP' 'SKIP')
+sha256sums_aarch64=('SKIP' 'SKIP')
 
 package() {
   install -dm755 "$pkgdir/usr/lib/kikite" "$pkgdir/usr/bin"

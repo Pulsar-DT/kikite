@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
@@ -158,6 +159,43 @@ bool _isInteractiveControlFocused() {
   return found;
 }
 
+Future<bool> _dispatchSystemPopRoute(GoRouter router) async {
+  final navCtx = router.routerDelegate.navigatorKey.currentContext;
+  if (navCtx != null && navCtx.mounted) {
+    final dispatcher = Router.maybeOf(navCtx)?.backButtonDispatcher;
+    if (dispatcher is RootBackButtonDispatcher) {
+      return dispatcher.didPopRoute();
+    }
+  }
+  return router.routerDelegate.popRoute();
+}
+
+/// Executes system Back navigation on desktop/Linux (`XF86Back` / `KEY_BACK`),
+/// matching Android's system Back behavior:
+/// 1. Pop the top route via [RootBackButtonDispatcher.didPopRoute] /
+///    [GoRouterDelegate.popRoute], closing dialogs and modal sheets and
+///    respecting [BackButtonListener] and [PopScope].
+/// 2. If nothing handled the pop, pop the router if possible or fall back to
+///    [onNavigateBack] (navigation history, same as `Alt+Left`).
+Future<bool> handleSystemBackAction({
+  required GoRouter router,
+  bool Function()? onNavigateBack,
+  Future<bool> Function()? popRoute,
+}) async {
+  final handledByRoute = await (popRoute ?? () => _dispatchSystemPopRoute(router))();
+  if (handledByRoute) {
+    return true;
+  }
+  if (router.canPop()) {
+    router.pop();
+    return true;
+  }
+  if (onNavigateBack != null && onNavigateBack()) {
+    return true;
+  }
+  return false;
+}
+
 KeyEventResult handleDesktopKeyEvent({
   required KeyEvent event,
   required BuildContext context,
@@ -173,9 +211,6 @@ KeyEventResult handleDesktopKeyEvent({
   if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
     return KeyEventResult.ignored;
   }
-  if (_isModalRouteOpen(context)) {
-    return KeyEventResult.ignored;
-  }
 
   final hw = HardwareKeyboard.instance;
   final isRepeat = event is KeyRepeatEvent;
@@ -183,6 +218,29 @@ KeyEventResult handleDesktopKeyEvent({
   final ctrlOrMeta = hw.isControlPressed || hw.isMetaPressed;
   final alt = hw.isAltPressed;
   final shift = hw.isShiftPressed;
+
+  // System Back key (`XF86Back` / `KEY_BACK`, e.g. keyboards, remotes, and
+  // Denial phone back gesture) must run even when a modal route or text field
+  // is active so it can dismiss dialogs, sheets, and PopScope overlays.
+  if (!isRepeat &&
+      !ctrlOrMeta &&
+      !alt &&
+      !shift &&
+      (key == LogicalKeyboardKey.goBack ||
+          key == LogicalKeyboardKey.browserBack)) {
+    unawaited(
+      handleSystemBackAction(
+        router: ref.read(routerProvider),
+        onNavigateBack: onNavigateBack,
+      ),
+    );
+    return KeyEventResult.handled;
+  }
+
+  if (_isModalRouteOpen(context)) {
+    return KeyEventResult.ignored;
+  }
+
   final bindings = ref.read(settingsProvider).shortcutBindings;
   final matchedAction = bindings.matchKey(
     key: key,
@@ -251,10 +309,10 @@ KeyEventResult handleDesktopKeyEvent({
   }
 
   if (!isRepeat &&
-      alt &&
       !ctrlOrMeta &&
       !shift &&
-      key == LogicalKeyboardKey.arrowRight) {
+      ((alt && key == LogicalKeyboardKey.arrowRight) ||
+          (!alt && key == LogicalKeyboardKey.browserForward))) {
     if (onNavigateForward != null && onNavigateForward()) {
       return KeyEventResult.handled;
     }

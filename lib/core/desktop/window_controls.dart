@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 /// Native desktop window control bridge (`kikite/window` method channel).
 ///
@@ -22,6 +24,11 @@ abstract final class DesktopWindow {
       ValueNotifier<bool>(false);
   static final ValueNotifier<bool> alwaysOnTopNotifier =
       ValueNotifier<bool>(false);
+  /// Bottom system bar inset (logical px) reported by compositors that expose
+  /// `denial_insets_v1` (e.g. Denial phone home pill). Always 0.0 on other
+  /// compositors, fullscreen, and desktop layouts.
+  static final ValueNotifier<double> systemBottomInsetNotifier =
+      ValueNotifier<double>(0.0);
   static bool _handlerRegistered = false;
 
   static bool get _canUsePlatformChannel {
@@ -45,8 +52,33 @@ abstract final class DesktopWindow {
         _visibilityController.add(call.arguments as bool);
       } else if (call.method == 'onTrayCommand' && call.arguments is String) {
         _trayCommandController.add(call.arguments as String);
+      } else if (call.method == 'onSystemInsetsChanged' &&
+          call.arguments is num) {
+        final next = (call.arguments as num).toDouble();
+        systemBottomInsetNotifier.value =
+            (next.isFinite && next > 0) ? next : 0.0;
       }
     });
+  }
+
+  /// Queries the native runner for the current bottom system inset (e.g.
+  /// Denial phone home indicator via `denial_insets_v1`) and ensures live
+  /// updates are listened to. Safe no-op on non-Linux platforms and tests.
+  static Future<void> syncSystemBottomInset() async {
+    _ensureHandlerRegistered();
+    if (kIsWeb || !Platform.isLinux || !_canUsePlatformChannel) return;
+    try {
+      final raw = await _channel.invokeMethod<num>('getSystemBottomInset');
+      if (raw != null) {
+        final next = raw.toDouble();
+        systemBottomInsetNotifier.value =
+            (next.isFinite && next > 0) ? next : 0.0;
+      }
+    } on MissingPluginException {
+      // Ignore in tests or runners without denial_insets_v1 support.
+    } on PlatformException {
+      // Ignore native errors gracefully.
+    }
   }
 
   /// Broadcast stream of native window maximized state changes
@@ -342,4 +374,37 @@ abstract final class DesktopWindow {
       // Ignore native errors gracefully.
     }
   }
+}
+
+/// Applies an additional bottom system inset (such as the Denial OS mobile
+/// home pill reported by `denial_insets_v1`) to [mq]'s `padding` and
+/// `viewPadding`, leaving `top`, `left`, `right`, and `viewInsets` untouched.
+///
+/// When `viewInsets.bottom` (e.g. an on-screen keyboard) overlaps the bottom
+/// bar, `padding.bottom` shrinks accordingly while `viewPadding.bottom` keeps
+/// reporting the full system inset, matching Flutter's standard [MediaQuery]
+/// contract.
+MediaQueryData applySystemBottomInset(
+  MediaQueryData mq,
+  double systemBottomInset,
+) {
+  if (!systemBottomInset.isFinite || systemBottomInset <= 0) {
+    return mq;
+  }
+  final nextViewPaddingBottom = math.max(
+    mq.viewPadding.bottom,
+    systemBottomInset,
+  );
+  final nextPaddingBottom = math.max(
+    mq.padding.bottom,
+    math.max(0.0, nextViewPaddingBottom - mq.viewInsets.bottom),
+  );
+  if (nextViewPaddingBottom == mq.viewPadding.bottom &&
+      nextPaddingBottom == mq.padding.bottom) {
+    return mq;
+  }
+  return mq.copyWith(
+    padding: mq.padding.copyWith(bottom: nextPaddingBottom),
+    viewPadding: mq.viewPadding.copyWith(bottom: nextViewPaddingBottom),
+  );
 }

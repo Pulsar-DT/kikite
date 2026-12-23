@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../api/subsonic_models.dart';
+import 'database_directory.dart';
 import 'secure_credential_store.dart';
 
 part 'app_database.g.dart';
@@ -343,6 +344,9 @@ class AppDatabase extends _$AppDatabase {
 
   static QueryExecutor _openConnection() => driftDatabase(
     name: 'kikite_db',
+    native: const DriftNativeOptions(
+      databaseDirectory: resolveAppDatabaseDirectory,
+    ),
     web: DriftWebOptions(
       sqlite3Wasm: Uri.parse('sqlite3.wasm'),
       driftWorker: Uri.parse('drift_worker.js'),

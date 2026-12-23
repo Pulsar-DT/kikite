@@ -1,8 +1,23 @@
 diff --git a/cmake/wayland_cxx.cmake b/cmake/wayland_cxx.cmake
-index eaeebac..3f5c7da 100644
+index eaeebac..37e94ed 100644
 --- a/cmake/wayland_cxx.cmake
 +++ b/cmake/wayland_cxx.cmake
-@@ -359,6 +359,10 @@ function(ivi_wayland_protocols target)
+@@ -328,6 +328,14 @@ function(ivi_wayland_protocols target)
+         MODE client-header EMIT_INTERFACE_TABLES
+         OUTPUT wayland-protocols/fractional_scale_v1_client.hpp TARGET ${target})
+ 
++    # denial-insets-v1 — optional Denial OS compositor protocol reporting the
++    # mobile shell's bottom home-pill inset. Runtime-gated on the compositor
++    # advertising denial_insets_manager_v1 >= v3, so generating unconditionally
++    # costs nothing on other compositors.
++    _ivi_wl_generate(PROTOCOL "${_loc}/denial-insets-v1.xml"
++        MODE client-header EMIT_INTERFACE_TABLES
++        OUTPUT wayland-protocols/denial_insets_v1_client.hpp TARGET ${target})
++
+     # linux-drm-syncobj-v1 — the wayland_vulkan dma-buf present path binds this
+     # for explicit sync (acquire/release timeline points that replace the CPU
+     # fence). Vendored: the staging XML only ships with wayland-protocols >= 1.32,
+@@ -359,6 +367,10 @@ function(ivi_wayland_protocols target)
      if (ENABLE_XDG_CLIENT)
          _ivi_wl_generate(PROTOCOL "${_xdg}" MODE client-header
              OUTPUT wayland-protocols/xdg_shell_client.hpp TARGET ${target})
@@ -1236,6 +1251,21 @@ index 597d1d9..2ea0013 100644
 +  std::fflush(nullptr);
 +  std::_Exit(EXIT_SUCCESS);
  }
+diff --git a/shell/platform/homescreen/key_mapping.cc b/shell/platform/homescreen/key_mapping.cc
+index 1a51f7a..09eff2e 100644
+--- a/shell/platform/homescreen/key_mapping.cc
++++ b/shell/platform/homescreen/key_mapping.cc
+@@ -431,6 +431,10 @@ static const std::unordered_map<xkb_keysym_t, uint64_t> kKeysymToLogical = {
+   {XKB_KEY_Print,        UINT64_C(0x100000408)},
+   {XKB_KEY_Sys_Req,      UINT64_C(0x100000408)},
+   {XKB_KEY_Pause,        UINT64_C(0x100000409)},
++
++  // Browser / system navigation
++  {XKB_KEY_XF86Back,     UINT64_C(0x100001005)},  // goBack
++  {XKB_KEY_XF86Forward,  UINT64_C(0x100000c03)},  // browserForward
+ };
+ // clang-format on
+ 
 diff --git a/shell/platform/homescreen/platform_handler.cc b/shell/platform/homescreen/platform_handler.cc
 index 84aa556..4a06f01 100644
 --- a/shell/platform/homescreen/platform_handler.cc
@@ -1356,10 +1386,18 @@ index 8d1df92..affbb58 100644
    // Assigned by App; see the constructor.
    std::string m_name;
 diff --git a/shell/wayland/display.cc b/shell/wayland/display.cc
-index 6e62a18..403a31a 100644
+index 6e62a18..8702212 100644
 --- a/shell/wayland/display.cc
 +++ b/shell/wayland/display.cc
-@@ -93,6 +93,7 @@ Display::Display(const bool enable_cursor,
+@@ -31,6 +31,7 @@
+ #include "config/common.h"
+ #include "cursor_kind.h"
+ 
++#include "denial_insets_v1_client.hpp"
+ #include "fractional_scale_v1_client.hpp"
+ #include "viewporter_client.hpp"
+ 
+@@ -93,6 +94,7 @@ Display::Display(const bool enable_cursor,
                         strerror(errno));
      exit(-1);
    }
@@ -1367,7 +1405,7 @@ index 6e62a18..403a31a 100644
  
    // Own the registry as a wl::CRegistry so the text-input backend (which binds
    // through it) can share it; the per-global binds below stay raw via
-@@ -185,6 +186,7 @@ Display::~Display() {
+@@ -185,6 +187,7 @@ Display::~Display() {
    // Tear down the text_input/manager proxies before the seats + display go
    // away.
    text_inputs_.Clear();
@@ -1375,7 +1413,22 @@ index 6e62a18..403a31a 100644
    // Each seat sends its wl_keyboard teardown, frees the handler's xkb
    // objects and timerfd, and releases its pointer, touch and cursor surface,
    // while the connection is alive.
-@@ -327,6 +329,9 @@ void Display::HandleGlobal(wl::CRegistry& reg,
+@@ -218,6 +221,14 @@ Display::~Display() {
+   if (m_cursor_theme)
+     wl_cursor_theme_destroy(m_cursor_theme);
+ 
++  if (m_denial_insets_manager != nullptr) {
++    wl_proxy_marshal(
++        m_denial_insets_manager,
++        denial_insets_v1::client::denial_insets_manager_v1_traits::Op::Destroy);
++    wl_proxy_destroy(m_denial_insets_manager);
++    m_denial_insets_manager = nullptr;
++  }
++
+   // Destroy the registry before wl_display_disconnect: wl_registry_destroy
+   // touches the display mutex inside libwayland.
+   registry_.Reset();
+@@ -327,6 +338,9 @@ void Display::HandleGlobal(wl::CRegistry& reg,
          std::make_shared<Seat>(d, name, seat_version, seat, ordinal));
      IHS_DEBUG("Wayland: Seat [{}], ordinal {}", d->m_all_seats.size(), ordinal);
      wl_seat_add_listener(seat, &seat_listener, d->m_all_seats.back().get());
@@ -1385,7 +1438,27 @@ index 6e62a18..403a31a 100644
      // Seats there at startup get theirs after the roundtrip.
      if (d->text_inputs_bound_) {
        d->BindTextInput(seat);
-@@ -358,7 +363,11 @@ void Display::HandleGlobal(wl::CRegistry& reg,
+@@ -346,6 +360,19 @@ void Display::HandleGlobal(wl::CRegistry& reg,
+         std::min(fractional_scale_v1::client::
+                      wp_fractional_scale_manager_v1_traits::version,
+                  version)));
++  } else if (iface ==
++             denial_insets_v1::client::
++                 denial_insets_manager_v1_traits::interface_name) {
++    namespace di = denial_insets_v1::client;
++    const uint32_t bind_ver =
++        std::min(di::denial_insets_manager_v1_traits::version, version);
++    if (bind_ver >= 3) {
++      d->m_denial_insets_manager = static_cast<wl_proxy*>(wl_registry_bind(
++          registry, name, &di::denial_insets_manager_v1_traits::wl_iface(),
++          bind_ver));
++      d->m_denial_insets_manager_version = bind_ver;
++      IHS_DEBUG("Wayland: bound denial_insets_manager_v1 v{}", bind_ver);
++    }
+   }
+   // zwp_text_input_manager_v3 — recorded for each seat's text input, made
+   // after the startup roundtrip. If the compositor never advertises it, there
+@@ -358,7 +385,11 @@ void Display::HandleGlobal(wl::CRegistry& reg,
    // zwp_input_timestamps_manager_v1 by the input-timestamps provider (which
    // subscribes any devices the seat has already announced). Short-circuit ||:
    // each global is offered to at most one owner.
@@ -1398,7 +1471,7 @@ index 6e62a18..403a31a 100644
             d->input_timestamps_.TryBindGlobal(registry, name, interface,
                                                version)) {
      // Claimed by whichever provider returned true; the bind happened in the
-@@ -505,6 +514,41 @@ uint32_t FlutterButtonFor(const uint32_t button) {
+@@ -505,6 +536,41 @@ uint32_t FlutterButtonFor(const uint32_t button) {
    }
  }
  
@@ -1440,7 +1513,7 @@ index 6e62a18..403a31a 100644
  }  // namespace
  
  void Display::pointer_handle_enter(void* data,
-@@ -551,6 +595,8 @@ void Display::pointer_handle_leave(void* data,
+@@ -551,6 +617,8 @@ void Display::pointer_handle_leave(void* data,
    p.serial = serial;
    p.inside = false;
  
@@ -1449,7 +1522,7 @@ index 6e62a18..403a31a 100644
    // A remove while down is taken by the engine as a cancel of the gesture.
    if (const auto& t = s->pointer_target; t.engine) {
      t.engine->CoalesceMouseEvent(kFlutterPointerSignalKindNone, kRemove, 0.0,
-@@ -559,6 +605,11 @@ void Display::pointer_handle_leave(void* data,
+@@ -559,6 +627,11 @@ void Display::pointer_handle_leave(void* data,
    }
    p.buttons = 0;
    p.down = false;
@@ -1461,7 +1534,7 @@ index 6e62a18..403a31a 100644
    s->pointer_surface = nullptr;
  }
  
-@@ -581,6 +632,32 @@ void Display::pointer_handle_motion(void* data,
+@@ -581,6 +654,32 @@ void Display::pointer_handle_motion(void* data,
      p.event.surface_x = wl_fixed_to_double(sx);
      p.event.surface_y = wl_fixed_to_double(sy);
  
@@ -1494,7 +1567,7 @@ index 6e62a18..403a31a 100644
      if (const auto& t = s->pointer_target; t.engine) {
        const FlutterPointerPhase phase =
            pointerButtonStatePressed(&p) ? kMove : kHover;
-@@ -605,9 +682,25 @@ void Display::pointer_handle_button(void* data,
+@@ -605,9 +704,25 @@ void Display::pointer_handle_button(void* data,
    const uint64_t ts_us = d->input_timestamps_.TakeTimeUs(pointer);
    d->NoteInput(ts_us);
    if (!d->m_wayland_event_mask.pointer_buttons) {
@@ -1520,7 +1593,7 @@ index 6e62a18..403a31a 100644
  
      // The engine wants down, then moves, then up, with a change of buttons
      // while down sent as a move. A release whose press it never saw is
-@@ -639,6 +732,123 @@ void Display::pointer_handle_button(void* data,
+@@ -639,6 +754,123 @@ void Display::pointer_handle_button(void* data,
    }
  }
  
@@ -1644,7 +1717,7 @@ index 6e62a18..403a31a 100644
  void Display::pointer_handle_axis(void* data,
                                    struct wl_pointer* pointer,
                                    uint32_t time,
-@@ -655,40 +865,64 @@ void Display::pointer_handle_axis(void* data,
+@@ -655,40 +887,64 @@ void Display::pointer_handle_axis(void* data,
    }
    if (!d->m_wayland_event_mask.pointer_axis) {
      p.event.time = time;
@@ -1731,7 +1804,7 @@ index 6e62a18..403a31a 100644
  
  const wl_pointer_listener Display::pointer_listener = {
      .enter = pointer_handle_enter,
-@@ -780,6 +1014,8 @@ void Display::SeatKeyboard::OnEnter(const uint32_t serial,
+@@ -780,6 +1036,8 @@ void Display::SeatKeyboard::OnEnter(const uint32_t serial,
                                      wl_array* keys) {
    wl::KeyboardHandler<Seat>::OnEnter(serial, surface, keys);
    if (app_ != nullptr) {
@@ -1740,7 +1813,7 @@ index 6e62a18..403a31a 100644
      app_->display->OnKeyboardFocus(*app_,
                                     reinterpret_cast<wl_surface*>(surface));
    }
-@@ -1135,6 +1371,18 @@ int Display::PollEvents() {
+@@ -1135,6 +1393,18 @@ int Display::PollEvents() {
    for (const auto& seat : m_all_seats) {
      seat->touch_frame.EndOfDispatch();
    }
@@ -1759,7 +1832,7 @@ index 6e62a18..403a31a 100644
    return n;
  }
  
-@@ -1171,6 +1419,18 @@ void Display::ArmWaylandRead() {
+@@ -1171,6 +1441,18 @@ void Display::ArmWaylandRead() {
                         for (const auto& seat : m_all_seats) {
                           seat->touch_frame.EndOfDispatch();
                         }
@@ -1778,7 +1851,7 @@ index 6e62a18..403a31a 100644
                         ArmWaylandRead();
                       });
  }
-@@ -1344,6 +1604,10 @@ void Display::ForgetSurface(wl_surface* surface) {
+@@ -1344,6 +1626,10 @@ void Display::ForgetSurface(wl_surface* surface) {
      // engine.
      if (seat->pointer_surface == surface) {
        seat->pointer_surface = nullptr;
@@ -1789,7 +1862,26 @@ index 6e62a18..403a31a 100644
      }
      if (is_gone(seat->pointer_target)) {
        seat->pointer_target.view_id = 0;
-@@ -1612,6 +1876,7 @@ void Display::ReleasePointer(Seat& seat) {
+@@ -1429,6 +1715,18 @@ wl_proxy* Display::CreateFractionalScale(struct wl_surface* surface) const {
+       &fs::wp_fractional_scale_v1_traits::wl_iface(), nullptr, surface);
+ }
+ 
++wl_proxy* Display::CreateDenialSystemInsets(struct wl_surface* surface) const {
++  namespace di = denial_insets_v1::client;
++  if (m_denial_insets_manager == nullptr ||
++      m_denial_insets_manager_version < 3 || surface == nullptr) {
++    return nullptr;
++  }
++  return wl_proxy_marshal_constructor(
++      m_denial_insets_manager,
++      di::denial_insets_manager_v1_traits::Op::GetSystemInsets,
++      &di::denial_system_insets_v1_traits::wl_iface(), nullptr, surface);
++}
++
+ size_t Display::GetOutputIndexByHandle(struct wl_output* output) const {
+   for (size_t i = 0; i < m_all_outputs.size(); ++i) {
+     if (m_all_outputs[i]->output == output) {
+@@ -1612,6 +1910,7 @@ void Display::ReleasePointer(Seat& seat) {
    }
    // Released over the surface, it sends no leave: tell the engine it went, as
    // leave does, or the device stays added there.
@@ -1797,7 +1889,7 @@ index 6e62a18..403a31a 100644
    if (p.inside && seat.pointer_target.engine) {
      seat.pointer_target.engine->CoalesceMouseEvent(
          kFlutterPointerSignalKindNone, kRemove, 0.0, 0.0, 0.0, 0.0, 0, 0,
-@@ -1754,6 +2019,42 @@ void Display::OnReactor(std::function<void()> fn) const {
+@@ -1754,6 +2053,42 @@ void Display::OnReactor(std::function<void()> fn) const {
    }
  }
  
@@ -1841,7 +1933,7 @@ index 6e62a18..403a31a 100644
  void Display::ForDeviceSeats(const int32_t device, Fn&& fn) const {
    const int32_t ordinal = SeatOrdinalOfDevice(device);
 diff --git a/shell/wayland/display.h b/shell/wayland/display.h
-index fc030b1..e7f0b40 100644
+index fc030b1..068cd4a 100644
 --- a/shell/wayland/display.h
 +++ b/shell/wayland/display.h
 @@ -79,6 +79,7 @@
@@ -1852,7 +1944,20 @@ index fc030b1..e7f0b40 100644
  
  class Engine;
  class WaylandWindow;
-@@ -548,8 +549,11 @@ class Display : public IDisplay,
+@@ -464,6 +465,12 @@ class Display : public IDisplay,
+   [[nodiscard]] wl_proxy* CreateFractionalScale(
+       struct wl_surface* surface) const;
+ 
++  // Create a denial_system_insets_v1 for @p surface, or nullptr when the
++  // compositor does not advertise denial_insets_manager_v1 >= v3. The caller
++  // installs its own listener.
++  [[nodiscard]] wl_proxy* CreateDenialSystemInsets(
++      struct wl_surface* surface) const;
++
+   // Index of the output owning @p output, or OutputCount() if unknown.
+   [[nodiscard]] size_t GetOutputIndexByHandle(struct wl_output* output) const;
+ 
+@@ -548,8 +555,11 @@ class Display : public IDisplay,
        bool valid;
        double value;
        int32_t discrete;
@@ -1864,7 +1969,7 @@ index fc030b1..e7f0b40 100644
    };
  
    struct pointer {
-@@ -567,6 +571,11 @@ class Display : public IDisplay,
+@@ -567,6 +577,11 @@ class Display : public IDisplay,
      // The engine has been sent a down and no up since. It checks that every
      // move and up follows a down, and that a hover does not.
      bool down;
@@ -1876,7 +1981,7 @@ index fc030b1..e7f0b40 100644
    };
  
    class Seat;
-@@ -814,10 +823,6 @@ class Display : public IDisplay,
+@@ -814,10 +829,6 @@ class Display : public IDisplay,
    /// Frees whatever [SetCustomCursor] last allocated.
    void ReleaseCustomCursor();
  
@@ -1887,7 +1992,16 @@ index fc030b1..e7f0b40 100644
    /// Hide @p seat's pointer.
    static void HideCursor(Seat& seat);
  
-@@ -919,6 +924,23 @@ class Display : public IDisplay,
+@@ -884,6 +895,8 @@ class Display : public IDisplay,
+   // them (e.g. Westeros advertises neither, old Weston only wp_viewporter).
+   wl_proxy* m_viewporter{};
+   wl_proxy* m_fractional_scale_manager{};
++  wl_proxy* m_denial_insets_manager{};
++  uint32_t m_denial_insets_manager_version{0};
+ 
+   // Tracks whether the compositor advertised a GPU buffer-allocation
+   // protocol that Mesa's Vulkan WSI can use. Set from
+@@ -919,6 +932,23 @@ class Display : public IDisplay,
    // The registry the dma-buf feedback helper binds against.
    [[nodiscard]] wl::CRegistry& GetRegistry() { return registry_; }
  
@@ -1911,7 +2025,7 @@ index fc030b1..e7f0b40 100644
   private:
    static void wayland_event_mask_update(
        const std::string& ignore_wayland_events,
-@@ -1239,6 +1261,9 @@ class Display : public IDisplay,
+@@ -1239,6 +1269,9 @@ class Display : public IDisplay,
                                             uint32_t axis,
                                             int32_t discrete);
  
@@ -2230,10 +2344,48 @@ index 6727ba1..fcdeb19 100644
  
  }  // namespace ivi
 diff --git a/shell/wayland/window.cc b/shell/wayland/window.cc
-index 301bac9..00a1cfe 100644
+index 301bac9..ca8f4a5 100644
 --- a/shell/wayland/window.cc
 +++ b/shell/wayland/window.cc
-@@ -148,50 +148,26 @@ WaylandWindow::WaylandWindow(const size_t index,
+@@ -24,6 +24,7 @@
+ 
+ #include <cmath>
+ 
++#include "denial_insets_v1_client.hpp"
+ #include "display.h"
+ #include "engine.h"
+ #include "fractional_scale_v1_client.hpp"
+@@ -56,6 +57,29 @@ struct WaylandWindow::FractionalScale final
+   WaylandWindow& m_window;
+ };
+ 
++// denial_system_insets_v1 listener. Owns the proxy; forwards ONLY the bottom
++// inset (home indicator / gesture bar) to the window. Top is intentionally
++// ignored because Denial already places ordinary (non-self-managed) windows
++// below the status bar.
++struct WaylandWindow::DenialSystemInsets final
++    : denial_insets_v1::client::CDenialSystemInsetsV1<
++          WaylandWindow::DenialSystemInsets> {
++  explicit DenialSystemInsets(WaylandWindow& window, wl_proxy* proxy)
++      : m_window(window) {
++    _SetProxy(proxy);
++  }
++  ~DenialSystemInsets() override { Destroy(); }
++  DenialSystemInsets(const DenialSystemInsets&) = delete;
++  DenialSystemInsets& operator=(const DenialSystemInsets&) = delete;
++
++  void OnInsets(const uint32_t /*top*/, const uint32_t bottom) override {
++    m_window.ApplySystemBottomInset(bottom);
++  }
++
++ private:
++  WaylandWindow& m_window;
++};
++
+ WaylandWindow::WaylandWindow(const size_t index,
+                              std::shared_ptr<Display> display,
+                              const std::string& type,
+@@ -148,50 +172,26 @@ WaylandWindow::WaylandWindow(const size_t index,
    cfg.height = m_geometry.height;
    cfg.ivi_surface_id = m_ivi_surface_id;
    cfg.on_configure = [this](const ivi::SurfaceConfigure& c) {
@@ -2300,7 +2452,28 @@ index 301bac9..00a1cfe 100644
        HandleCompositorClose(m_index);
      } else {
        CloseAddedView();
-@@ -622,6 +598,73 @@ void WaylandWindow::SetBasePixelRatio(const double ratio) {
+@@ -201,6 +201,11 @@ WaylandWindow::WaylandWindow(const size_t index,
+   auto& shell = m_display->ActiveShell();
+   m_shell_surface = shell.CreateSurface(m_base_surface, cfg);
+ 
++  if (auto* si = m_display->CreateDenialSystemInsets(m_base_surface);
++      si != nullptr) {
++    m_denial_system_insets = std::make_unique<DenialSystemInsets>(*this, si);
++  }
++
+   // xdg-family surfaces gate startup on the first configure; ivi/simple do not.
+   const auto shell_name = shell.Name();
+   m_wait_for_configure = (shell_name == "xdg" || shell_name == "agl");
+@@ -314,6 +319,8 @@ WaylandWindow::~WaylandWindow() {
+     m_view_live = false;
+   }
+ 
++  m_denial_system_insets.reset();
++
+   // The role (xdg_surface/toplevel, ivi_surface, ...) is destroyed by
+   // m_shell_surface's destructor.
+   m_shell_surface.reset();
+@@ -622,6 +629,73 @@ void WaylandWindow::SetBasePixelRatio(const double ratio) {
    }
  }
  
@@ -2374,7 +2547,7 @@ index 301bac9..00a1cfe 100644
  void WaylandWindow::ResizeTarget() {
    if (m_view_id == 0) {
      m_backend->Resize(m_index, m_flutter_engine.get(), PhysWidth(),
-@@ -753,3 +796,92 @@ void WaylandWindow::ReleasePlaceholder() {
+@@ -753,3 +827,114 @@ void WaylandWindow::ReleasePlaceholder() {
      m_placeholder_size = 0;
    }
  }
@@ -2463,12 +2636,34 @@ index 301bac9..00a1cfe 100644
 +  m_maximized_cb = std::move(cb);
 +}
 +
++void WaylandWindow::SetSystemBottomInsetCallback(
++    std::function<void(uint32_t)> cb) {
++  std::lock_guard<std::mutex> lock(m_desktop_cb_mutex);
++  m_system_bottom_inset_cb = std::move(cb);
++}
++
++void WaylandWindow::ApplySystemBottomInset(const uint32_t bottom) {
++  const uint32_t prev =
++      m_system_bottom_inset.exchange(bottom, std::memory_order_acq_rel);
++  if (prev == bottom) {
++    return;
++  }
++  std::function<void(uint32_t)> cb;
++  {
++    std::lock_guard<std::mutex> lock(m_desktop_cb_mutex);
++    cb = m_system_bottom_inset_cb;
++  }
++  if (cb) {
++    cb(bottom);
++  }
++}
++
 +void WaylandWindow::SetCloseInterceptor(std::function<bool()> cb) {
 +  std::lock_guard<std::mutex> lock(m_desktop_cb_mutex);
 +  m_close_interceptor = std::move(cb);
 +}
 diff --git a/shell/wayland/window.h b/shell/wayland/window.h
-index caabeb9..ad6be7c 100644
+index caabeb9..3c30117 100644
 --- a/shell/wayland/window.h
 +++ b/shell/wayland/window.h
 @@ -17,7 +17,9 @@
@@ -2481,7 +2676,7 @@ index caabeb9..ad6be7c 100644
  #include <set>
  #include <string>
  
-@@ -200,6 +202,22 @@ class WaylandWindow {
+@@ -200,6 +202,26 @@ class WaylandWindow {
    // bound for this surface.
    void OnOutputScaleChanged(size_t output_index, int32_t new_scale);
  
@@ -2497,6 +2692,10 @@ index caabeb9..ad6be7c 100644
 +  void SetFrameless(bool frameless);
 +  [[nodiscard]] bool IsFrameless() const { return m_frameless.load(); }
 +  void SetMaximizedCallback(std::function<void(bool)> cb);
++  void SetSystemBottomInsetCallback(std::function<void(uint32_t)> cb);
++  [[nodiscard]] uint32_t SystemBottomInset() const {
++    return m_system_bottom_inset.load(std::memory_order_acquire);
++  }
 +  void SetCloseInterceptor(std::function<bool()> cb);
 +  // Flush any configure coalesced during the current Wayland dispatch batch.
 +  void FlushPendingConfigure();
@@ -2504,7 +2703,7 @@ index caabeb9..ad6be7c 100644
   private:
    size_t m_index;
    std::shared_ptr<Display> m_display;
-@@ -225,6 +243,7 @@ class WaylandWindow {
+@@ -225,6 +247,7 @@ class WaylandWindow {
    // engine the view's metrics: SetWindowSize for view 0 (inside the backend's
    // Resize), SetViewSize for an added view.
    void ResizeTarget();
@@ -2512,7 +2711,19 @@ index caabeb9..ad6be7c 100644
    // An added view's window was closed by the compositor: take the view out of
    // the engine and drop its render target, and keep the shell running.
    void CloseAddedView();
-@@ -298,6 +317,8 @@ class WaylandWindow {
+@@ -267,6 +290,11 @@ class WaylandWindow {
+   // it is the sole scale source; wl_output scale is ignored.
+   struct FractionalScale;
+   std::unique_ptr<FractionalScale> m_fractional_scale;
++  // Optional denial_system_insets_v1 listener (null when not advertised).
++  // Reports the mobile shell's bottom home-pill inset in logical pixels.
++  struct DenialSystemInsets;
++  std::unique_ptr<DenialSystemInsets> m_denial_system_insets;
++  void ApplySystemBottomInset(uint32_t bottom);
+   // Fallback source: outputs the surface currently overlaps
+   // (wl_surface.enter/leave). The applied scale is the max wl_output scale
+   // in this set, so the surface stays sharp on the densest display it
+@@ -298,6 +326,8 @@ class WaylandWindow {
    // same object (FlutterView owns the first) and double-free it on teardown.
    Backend* m_backend{};
    bool m_wait_for_configure{};
@@ -2521,13 +2732,15 @@ index caabeb9..ad6be7c 100644
  
    uint32_t m_ivi_surface_id;
    // Written by configures on the event loop; read on the platform thread too
-@@ -306,6 +327,10 @@ class WaylandWindow {
+@@ -306,6 +336,12 @@ class WaylandWindow {
    std::optional<std::pair<int32_t, int32_t>> m_size_before_app;
    std::atomic<bool> m_fullscreen{};
    std::atomic<bool> m_maximized{};
 +  std::atomic<bool> m_frameless{};
++  std::atomic<uint32_t> m_system_bottom_inset{0};
 +  mutable std::mutex m_desktop_cb_mutex;
 +  std::function<void(bool)> m_maximized_cb;
++  std::function<void(uint32_t)> m_system_bottom_inset_cb;
 +  std::function<bool()> m_close_interceptor;
    bool m_resize{};
    bool m_activated{};

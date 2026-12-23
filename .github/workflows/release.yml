@@ -458,6 +458,10 @@ jobs:
   publish_release:
     needs: [meta, analyze_and_test, build_android, build_ios, build_macos, build_linux, build_windows, build_web]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -469,6 +473,38 @@ jobs:
         run: |
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Sign release artifacts with Pulsar-DT GPG key
+        working-directory: artifacts
+        env:
+          PULSAR_GPG_SIGNING_KEY: ${{ secrets.PULSAR_GPG_SIGNING_KEY }}
+          PULSAR_GPG_PASSPHRASE: ${{ secrets.PULSAR_GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$PULSAR_GPG_SIGNING_KEY" ]; then
+            echo "::notice::PULSAR_GPG_SIGNING_KEY not set; skipping GPG signatures"
+            exit 0
+          fi
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$PULSAR_GPG_SIGNING_KEY" | gpg --batch --import
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PULSAR_GPG_PASSPHRASE" \
+            --armor --detach-sign --output SHA256SUMS.txt.asc SHA256SUMS.txt
+          gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+          for f in kikite-linux-*.tar.gz kikite-linux-*.AppImage kikite-linux-*.deb kikite-linux-*.rpm kikite-linux-*.pkg.tar.zst; do
+            if [ -f "$f" ]; then
+              gpg --batch --yes --pinentry-mode loopback --passphrase "$PULSAR_GPG_PASSPHRASE" \
+                --armor --detach-sign --output "${f}.asc" "$f"
+              gpg --verify "${f}.asc" "$f"
+            fi
+          done
+          rm -rf "$GNUPGHOME"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            artifacts/kikite-*
+            !artifacts/*.asc
+            artifacts/SHA256SUMS.txt
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

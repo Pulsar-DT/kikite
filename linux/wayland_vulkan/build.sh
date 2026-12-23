@@ -112,7 +112,9 @@ rm -rf "$PATCHED_IVI_DIR/build"
 # Apply Kikite desktop support patch
 patch -d "$PATCHED_IVI_DIR" -p1 < "$SCRIPT_DIR/patches/0001-kikite-desktop-support.patch"
 
-# Copy Kikite C++ sources
+# Copy Kikite C++ sources and optional Wayland protocol definitions
+cp "$SCRIPT_DIR/protocols/denial-insets-v1.xml" \
+  "$PATCHED_IVI_DIR/shell/wayland/protocols/"
 cp "$SCRIPT_DIR/src/wayland_data_device.h" "$SCRIPT_DIR/src/wayland_data_device.cc" \
   "$PATCHED_IVI_DIR/shell/wayland/"
 cp "$SCRIPT_DIR/src/kikite_desktop_handler.h" "$SCRIPT_DIR/src/kikite_desktop_handler.cc" \
