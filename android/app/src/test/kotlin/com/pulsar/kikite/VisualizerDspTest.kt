@@ -237,8 +237,10 @@ class VisualizerDspTest {
         }
         assertTrue((active.maxOrNull() ?: 0.0) > 0.75)
 
-        // Brief 100 ms dropout is bridged.
+        // Brief 100 ms dropout smoothly decays instead of either freezing
+        // motionless or abruptly dropping to zero.
         nowMs += 100L
+        val activeMax = active.maxOrNull() ?: 0.0
         val bridged = dsp.processFrame(
             waveform = silentWave,
             samplingRateMilliHz = samplingRateMilliHz,
@@ -248,7 +250,11 @@ class VisualizerDspTest {
             measurementPeakMb = -9600,
             streamVolumeIndex = 2,
         )
-        assertEquals(active, bridged)
+        val bridgedMax = bridged.maxOrNull() ?: 0.0
+        assertTrue(
+            "Expected gentle decay during brief dropout (active=$activeMax, bridged=$bridgedMax)",
+            bridgedMax < activeMax - 0.05 && bridgedMax > activeMax * 0.45,
+        )
 
         // Sustained silence past DROPOUT_BRIDGE_MS settles cleanly to 0.0.
         nowMs += VisualizerDsp.DROPOUT_BRIDGE_MS + 50L
@@ -278,5 +284,65 @@ class VisualizerDspTest {
             "Expected immediate lively bars after resuming at low volume, got ${resumed.maxOrNull()}",
             (resumed.maxOrNull() ?: 0.0) > 0.65,
         )
+    }
+
+    @Test
+    fun staleRepeatedWaveformsDecaySmoothlyInsteadOfHoldingFrozen() {
+        val dsp = VisualizerDsp()
+        dsp.seedStreamVolume(10)
+
+        var nowMs = 1000L
+        var active = emptyList<Double>()
+        for (i in 0 until 20) {
+            nowMs += 16L
+            active = dsp.processFrame(
+                waveform = synthNormalizedWaveform(i * 0.016),
+                samplingRateMilliHz = samplingRateMilliHz,
+                dtSec = 0.016,
+                nowMs = nowMs,
+                measurementRmsMb = -1600,
+                measurementPeakMb = -800,
+                streamVolumeIndex = 10,
+            )
+        }
+        val activeMax = active.maxOrNull() ?: 0.0
+        assertTrue("Expected lively baseline", activeMax > 0.75)
+
+        // Simulate 6 consecutive 16 ms stale polls (~96 ms deep-buffer sleep):
+        // bars must monotonically glide down instead of holding frozen.
+        var prevMax = activeMax
+        for (i in 0 until 6) {
+            nowMs += 16L
+            val stale = dsp.processStaleFrame(dtSec = 0.016, nowMs = nowMs)
+            val staleMax = stale.maxOrNull() ?: 0.0
+            assertTrue(
+                "Stale tick $i should smoothly decay below $prevMax, got $staleMax",
+                staleMax < prevMax - 0.01 && staleMax > 0.25,
+            )
+            prevMax = staleMax
+        }
+
+        // Next fresh AudioFlinger buffer snaps back cleanly without corrupting AGC.
+        nowMs += 16L
+        val fresh = dsp.processFrame(
+            waveform = synthNormalizedWaveform(0.5),
+            samplingRateMilliHz = samplingRateMilliHz,
+            dtSec = 0.016,
+            nowMs = nowMs,
+            measurementRmsMb = -1600,
+            measurementPeakMb = -800,
+            streamVolumeIndex = 10,
+        )
+        assertTrue(
+            "Expected immediate full bars on fresh buffer, got ${fresh.maxOrNull()}",
+            (fresh.maxOrNull() ?: 0.0) > 0.72,
+        )
+
+        // Prolonged stale stall past STALE_BRIDGE_MS settles cleanly to 0.0.
+        nowMs += 16L
+        dsp.processStaleFrame(dtSec = 0.016, nowMs = nowMs)
+        nowMs += VisualizerDsp.STALE_BRIDGE_MS + 50L
+        val settled = dsp.processStaleFrame(dtSec = 0.016, nowMs = nowMs)
+        assertTrue(settled.all { it == 0.0 })
     }
 }

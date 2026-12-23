@@ -311,7 +311,7 @@ void main() {
         final openStart = mediaKitSrc.indexOf(
           'Future<void> _openPlaylistUnlocked(',
         );
-        final openSlice = mediaKitSrc.substring(openStart, openStart + 3500);
+        final openSlice = mediaKitSrc.substring(openStart, openStart + 5000);
         final rgBeforeOpen = openSlice.indexOf(
           'await _applyReplayGainAndVolume(index: safeIdx);',
         );
@@ -321,7 +321,7 @@ void main() {
         expect(rgBeforeOpen, lessThan(mpvOpen));
 
         final jumpStart = mediaKitSrc.indexOf('Future<void> jumpToIndex(');
-        final jumpSlice = mediaKitSrc.substring(jumpStart, jumpStart + 1800);
+        final jumpSlice = mediaKitSrc.substring(jumpStart, jumpStart + 2200);
         final rgBeforeJump = jumpSlice.indexOf(
           'await _applyReplayGainAndVolume(index: index);',
         );

@@ -2843,8 +2843,20 @@ abstract class AppLocalizations {
   /// No description provided for @eqExclusiveModeSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Requests exclusive hardware access via mpv audio-exclusive'**
+  /// **'Bypasses software EQ, DSP, ReplayGain, crossfade, speed, and visualizer for bit-perfect output'**
   String get eqExclusiveModeSubtitle;
+
+  /// No description provided for @eqExclusiveModeBypassNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Bit-perfect output active: software EQ, DSP filters, ReplayGain, crossfade, playback speed, and visualizer are bypassed. Keep app volume at 100% and adjust volume on your DAC.'**
+  String get eqExclusiveModeBypassNotice;
+
+  /// No description provided for @eqExclusiveModeLinuxHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Linux: PipeWire receives untouched PCM at native sample rates. For direct hardware lock, select an ALSA device in Settings → Playback → Audio output device.'**
+  String get eqExclusiveModeLinuxHint;
 
   /// No description provided for @eqMonoDownmix.
   ///

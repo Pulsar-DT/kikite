@@ -1512,7 +1512,15 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get eqExclusiveModeSubtitle =>
-      'Запрашивает эксклюзивный доступ к оборудованию через mpv audio-exclusive';
+      'Отключает программный эквалайзер, DSP, ReplayGain, кроссфейд, скорость и визуализатор для bit-perfect вывода';
+
+  @override
+  String get eqExclusiveModeBypassNotice =>
+      'Включён bit-perfect вывод: программный эквалайзер, DSP-фильтры, ReplayGain, кроссфейд, скорость воспроизведения и визуализатор отключены. Оставьте громкость приложения на 100% и регулируйте её на ЦАП.';
+
+  @override
+  String get eqExclusiveModeLinuxHint =>
+      'Linux: PipeWire получает нетронутый PCM с исходной частотой дискретизации. Для прямой аппаратной блокировки выберите устройство ALSA в Настройки → Воспроизведение → Устройство вывода звука.';
 
   @override
   String get eqMonoDownmix => 'Моно-микширование';

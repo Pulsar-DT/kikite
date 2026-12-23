@@ -112,6 +112,8 @@ class _FakeNativePlayer implements NativePlayer {
 
   final Map<String, String> properties = {};
   final List<String> events = [];
+  final List<List<String>> commands = [];
+  final Map<String, String> readableProperties = {};
   int getPropertyCalls = 0;
 
   @override
@@ -134,7 +136,16 @@ class _FakeNativePlayer implements NativePlayer {
   }) async {
     getPropertyCalls++;
     events.add('getProperty:$property');
-    return '';
+    return readableProperties[property] ?? '';
+  }
+
+  @override
+  Future<void> command(
+    List<String> command, {
+    bool waitForInitialization = true,
+  }) async {
+    commands.add(List<String>.of(command));
+    events.add('command:${command.join(' ')}');
   }
 
   @override
@@ -159,6 +170,9 @@ class _FakeDirectStreamPlayer implements Player {
   bool playing;
   bool buffering;
   double? lastVolume;
+  double? lastRate;
+  AudioDevice? lastAudioDevice;
+  List<AudioDevice> fakeAudioDevices = const [];
   int? lastJumpedIndex;
   Completer<void>? moveGate;
   Completer<void>? addGate;
@@ -179,6 +193,7 @@ class _FakeDirectStreamPlayer implements Player {
     buffering: buffering,
     position: position,
     duration: duration,
+    audioDevices: fakeAudioDevices,
   );
 
   @override
@@ -256,7 +271,16 @@ class _FakeDirectStreamPlayer implements Player {
   }
 
   @override
-  Future<void> setRate(double rate) async {}
+  Future<void> setRate(double rate) async {
+    lastRate = rate;
+    nativePlatform.events.add('setRate:${rate.toStringAsFixed(2)}');
+  }
+
+  @override
+  Future<void> setAudioDevice(AudioDevice audioDevice) async {
+    lastAudioDevice = audioDevice;
+    nativePlatform.events.add('setAudioDevice:${audioDevice.name}');
+  }
 
   @override
   Future<void> dispose() async {
@@ -577,6 +601,45 @@ void main() {
       expect(
         filtered.map((d) => d.id).toList(),
         ['auto', 'alsa/default', 'alsa/hw:CARD=DAC,DEV=0'],
+      );
+    });
+
+    test('exposes clean direct ALSA hardware devices alongside PipeWire when includeDirectAlsa is true', () {
+      final raw = [
+        dev('auto', 'Default'),
+        dev('pipewire/alsa_output.usb-DAC.analog-stereo', 'USB DAC'),
+        dev('pulse/alsa_output.usb-DAC.analog-stereo', 'Pulse USB DAC'),
+        dev('alsa/default', 'ALSA Default'),
+        dev('alsa/sysdefault', 'Default Audio Device'),
+        dev('alsa/sysdefault:CARD=Audio', 'USB Audio Default'),
+        dev('alsa/pipewire', 'PipeWire Sound Server'),
+        dev('alsa/lavrate', 'Lavrate'),
+        dev('alsa/front:CARD=Audio,DEV=0', 'USB Audio Front'),
+        dev('alsa/iec958:CARD=Audio,DEV=0', 'USB Audio S/PDIF'),
+        dev('alsa/hdmi:CARD=NVidia,DEV=0', 'HDMI 0'),
+        dev('alsa/hw:CARD=DAC,DEV=0', 'Direct DAC'),
+        dev('alsa/surround51:CARD=Audio', 'Surround 5.1'),
+        dev('alsa/usbstream:CARD=Audio', 'USB Stream'),
+      ];
+
+      final filtered = MediaKitPlayerService.filterLinuxAudioDevices(
+        raw,
+        includeDirectAlsa: true,
+      );
+      expect(
+        filtered.map((d) => d.id).toList(),
+        [
+          'auto',
+          'pipewire/alsa_output.usb-DAC.analog-stereo',
+          'alsa/front:CARD=Audio,DEV=0',
+          'alsa/iec958:CARD=Audio,DEV=0',
+          'alsa/hdmi:CARD=NVidia,DEV=0',
+          'alsa/hw:CARD=DAC,DEV=0',
+        ],
+      );
+      expect(
+        filtered[2].description,
+        'ALSA: USB Audio Front',
       );
     });
   });
@@ -1136,6 +1199,117 @@ void main() {
       );
       expect(native.properties['volume-gain'], '-6.50');
       expect(native.events, contains('open'));
+    });
+  });
+
+  group('MediaKitPlayerService bit-perfect / exclusive mode', () {
+    test('bypasses software EQ, DSP, visualizer, ReplayGain, speed, and crossfade and reloads AO', () async {
+      final native = _FakeNativePlayer();
+      final fakePlayer = _FakeDirectStreamPlayer(nativePlatform: native)
+        ..fakeAudioDevices = [
+          AudioDevice.auto(),
+          const AudioDevice('pipewire/sink-main', 'USB Speakers'),
+          const AudioDevice('alsa/front:CARD=Audio,DEV=0', 'USB Audio Front'),
+        ];
+      final service = MediaKitPlayerService(
+        player: fakePlayer,
+        standbyPlayerFactory: () => _FakeDirectStreamPlayer(
+          nativePlatform: _FakeNativePlayer(),
+        ),
+      );
+      addTearDown(service.dispose);
+
+      // Enable EQ, ReplayGain, and 1.25x playback speed first.
+      await service.setEqualizer(
+        const EqualizerConfig.flat().copyWith(enabled: true, preampDb: -3.0),
+      );
+      await service.setReplayGain(ReplayGainMode.track, preAmpDb: 0.0);
+      await service.setPlaybackSpeed(1.25);
+      await service.openPlaylist(
+        [
+          PlaybackTrackSource(
+            uid: 'uid-rg',
+            track: const Track(
+              id: 'rg-1',
+              title: 'RG Track',
+              replayGain: ReplayGainInfo(trackGain: -6.0, trackPeak: 0.99),
+            ),
+            uri: 'https://example.test/stream/rg-1',
+            quality: const ResolvedQuality(
+              source: PlaybackSource.stream,
+              effectiveFormat: 'flac',
+              effectiveBitrate: 0,
+              requestFormat: 'raw',
+              requestMaxBitRate: null,
+            ),
+          ),
+        ],
+        initialIndex: 0,
+        play: true,
+      );
+
+      expect(native.properties['af'], isNotEmpty);
+      expect(native.properties['volume-gain'], '-6.00');
+      expect(fakePlayer.lastRate, closeTo(1.25, 0.001));
+      expect(service.supportsDualDeckCrossfade, isTrue);
+
+      // Enable Exclusive / bit-perfect mode.
+      await service.setDspConfig(
+        const AudioDspConfig(audioExclusiveMode: true, monoDownmix: true),
+      );
+
+      expect(native.properties['af'], '');
+      expect(native.properties['replaygain'], 'no');
+      expect(native.properties['volume-gain'], '0');
+      expect(native.properties['gapless-audio'], 'weak');
+      expect(fakePlayer.lastRate, closeTo(1.0, 0.001));
+      expect(service.supportsDualDeckCrossfade, isFalse);
+      expect(
+        native.commands,
+        contains(equals(const ['ao-reload'])),
+      );
+      // Crossfade attenuation is ignored in bit-perfect mode.
+      await service.setCrossfadeMultiplier(0.35);
+      expect(fakePlayer.lastVolume, closeTo(100.0, 0.01));
+
+      // On Linux PipeWire (`auto`), audio-exclusive stays `no` until a direct
+      // ALSA hardware device is selected, then switches to `yes` BEFORE device open.
+      expect(native.properties['audio-exclusive'], 'no');
+      native.events.clear();
+      await service.setAudioDevice('alsa/front:CARD=Audio,DEV=0');
+      expect(native.properties['audio-exclusive'], 'yes');
+      expect(native.properties['alsa-resample'], 'no');
+      final setExclIdx = native.events.indexOf('setProperty:audio-exclusive=yes');
+      final setDevIdx = native.events.indexOf(
+        'setAudioDevice:alsa/front:CARD=Audio,DEV=0',
+      );
+      expect(setExclIdx, greaterThanOrEqualTo(0));
+      expect(setDevIdx, greaterThan(setExclIdx));
+
+      // Switching back to `auto` on PipeWire clears `audio-exclusive=no` BEFORE
+      // opening PipeWire so WirePlumber never rejects the stream.
+      native.readableProperties['current-ao'] = 'alsa';
+      native.events.clear();
+      await service.setAudioDevice('auto');
+      expect(native.properties['audio-exclusive'], 'no');
+      expect(native.properties['alsa-resample'], 'yes');
+      final clearExclIdx = native.events.indexOf('setProperty:audio-exclusive=no');
+      final setAutoIdx = native.events.indexOf('setAudioDevice:auto');
+      expect(clearExclIdx, greaterThanOrEqualTo(0));
+      expect(setAutoIdx, greaterThan(clearExclIdx));
+
+      // Disabling exclusive mode restores EQ/DSP filter chain, ReplayGain,
+      // playback speed, gapless=yes, dual-deck crossfade, and reloads AO.
+      native.commands.clear();
+      await service.setDspConfig(
+        const AudioDspConfig(audioExclusiveMode: false, monoDownmix: true),
+      );
+      expect(native.properties['af'], isNotEmpty);
+      expect(native.properties['volume-gain'], '-6.00');
+      expect(native.properties['gapless-audio'], 'yes');
+      expect(fakePlayer.lastRate, closeTo(1.25, 0.001));
+      expect(service.supportsDualDeckCrossfade, isTrue);
+      expect(native.commands, contains(equals(const ['ao-reload'])));
     });
   });
 }

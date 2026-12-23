@@ -1413,7 +1413,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get eqExclusiveMode => '独占 / 源码直出音频模式';
 
   @override
-  String get eqExclusiveModeSubtitle => '通过 mpv audio-exclusive 请求硬件独占访问';
+  String get eqExclusiveModeSubtitle =>
+      '绕过软件均衡器、DSP、ReplayGain、淡入淡出、倍速和可视化以实现源码直出';
+
+  @override
+  String get eqExclusiveModeBypassNotice =>
+      '源码直出已启用：软件均衡器、DSP 滤镜、ReplayGain、交叉淡入淡出、播放速度和可视化均已绕过。请将应用音量保持在 100%，并在 DAC 上调节音量。';
+
+  @override
+  String get eqExclusiveModeLinuxHint =>
+      'Linux：PipeWire 将以原生采样率接收未经处理的 PCM。如需直接锁定硬件独占输出，请在「设置 → 播放 → 音频输出设备」中选择 ALSA 设备。';
 
   @override
   String get eqMonoDownmix => '单声道混缩';
@@ -13500,7 +13509,16 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get eqExclusiveMode => '獨佔 / 位元完美音訊模式';
 
   @override
-  String get eqExclusiveModeSubtitle => '透過 mpv audio-exclusive 請求硬體獨佔存取';
+  String get eqExclusiveModeSubtitle =>
+      '繞過軟體等化器、DSP、ReplayGain、淡入淡出、倍速與視覺化以實現位元完美輸出';
+
+  @override
+  String get eqExclusiveModeBypassNotice =>
+      '位元完美輸出已啟用：軟體等化器、DSP 濾鏡、ReplayGain、交叉淡入淡出、播放速度與視覺化均已繞過。請將應用程式音量維持在 100%，並在 DAC 上調整音量。';
+
+  @override
+  String get eqExclusiveModeLinuxHint =>
+      'Linux：PipeWire 會以原生取樣率接收未經處理的 PCM。如需直接鎖定硬體獨佔輸出，請在「設定 → 播放 → 音訊輸出裝置」中選擇 ALSA 裝置。';
 
   @override
   String get eqMonoDownmix => '單聲道混音';

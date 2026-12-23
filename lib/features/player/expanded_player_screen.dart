@@ -716,9 +716,18 @@ class _ExpandedPlayerOverlayState extends ConsumerState<ExpandedPlayerOverlay> {
               (modularStyle.bgMode == WorkspaceBgMode.theme &&
                   layoutCfg.ambienceStyle != AmbienceStyle.none))
         : layoutCfg.ambienceStyle != AmbienceStyle.none;
+    // Only skip the outer Material fill when WorkspaceStyleBackdrop itself
+    // paints a solid background (i.e. not delegating to semi-transparent
+    // AmbienceBackdrop), or when the desktop window is translucent so full-
+    // bleed ambience blends straight over the desktop without double-stacking.
+    final workspacePaintsSolidBg =
+        usesModularBackdrop &&
+        resolvedHeaderTheme.ambienceStyle == null &&
+        !(modularStyle.bgMode == WorkspaceBgMode.theme &&
+            layoutCfg.ambienceStyle != AmbienceStyle.none) &&
+        resolvedHeaderTheme.solidBackgroundColor != null;
     final skipOuterSolidFill =
-        (usesModularBackdrop &&
-            resolvedHeaderTheme.solidBackgroundColor != null) ||
+        workspacePaintsSolidBg ||
         (c.bg.a < 0.999 && hasActiveFullBleedAmbience);
 
     final hasInternalBackState = _hasInternalBackState;

@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 
 /// Log-spaced bar count presets for the audio visualizer slider (12..1024).
@@ -417,4 +418,51 @@ List<double> computeWebVisualizerBands(
     }
   }
   return bands;
+}
+
+/// Time-based delay queue used to align pre-output audio analysis frames (such
+/// as Web Audio `AnalyserNode` readings captured at `AudioContext.currentTime`)
+/// with actual audible speaker / Bluetooth output delayed by `outputLatency`.
+class VisualizerLatencyDelayQueue {
+  static const double _maxDelaySec = 0.6;
+  static const double _displayLeadSec = 0.010;
+  static const int _maxEntries = 120;
+
+  final Queue<({double releaseAtSec, List<double> bands})> _entries =
+      Queue<({double releaseAtSec, List<double> bands})>();
+
+  int get length => _entries.length;
+
+  void clear() => _entries.clear();
+
+  /// Pushes [bands] captured at [nowSec] with hardware output latency
+  /// [delaySec], returning the latest frame ready for display at [nowSec] (or
+  /// `null` while initial delay buffer fills).
+  List<double>? pushAndPop({
+    required double nowSec,
+    required double delaySec,
+    required List<double> bands,
+  }) {
+    if (!nowSec.isFinite) return bands;
+    final clampedDelay = delaySec.isFinite
+        ? (delaySec - _displayLeadSec).clamp(0.0, _maxDelaySec).toDouble()
+        : 0.0;
+    if (clampedDelay <= 0.004) {
+      _entries.clear();
+      return bands;
+    }
+    if (_entries.isNotEmpty && nowSec + clampedDelay < _entries.last.releaseAtSec - 0.1) {
+      // Clock reset or backward jump.
+      _entries.clear();
+    }
+    _entries.addLast((releaseAtSec: nowSec + clampedDelay, bands: bands));
+    while (_entries.length > _maxEntries) {
+      _entries.removeFirst();
+    }
+    List<double>? ready;
+    while (_entries.isNotEmpty && _entries.first.releaseAtSec <= nowSec) {
+      ready = _entries.removeFirst().bands;
+    }
+    return ready;
+  }
 }

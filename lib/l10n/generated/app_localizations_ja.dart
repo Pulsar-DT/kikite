@@ -1444,7 +1444,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get eqExclusiveModeSubtitle =>
-      'mpv の audio-exclusive でハードウェア排他アクセスを要求します';
+      'ビットパーフェクト出力のため、ソフトウェアEQ・DSP・ReplayGain・クロスフェード・再生速度・ビジュアライザーをバイパスします';
+
+  @override
+  String get eqExclusiveModeBypassNotice =>
+      'ビットパーフェクト出力が有効です：ソフトウェアEQ、DSPフィルター、ReplayGain、クロスフェード、再生速度、ビジュアライザーはバイパスされます。アプリ音量は100%のままにし、DAC側で音量を調整してください。';
+
+  @override
+  String get eqExclusiveModeLinuxHint =>
+      'Linux：PipeWire はネイティブのサンプルレートで無加工のPCMを受け取ります。ハードウェアを直接排他ロックするには、「設定 → 再生 → オーディオ出力デバイス」で ALSA デバイスを選択してください。';
 
   @override
   String get eqMonoDownmix => 'モノラルダウンミックス';

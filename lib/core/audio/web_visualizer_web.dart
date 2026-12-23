@@ -31,7 +31,9 @@ class WebAudioVisualizer {
   static const int _fftSize = 2048;
   static const double _minDecibels = -68.0;
   static const double _maxDecibels = -6.0;
-  static const double _smoothingTimeConstant = 0.15;
+  // Zero AnalyserNode smoothing: AmbientVisualizer already applies crisp,
+  // user-configurable attack/decay smoothing on every display frame.
+  static const double _smoothingTimeConstant = 0.0;
   static const double _peakingFilterQ = 1.41;
   static const Duration _pollInterval = Duration(milliseconds: 16);
 
@@ -54,6 +56,11 @@ class WebAudioVisualizer {
   JSFloat32Array? _freqBuffer;
   JSFunction? _gestureResumeHandler;
   Timer? _timer;
+  int? _rafId;
+  JSFunction? _rafCallback;
+  final Stopwatch _clock = Stopwatch();
+  final VisualizerLatencyDelayQueue _latencyQueue =
+      VisualizerLatencyDelayQueue();
   bool _enabled = false;
   bool _playing = false;
   bool _attachFailed = false;
@@ -206,6 +213,7 @@ class WebAudioVisualizer {
     _freqBuffer = null;
     _attachFailed = false;
     _failedElement = null;
+    _latencyQueue.clear();
     if (!_enabled || !_playing) {
       _stopTimer();
     }
@@ -236,12 +244,55 @@ class WebAudioVisualizer {
   void _ensureAttachedAndStart() {
     if (_disposed || !_enabled || !_playing) return;
     _ensureDspAttached();
-    _timer ??= Timer.periodic(_pollInterval, (_) => _poll());
+    if (!_clock.isRunning) {
+      _clock
+        ..reset()
+        ..start();
+    }
+    if (_rafId != null || _timer != null) return;
+    final win = globalContext['window'] as JSObject?;
+    if (win != null && win['requestAnimationFrame'] != null) {
+      _scheduleNextRaf();
+    } else {
+      _timer = Timer.periodic(_pollInterval, (_) => _poll());
+    }
+  }
+
+  void _scheduleNextRaf() {
+    if (_disposed || !_enabled || !_playing) return;
+    final win = globalContext['window'] as JSObject?;
+    if (win == null) return;
+    _rafCallback ??= (JSAny? _) {
+      _rafId = null;
+      if (_disposed || !_enabled || !_playing) return;
+      _poll();
+      _scheduleNextRaf();
+    }.toJS;
+    try {
+      final id = win.callMethod<JSNumber?>(
+        'requestAnimationFrame'.toJS,
+        _rafCallback,
+      );
+      _rafId = id?.toDartInt;
+    } catch (_) {
+      _rafId = null;
+      _timer ??= Timer.periodic(_pollInterval, (_) => _poll());
+    }
   }
 
   void _stopTimer() {
     _timer?.cancel();
     _timer = null;
+    final rafId = _rafId;
+    _rafId = null;
+    if (rafId != null) {
+      try {
+        final win = globalContext['window'] as JSObject?;
+        win?.callMethod<JSAny?>('cancelAnimationFrame'.toJS, rafId.toJS);
+      } catch (_) {}
+    }
+    _latencyQueue.clear();
+    _clock.stop();
   }
 
   static void _setAudioParam(JSObject? node, String paramName, double value) {
@@ -715,7 +766,17 @@ class WebAudioVisualizer {
         minDecibels: _minDecibels,
         maxDecibels: _maxDecibels,
       );
-      _onBands(bands);
+      final outputLatency =
+          (ctx['outputLatency'] as JSNumber?)?.toDartDouble ?? 0.0;
+      final nowSec = _clock.elapsedMicroseconds / 1000000.0;
+      final aligned = _latencyQueue.pushAndPop(
+        nowSec: nowSec,
+        delaySec: outputLatency,
+        bands: bands,
+      );
+      if (aligned != null) {
+        _onBands(aligned);
+      }
     } catch (_) {
       // Ignore transient Web Audio read errors.
     }

@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.max
@@ -47,9 +48,20 @@ internal class VisualizerDsp {
         private const val DIGITAL_SILENCE_PEAK_MB = -8600
 
         // Bridge brief Android AudioFlinger / deep-buffer Visualizer capture
-        // dropouts (~50-250 ms) so bars do not momentarily settle to zero
-        // mid-song while real silence (>280 ms) and pauses still settle cleanly.
+        // dropouts (~50-250 ms) with a gentle natural decay instead of either
+        // abruptly zeroing out or freezing motionless, while real silence
+        // (>280 ms) and pauses still settle cleanly.
         const val DROPOUT_BRIDGE_MS = 280L
+
+        // Maximum time we gently decay through repeated/stale identical
+        // waveforms while AudioFlinger's deep-buffer thread sleeps between
+        // refills before treating the stream as truly stalled/silent.
+        const val STALE_BRIDGE_MS = 650L
+
+        // Decay rates (1/sec) applied during brief silent dropouts and stale
+        // deep-buffer holds so bars glide organically rather than freezing.
+        private const val DROPOUT_DECAY_RATE = 4.2
+        private const val STALE_DECAY_RATE = 3.6
 
         // Window after an AudioManager.STREAM_MUSIC step change during which
         // monotonic RMS shifts are attributed to the AudioFlinger volume ramp
@@ -173,6 +185,7 @@ internal class VisualizerDsp {
     private var binPowers = DoubleArray(0)
 
     private var silentSinceMs: Long = 0L
+    private var staleSinceMs: Long = 0L
     private var lastValidGainOffsetDb: Double = 0.0
     private var lastValidBands: List<Double>? = null
 
@@ -185,6 +198,7 @@ internal class VisualizerDsp {
     fun reset() {
         envelope.reset()
         silentSinceMs = 0L
+        staleSinceMs = 0L
         lastValidGainOffsetDb = 0.0
         lastValidBands = null
         volumeChangeDirection = 0
@@ -256,14 +270,57 @@ internal class VisualizerDsp {
         }
     }
 
-    private fun handleSilentFrame(nowMs: Long): List<Double> {
+    private fun decayBands(bands: List<Double>, dtSec: Double, rate: Double): List<Double> {
+        val factor = exp(-rate * dtSec.coerceIn(0.004, 0.12))
+        val out = ArrayList<Double>(bands.size)
+        for (i in bands.indices) {
+            val v = bands[i] * factor
+            out.add(if (v < 0.004) 0.0 else v)
+        }
+        return out
+    }
+
+    /**
+     * Handles a poll tick where Android's `EffectVisualizer` returned the exact
+     * same waveform bytes as the previous tick (e.g. while AudioFlinger's
+     * deep-buffer mixer sleeps between refills and `deltaMs >= mLatency`).
+     *
+     * Instead of re-running FFT + AGC on identical bytes (which freezes bars
+     * motionless and collapses beat onsets), smoothly glides the active bars
+     * down until fresh audio arrives, or settles to silence past
+     * [STALE_BRIDGE_MS].
+     */
+    fun processStaleFrame(dtSec: Double, nowMs: Long): List<Double> {
+        val prev = lastValidBands
+        if (prev != null) {
+            if (staleSinceMs == 0L) {
+                staleSinceMs = nowMs
+            }
+            if (nowMs - staleSinceMs < STALE_BRIDGE_MS) {
+                val decayed = decayBands(prev, dtSec, STALE_DECAY_RATE)
+                lastValidBands = decayed
+                return decayed
+            }
+            lastValidBands = null
+        }
+        staleSinceMs = 0L
+        silentSinceMs = 0L
+        envelope.reset()
+        hasLastFrameLevel = false
+        return List(BAND_COUNT) { 0.0 }
+    }
+
+    private fun handleSilentFrame(dtSec: Double, nowMs: Long): List<Double> {
+        staleSinceMs = 0L
         val prev = lastValidBands
         if (prev != null) {
             if (silentSinceMs == 0L) {
                 silentSinceMs = nowMs
             }
             if (nowMs - silentSinceMs < DROPOUT_BRIDGE_MS) {
-                return prev
+                val decayed = decayBands(prev, dtSec, DROPOUT_DECAY_RATE)
+                lastValidBands = decayed
+                return decayed
             }
             lastValidBands = null
         }
@@ -304,7 +361,7 @@ internal class VisualizerDsp {
         val nyquist = sampleRateHz * 0.5
         val n = Integer.highestOneBit(waveform.size.coerceAtMost(1024))
         if (n < 64 || nyquist <= 0.0) {
-            return handleSilentFrame(nowMs)
+            return handleSilentFrame(dtSec, nowMs)
         }
         ensureFftBuffers(n)
 
@@ -330,7 +387,7 @@ internal class VisualizerDsp {
         // Gate 1-LSB idle chatter when the normalized waveform itself is flat,
         // bridging brief deep-buffer HAL dropouts before settling to zero.
         if (waveRms < 0.004 && wavePeak < 0.012) {
-            return handleSilentFrame(nowMs)
+            return handleSilentFrame(dtSec, nowMs)
         }
 
         val waveRmsDb = 20.0 * log10(max(waveRms, 1e-6))
@@ -370,14 +427,15 @@ internal class VisualizerDsp {
                     gainOffsetDb = lastValidGainOffsetDb
                     frameLevelDb = waveRmsDb + gainOffsetDb
                 } else {
-                    return handleSilentFrame(nowMs)
+                    return handleSilentFrame(dtSec, nowMs)
                 }
             } else {
-                return handleSilentFrame(nowMs)
+                return handleSilentFrame(dtSec, nowMs)
             }
         } else {
             silentSinceMs = 0L
         }
+        staleSinceMs = 0L
 
         // If the user just changed Android's media volume, shift the envelope
         // directly with the observed monotonic AudioFlinger gain ramp so bars
@@ -494,7 +552,7 @@ internal class VisualizerDsp {
         }
 
         if (activeBands == 0) {
-            return handleSilentFrame(nowMs)
+            return handleSilentFrame(dtSec, nowMs)
         }
 
         val avgBandDb = sumBandDb / activeBands

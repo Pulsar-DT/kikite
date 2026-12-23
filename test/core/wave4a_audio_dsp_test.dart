@@ -334,20 +334,160 @@ void main() {
       expect(chain, endsWith('lavfi=[astats=metadata=1]'));
     });
 
-    test('buildNetworkProperties wires audio-exclusive on desktop', () {
+    test('resolveGaplessAudioValue uses weak when gapless and exclusive are both on', () {
+      expect(
+        MediaKitPlayerService.resolveGaplessAudioValue(
+          gaplessEnabled: false,
+          audioExclusiveMode: false,
+        ),
+        'no',
+      );
+      expect(
+        MediaKitPlayerService.resolveGaplessAudioValue(
+          gaplessEnabled: false,
+          audioExclusiveMode: true,
+        ),
+        'no',
+      );
+      expect(
+        MediaKitPlayerService.resolveGaplessAudioValue(
+          gaplessEnabled: true,
+          audioExclusiveMode: false,
+        ),
+        'yes',
+      );
+      expect(
+        MediaKitPlayerService.resolveGaplessAudioValue(
+          gaplessEnabled: true,
+          audioExclusiveMode: true,
+        ),
+        'weak',
+      );
+    });
+
+    test('shouldRequestMpvAudioExclusive handles Linux PipeWire vs ALSA, Windows, and macOS', () {
+      // Disabled -> always false.
+      expect(
+        MediaKitPlayerService.shouldRequestMpvAudioExclusive(
+          audioExclusiveMode: false,
+          isLinux: false,
+        ),
+        isFalse,
+      );
+      // Windows / macOS -> always true when enabled.
+      expect(
+        MediaKitPlayerService.shouldRequestMpvAudioExclusive(
+          audioExclusiveMode: true,
+          isLinux: false,
+        ),
+        isTrue,
+      );
+      // Linux PipeWire / auto (PipeWire) / Pulse -> false (avoids WirePlumber drain timeout).
+      expect(
+        MediaKitPlayerService.shouldRequestMpvAudioExclusive(
+          audioExclusiveMode: true,
+          isLinux: true,
+          selectedAudioDeviceId: 'auto',
+          currentAo: 'pipewire',
+        ),
+        isFalse,
+      );
+      expect(
+        MediaKitPlayerService.shouldRequestMpvAudioExclusive(
+          audioExclusiveMode: true,
+          isLinux: true,
+          selectedAudioDeviceId: 'pipewire/alsa_output.usb-DAC.analog-stereo',
+        ),
+        isFalse,
+      );
+      expect(
+        MediaKitPlayerService.shouldRequestMpvAudioExclusive(
+          audioExclusiveMode: true,
+          isLinux: true,
+          selectedAudioDeviceId: 'alsa/pipewire',
+        ),
+        isFalse,
+      );
+      // Linux direct ALSA device or pure-ALSA host -> true.
+      expect(
+        MediaKitPlayerService.shouldRequestMpvAudioExclusive(
+          audioExclusiveMode: true,
+          isLinux: true,
+          selectedAudioDeviceId: 'alsa/front:CARD=Audio,DEV=0',
+        ),
+        isTrue,
+      );
+      expect(
+        MediaKitPlayerService.shouldRequestMpvAudioExclusive(
+          audioExclusiveMode: true,
+          isLinux: true,
+          selectedAudioDeviceId: 'alsa',
+        ),
+        isTrue,
+      );
+      expect(
+        MediaKitPlayerService.shouldRequestMpvAudioExclusive(
+          audioExclusiveMode: true,
+          isLinux: true,
+          selectedAudioDeviceId: 'auto',
+          currentAo: 'alsa',
+        ),
+        isTrue,
+      );
+    });
+
+    test('buildNetworkProperties wires platform-appropriate exclusive & bit-perfect flags', () {
       final disabled = MediaKitPlayerService.buildNetworkProperties(
         gaplessEnabled: true,
-        isLinux: true,
+        isLinux: false,
         audioExclusiveMode: false,
       );
       expect(disabled.containsKey('audio-exclusive'), isFalse);
+      expect(disabled['gapless-audio'], 'yes');
 
-      final enabled = MediaKitPlayerService.buildNetworkProperties(
+      // Windows WASAPI exclusive.
+      final windowsEnabled = MediaKitPlayerService.buildNetworkProperties(
+        gaplessEnabled: true,
+        isLinux: false,
+        audioExclusiveMode: true,
+      );
+      expect(windowsEnabled['audio-exclusive'], 'yes');
+      expect(windowsEnabled['gapless-audio'], 'weak');
+      expect(windowsEnabled.containsKey('alsa-resample'), isFalse);
+      expect(windowsEnabled.containsKey('coreaudio-change-physical-format'), isFalse);
+
+      // macOS CoreAudio exclusive + physical format switching.
+      final macEnabled = MediaKitPlayerService.buildNetworkProperties(
+        gaplessEnabled: true,
+        isLinux: false,
+        isMacOS: true,
+        audioExclusiveMode: true,
+      );
+      expect(macEnabled['audio-exclusive'], 'yes');
+      expect(macEnabled['coreaudio-change-physical-format'], 'yes');
+      expect(macEnabled['gapless-audio'], 'weak');
+
+      // Linux PipeWire bit-perfect: keeps audio-exclusive off, uses weak gapless.
+      final linuxPipeWire = MediaKitPlayerService.buildNetworkProperties(
         gaplessEnabled: true,
         isLinux: true,
         audioExclusiveMode: true,
+        selectedAudioDeviceId: 'auto',
       );
-      expect(enabled['audio-exclusive'], 'yes');
+      expect(linuxPipeWire.containsKey('audio-exclusive'), isFalse);
+      expect(linuxPipeWire.containsKey('alsa-resample'), isFalse);
+      expect(linuxPipeWire['gapless-audio'], 'weak');
+
+      // Linux direct ALSA: enables audio-exclusive and disables alsa-resample.
+      final linuxAlsa = MediaKitPlayerService.buildNetworkProperties(
+        gaplessEnabled: true,
+        isLinux: true,
+        audioExclusiveMode: true,
+        selectedAudioDeviceId: 'alsa/front:CARD=Audio,DEV=0',
+      );
+      expect(linuxAlsa['audio-exclusive'], 'yes');
+      expect(linuxAlsa['alsa-resample'], 'no');
+      expect(linuxAlsa['gapless-audio'], 'weak');
     });
   });
 

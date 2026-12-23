@@ -315,4 +315,145 @@ void main() {
       expect(maxVal, greaterThan(0.02));
     });
   });
+
+  group('VisualizerSyncQueue (Desktop PTS alignment)', () {
+    test('extractFramePtsMod100 reads channel 19 for 16-band and channel 11 for 8-band', () {
+      expect(
+        VisualizerSyncQueue.extractFramePtsMod100({
+          'lavfi.astats.18.RMS_level': '-20.0',
+          'lavfi.astats.19.DC_offset': '0.123456',
+        }),
+        closeTo(12.3456, 1e-4),
+      );
+      expect(
+        VisualizerSyncQueue.extractFramePtsMod100({
+          'lavfi.astats.10.RMS_level': '-20.0',
+          'lavfi.astats.11.DC_offset': '0.045000',
+        }),
+        closeTo(4.5, 1e-4),
+      );
+      // 16-band without channel 19 must not misread channel 11 (audio band).
+      expect(
+        VisualizerSyncQueue.extractFramePtsMod100({
+          'lavfi.astats.11.DC_offset': '0.045000',
+          'lavfi.astats.12.RMS_level': '-20.0',
+        }),
+        isNull,
+      );
+    });
+
+    test('unwrapFramePtsSec handles 100s modular boundary seamlessly', () {
+      expect(
+        VisualizerSyncQueue.unwrapFramePtsSec(
+          framePtsMod100: 0.15,
+          currentStreamSec: 99.90,
+        ),
+        closeTo(100.15, 1e-6),
+      );
+      expect(
+        VisualizerSyncQueue.unwrapFramePtsSec(
+          framePtsMod100: 0.20,
+          currentStreamSec: 299.95,
+        ),
+        closeTo(300.20, 1e-6),
+      );
+      expect(
+        VisualizerSyncQueue.unwrapFramePtsSec(
+          framePtsMod100: 99.95,
+          currentStreamSec: 100.05,
+        ),
+        closeTo(99.95, 1e-6),
+      );
+    });
+
+    test('buffers future AO frames and releases them at exact audible PTS', () {
+      final queue = VisualizerSyncQueue();
+      final quiet = List<double>.filled(64, 0.05);
+      final hit = List<double>.filled(64, 0.95);
+
+      // Filter graph runs ~250ms ahead of audible output.
+      expect(
+        queue.enqueue(
+          framePtsMod100: 0.95,
+          currentStreamSec: 0.70,
+          bands: quiet,
+        ),
+        isTrue,
+      );
+      expect(
+        queue.enqueue(
+          framePtsMod100: 1.00,
+          currentStreamSec: 0.75,
+          bands: hit,
+        ),
+        isTrue,
+      );
+      // Duplicate poll of same chunk does not grow queue.
+      expect(
+        queue.enqueue(
+          framePtsMod100: 1.001,
+          currentStreamSec: 0.76,
+          bands: hit,
+        ),
+        isTrue,
+      );
+      expect(queue.length, 2);
+
+      // At t=0.80s, neither 0.95s nor 1.00s is audible yet.
+      expect(queue.popReady(0.80), isNull);
+      // At t=0.95s, quiet frame releases; hit at 1.00s still waits.
+      expect(queue.popReady(0.95), same(quiet));
+      expect(queue.popReady(0.97), isNull);
+      // At t=0.995s (within 10ms display presentation lead of 1.00s), hit releases!
+      expect(queue.popReady(0.995), same(hit));
+      expect(queue.length, 0);
+
+      // Backward seek clears stale future frames.
+      queue.enqueue(framePtsMod100: 10.25, currentStreamSec: 10.00, bands: hit);
+      expect(queue.length, 1);
+      queue.enqueue(framePtsMod100: 2.25, currentStreamSec: 2.00, bands: quiet);
+      expect(queue.length, 1);
+      expect(queue.popReady(2.25), same(quiet));
+    });
+  });
+
+  group('VisualizerLatencyDelayQueue (Web outputLatency alignment)', () {
+    test('passes through immediately for low latency and delays accurately for Bluetooth', () {
+      final q = VisualizerLatencyDelayQueue();
+      final frameA = List<double>.filled(64, 0.2);
+      final frameB = List<double>.filled(64, 0.9);
+
+      // Low wired latency (< 14ms) -> immediate release.
+      expect(
+        q.pushAndPop(nowSec: 1.0, delaySec: 0.012, bands: frameA),
+        same(frameA),
+      );
+      expect(q.length, 0);
+
+      // High Bluetooth latency (200ms -> ~190ms net delay after 10ms display lead).
+      expect(
+        q.pushAndPop(nowSec: 2.00, delaySec: 0.20, bands: frameA),
+        isNull,
+      );
+      expect(
+        q.pushAndPop(nowSec: 2.05, delaySec: 0.20, bands: frameB),
+        isNull,
+      );
+      // Still before 2.19s release time.
+      expect(
+        q.pushAndPop(nowSec: 2.15, delaySec: 0.20, bands: frameA),
+        isNull,
+      );
+      // At 2.195s, frameA (scheduled for 2.19s) releases!
+      expect(
+        q.pushAndPop(nowSec: 2.195, delaySec: 0.20, bands: frameA),
+        same(frameA),
+      );
+      // At 2.245s, frameB (scheduled for 2.24s) releases!
+      expect(
+        q.pushAndPop(nowSec: 2.245, delaySec: 0.20, bands: frameB),
+        same(frameB),
+      );
+    });
+  });
 }

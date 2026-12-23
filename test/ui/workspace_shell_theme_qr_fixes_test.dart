@@ -20,6 +20,7 @@ import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
 import 'package:kikite/features/admin/admin_sonic_view.dart';
 import 'package:kikite/features/admin/admin_tagger_view.dart';
+import 'package:kikite/features/player/expanded_player_screen.dart';
 import 'package:kikite/features/player/lyrics_view.dart';
 import 'package:kikite/features/player/player_widgets.dart';
 import 'package:kikite/features/sessions/sessions_sheet.dart';
@@ -927,6 +928,83 @@ void main() {
           palette: palette,
         );
         expect(coverTranslucent.solidBackgroundColor!.a, closeTo(0.50, 0.02));
+      },
+    );
+
+    testWidgets(
+      'ExpandedPlayerOverlay paints opaque Material base over underlying route when window is opaque with modular theme + ambience',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final db = await _seedServerDb();
+        addTearDown(db.close);
+        final fakePlayer = FakePlayerService();
+        addTearDown(fakePlayer.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerServiceProvider.overrideWithValue(fakePlayer),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+              home: const ExpandedPlayerOverlay(),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        container.read(playbackProvider.notifier).state = container
+            .read(playbackProvider)
+            .copyWith(
+              queue: container.read(playbackProvider).queue.copyWith(
+                items: const [
+                  QueueItem(
+                    uid: 'q-mobile',
+                    track: Track(
+                      id: 'tr-mobile',
+                      title: 'Opaque Backdrop Track',
+                      artist: 'Artist',
+                      album: 'Album',
+                      duration: 180,
+                    ),
+                  ),
+                ],
+                currentIndex: 0,
+              ),
+            );
+        // Default modular preset ('immersive' / 'saved:preset_immersive') with
+        // WorkspaceBgMode.theme + AmbienceStyle.blur must still paint an opaque
+        // outer Material fill so underlying UI cannot bleed through on Android.
+        await tester.runAsync(() async {
+          await container
+              .read(settingsProvider.notifier)
+              .setExpandedPlayerLayout('saved:preset_immersive');
+          await container
+              .read(settingsProvider.notifier)
+              .setAmbienceStyle(AmbienceStyle.blur);
+        });
+        await tester.pump();
+
+        final overlayMaterial = tester.widget<Material>(
+          find
+              .descendant(
+                of: find.byType(ExpandedPlayerOverlay),
+                matching: find.byType(Material),
+              )
+              .first,
+        );
+        expect(overlayMaterial.color, isNotNull);
+        expect(overlayMaterial.color!.a, closeTo(1.0, 0.001));
       },
     );
   });

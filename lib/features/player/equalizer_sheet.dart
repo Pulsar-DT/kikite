@@ -16,6 +16,8 @@ import '../../l10n/l10n.dart';
 bool _isDesktopPlatform() =>
     !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
 
+bool _isLinuxPlatform() => !kIsWeb && Platform.isLinux;
+
 bool _isIosPlatform() => !kIsWeb && Platform.isIOS;
 
 bool _isAndroidPlatform() => !kIsWeb && Platform.isAndroid;
@@ -586,7 +588,7 @@ class AudioDspControlsPanel extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          if (isDesktop)
+          if (isDesktop) ...[
             _DspSwitchTile(
               key: const Key('dsp-exclusive-mode-switch'),
               icon: LucideIcons.cpu,
@@ -595,6 +597,69 @@ class AudioDspControlsPanel extends StatelessWidget {
               value: dspConfig.audioExclusiveMode,
               onChanged: onExclusiveModeChanged,
             ),
+            if (dspConfig.audioExclusiveMode) ...[
+              const SizedBox(height: 6),
+              Container(
+                key: const Key('dsp-exclusive-mode-notice'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: c.accent.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: c.accent.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(
+                        LucideIcons.info,
+                        size: 15,
+                        color: c.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.l10n.eqExclusiveModeBypassNotice,
+                            style: TextStyle(
+                              color: c.text,
+                              fontSize: 12,
+                              height: 1.35,
+                            ),
+                          ),
+                          if (_isLinuxPlatform()) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              context.l10n.eqExclusiveModeLinuxHint,
+                              style: TextStyle(
+                                color: c.dim,
+                                fontSize: 11.5,
+                                height: 1.35,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+          ],
+          AnimatedOpacity(
+            duration: const Duration(milliseconds: 160),
+            opacity: isDesktop && dspConfig.audioExclusiveMode ? 0.55 : 1.0,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
           if (supportsSkipSilence)
             _DspSwitchTile(
               key: const Key('dsp-skip-silence-switch'),
@@ -741,6 +806,9 @@ class AudioDspControlsPanel extends StatelessWidget {
               onChanged: onPitchSemitonesChanged,
             ),
           ],
+              ],
+            ),
+          ),
         ],
       ),
     );

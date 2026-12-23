@@ -65,7 +65,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   private var imagBuf = [Float](repeating: 0, count: fftSize / 2)
   private var mags = [Float](repeating: 0, count: fftSize / 2)
 
-  fileprivate let ringBuffer = VisualizerRingBuffer(capacity: 2048)
+  fileprivate let ringBuffer = VisualizerRingBuffer(capacity: 131072)
   private let dspStore = AudioDspParamsStore()
   private weak var lastObservedPlayer: AVPlayer?
   private weak var lastObservedItem: AVPlayerItem?
@@ -359,12 +359,13 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       },
       unprepare: nil,
       process: { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
+        var timeRange = CMTimeRange.zero
         let status = MTAudioProcessingTapGetSourceAudio(
           tap,
           numberFrames,
           bufferListInOut,
           flagsOut,
-          nil,
+          &timeRange,
           numberFramesOut
         )
         guard status == noErr else { return }
@@ -384,11 +385,16 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
           nonInterleaved: ctx.isNonInterleaved,
           sampleRate: ctx.sampleRate
         )
+        let startPtsSec: Double? =
+          (timeRange.start.isValid && !timeRange.start.isIndefinite)
+            ? CMTimeGetSeconds(timeRange.start)
+            : nil
         ctx.ringBuffer.pushAudioBuffers(
           abl,
           frameCount: frames,
           channels: ctx.channels,
-          nonInterleaved: ctx.isNonInterleaved
+          nonInterleaved: ctx.isNonInterleaved,
+          startPtsSec: startPtsSec
         )
       }
     )
@@ -425,7 +431,27 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
   private func emitFftBands() {
     guard enabled, let setup = fftSetup else { return }
-    let sampleRate = ringBuffer.readLatest(into: &scratchSamples, count: Self.fftSize)
+    var targetPtsSec: Double? = nil
+    if let player = lastObservedPlayer {
+      let cm = player.currentTime()
+      if cm.isValid && !cm.isIndefinite {
+        let nowSec = CMTimeGetSeconds(cm)
+        if nowSec.isFinite {
+          let outLatency = AVAudioSession.sharedInstance().outputLatency
+          let clampedLatency =
+            (outLatency.isFinite && outLatency > 0.0 && outLatency < 1.5)
+              ? outLatency
+              : 0.0
+          // Small +10 ms display presentation lead so bars align with vsync.
+          targetPtsSec = nowSec - clampedLatency + 0.010
+        }
+      }
+    }
+    let sampleRate = ringBuffer.readAligned(
+      targetPtsSec: targetPtsSec,
+      into: &scratchSamples,
+      count: Self.fftSize
+    )
     guard sampleRate > 0 else { return }
 
     // True time-domain RMS and Peak from raw PCM samples.
@@ -911,6 +937,8 @@ private final class VisualizerRingBuffer {
   private let mask: Int
   private var buffer: [Float]
   private var writeHead: Int = 0
+  private var totalWritten: Int = 0
+  private var latestEndPtsSec: Double = Double.nan
   private var hasData: Bool = false
   private var sampleRate: Float = 44100.0
   private var enabledFlag: Bool = false
@@ -944,6 +972,8 @@ private final class VisualizerRingBuffer {
   func reset() {
     os_unfair_lock_lock(lock)
     writeHead = 0
+    totalWritten = 0
+    latestEndPtsSec = Double.nan
     hasData = false
     for i in 0..<capacity {
       buffer[i] = 0.0
@@ -955,11 +985,20 @@ private final class VisualizerRingBuffer {
     _ abl: UnsafeMutableAudioBufferListPointer,
     frameCount: Int,
     channels: Int,
-    nonInterleaved: Bool
+    nonInterleaved: Bool,
+    startPtsSec: Double? = nil
   ) {
     guard os_unfair_lock_trylock(lock) else { return }
     defer { os_unfair_lock_unlock(lock) }
     guard enabledFlag else { return }
+
+    if let pts = startPtsSec, pts.isFinite {
+      if latestEndPtsSec.isFinite && abs(pts - latestEndPtsSec) > 0.25 {
+        // Seek or item discontinuity: invalidate stale buffered history.
+        totalWritten = 0
+      }
+      latestEndPtsSec = pts + Double(frameCount) / Double(max(1.0, sampleRate))
+    }
 
     if nonInterleaved {
       let bufCount = abl.count
@@ -988,14 +1027,30 @@ private final class VisualizerRingBuffer {
         writeHead = (writeHead + 1) & mask
       }
     }
+    totalWritten = min(capacity, totalWritten + frameCount)
     hasData = true
   }
 
-  func readLatest(into dest: inout [Float], count: Int) -> Float {
+  /// Reads a `count`-sample FFT window aligned to [targetPtsSec] (audible
+  /// playback time minus `AVAudioSession.outputLatency`), falling back to the
+  /// most recent samples when timestamps are unavailable or discontinuous.
+  func readAligned(targetPtsSec: Double?, into dest: inout [Float], count: Int) -> Float {
     os_unfair_lock_lock(lock)
     defer { os_unfair_lock_unlock(lock) }
     guard hasData else { return 0 }
-    let start = (writeHead - count) & mask
+
+    var leadSamples = 0
+    if let target = targetPtsSec, target.isFinite, latestEndPtsSec.isFinite {
+      let leadSec = latestEndPtsSec - target
+      if leadSec > 0.0 && leadSec <= 3.0 {
+        let maxLead = max(0, totalWritten - count)
+        let desired = Int((leadSec * Double(sampleRate)).rounded())
+        leadSamples = min(desired, maxLead)
+      }
+    }
+
+    let endPos = (writeHead - leadSamples) & mask
+    let start = (endPos - count) & mask
     for i in 0..<count {
       dest[i] = buffer[(start + i) & mask]
     }

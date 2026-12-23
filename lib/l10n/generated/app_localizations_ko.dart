@@ -1448,7 +1448,15 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get eqExclusiveModeSubtitle =>
-      'mpv audio-exclusive를 통해 하드웨어 독점 액세스를 요청합니다';
+      '비트퍼펙트 출력을 위해 소프트웨어 EQ, DSP, ReplayGain, 크로스페이드, 재생 속도 및 비주얼라이저를 우회합니다';
+
+  @override
+  String get eqExclusiveModeBypassNotice =>
+      '비트퍼펙트 출력 활성: 소프트웨어 EQ, DSP 필터, ReplayGain, 크로스페이드, 재생 속도 및 비주얼라이저가 우회됩니다. 앱 볼륨을 100%로 유지하고 DAC에서 볼륨을 조절하세요.';
+
+  @override
+  String get eqExclusiveModeLinuxHint =>
+      'Linux: PipeWire가 기본 샘플레이트의 무손실 PCM을 그대로 수신합니다. 직접 하드웨어 독점 잠금을 사용하려면 설정 → 재생 → 오디오 출력 장치에서 ALSA 장치를 선택하세요.';
 
   @override
   String get eqMonoDownmix => '모노 다운믹스';

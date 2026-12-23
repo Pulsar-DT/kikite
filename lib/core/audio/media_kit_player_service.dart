@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -162,7 +163,7 @@ class MediaKitPlayerService implements PlayerService {
   String? _lastSentVolumeGain;
   String? _lastSentReplayGainPreAmp;
   double? _lastSentVolume;
-  bool? _lastSentGapless;
+  String? _lastSentGaplessValue;
   String? _lastSentPrefetch;
   RepeatMode? _lastSentRepeatMode;
   bool _hasSentAudioDevice = false;
@@ -339,16 +340,21 @@ class MediaKitPlayerService implements PlayerService {
 
   /// Real 16-band logarithmically spaced frequency split in libmpv `lavfi`
   /// covering 35 Hz – 16 kHz (55 Hz lowpass, 14 log-spaced bandpass filters,
-  /// 14.5 kHz highpass).
+  /// 14.5 kHz highpass), plus an exact PTS timestamp sidechain on channel 19.
   ///
-  /// Channels 1 & 2 carry the untouched stereo dry signal (passed through at
-  /// the end by `pan=stereo|c0=c0|c1=c1`), while channels 3..18 carry the 16
-  /// band-filtered mono sidechains measured by `astats` every 16 ms.
+  /// `asetnsamples=n=768:p=0` reframes large decoder chunks (e.g. 4096-sample
+  /// FLAC/WAV frames) into ~16 ms frames without altering PCM samples or
+  /// padding EOF, so `astats` updates at ~60 Hz. Channels 1 & 2 carry the
+  /// untouched stereo dry signal (passed through at the end by
+  /// `pan=stereo|c0=c0|c1=c1`), channels 3..18 carry the 16 band-filtered mono
+  /// sidechains, and channel 19 (`aeval=mod(t\,100)/100`) encodes the exact
+  /// audio PTS (mod 100 s) in `DC_offset` so [VisualizerSyncQueue] aligns
+  /// displayed frames to the exact audible playback clock.
   static const String _multiBand16Filter =
-      '@astats:lavfi=[asplit=2[dry][ana];'
+      '@astats:lavfi=[asetnsamples=n=768:p=0,asplit=2[dry][ana];'
       '[ana]aformat=channel_layouts=mono,'
-      'asplit=16[s0][s1][s2][s3][s4][s5][s6][s7]'
-      '[s8][s9][s10][s11][s12][s13][s14][s15];'
+      'asplit=17[s0][s1][s2][s3][s4][s5][s6][s7]'
+      '[s8][s9][s10][s11][s12][s13][s14][s15][ts_in];'
       '[s0]lowpass=f=55:p=2[b0];'
       '[s1]bandpass=f=80:t=o:w=0.65[b1];'
       '[s2]bandpass=f=115:t=o:w=0.65[b2];'
@@ -365,20 +371,22 @@ class MediaKitPlayerService implements PlayerService {
       '[s13]bandpass=f=7500:t=o:w=0.65[b13];'
       '[s14]bandpass=f=11000:t=o:w=0.65[b14];'
       '[s15]highpass=f=14500:p=2[b15];'
+      '[ts_in]aeval=mod(t\\,100)/100:c=mono[ts];'
       '[dry]aformat=channel_layouts=stereo[d2];'
       '[d2][b0][b1][b2][b3][b4][b5][b6][b7]'
-      '[b8][b9][b10][b11][b12][b13][b14][b15]amerge=inputs=17,'
+      '[b8][b9][b10][b11][b12][b13][b14][b15][ts]amerge=inputs=18,'
       'astats=metadata=1:reset=1:length=0.016:'
-      'measure_perchannel=RMS_level+Peak_level:'
+      'measure_perchannel=RMS_level+Peak_level+DC_offset:'
       'measure_overall=RMS_level+Peak_level,'
       'pan=stereo|c0=c0|c1=c1]';
 
   /// Stage-1 fallback: real 8-band logarithmically spaced frequency split in
-  /// libmpv `lavfi` (channels 3..10) for older FFmpeg builds that reject
-  /// 18-channel `amerge`.
+  /// libmpv `lavfi` (channels 3..10) plus PTS sidechain on channel 11 for
+  /// older FFmpeg builds that reject 19-channel `amerge`.
   static const String _multiBandFilter =
-      '@astats:lavfi=[asplit=2[dry][ana];'
-      '[ana]aformat=channel_layouts=mono,asplit=8[s0][s1][s2][s3][s4][s5][s6][s7];'
+      '@astats:lavfi=[asetnsamples=n=768:p=0,asplit=2[dry][ana];'
+      '[ana]aformat=channel_layouts=mono,'
+      'asplit=9[s0][s1][s2][s3][s4][s5][s6][s7][ts_in];'
       '[s0]lowpass=f=90:p=2[b0];'
       '[s1]bandpass=f=140:t=o:w=1.0[b1];'
       '[s2]bandpass=f=320:t=o:w=1.0[b2];'
@@ -387,10 +395,11 @@ class MediaKitPlayerService implements PlayerService {
       '[s5]bandpass=f=3200:t=o:w=1.0[b5];'
       '[s6]bandpass=f=6500:t=o:w=1.0[b6];'
       '[s7]highpass=f=9500:p=2[b7];'
+      '[ts_in]aeval=mod(t\\,100)/100:c=mono[ts];'
       '[dry]aformat=channel_layouts=stereo[d2];'
-      '[d2][b0][b1][b2][b3][b4][b5][b6][b7]amerge=inputs=9,'
+      '[d2][b0][b1][b2][b3][b4][b5][b6][b7][ts]amerge=inputs=10,'
       'astats=metadata=1:reset=1:length=0.016:'
-      'measure_perchannel=RMS_level+Peak_level:'
+      'measure_perchannel=RMS_level+Peak_level+DC_offset:'
       'measure_overall=RMS_level+Peak_level,'
       'pan=stereo|c0=c0|c1=c1]';
   static const String _spectralFilter =
@@ -481,6 +490,8 @@ class MediaKitPlayerService implements PlayerService {
     }
   }
   final VisualizerEnvelopeState _visualizerEnvelope = VisualizerEnvelopeState();
+  final VisualizerSyncQueue _visualizerSyncQueue = VisualizerSyncQueue();
+  double? _lastPolledVisualizerPtsMod100;
   static final List<double> _zeroVisualizerBands = List<double>.unmodifiable(
     List<double>.filled(64, 0.0),
   );
@@ -630,12 +641,34 @@ class MediaKitPlayerService implements PlayerService {
     return false;
   }
 
+  static bool _isDirectHardwareAlsaDevice(String id) {
+    if (!id.startsWith('alsa/')) return false;
+    if (_droppedVirtualAlsaDevices.contains(id)) return false;
+    if (id == 'alsa/default' ||
+        id == 'alsa/sysdefault' ||
+        id.startsWith('alsa/sysdefault:') ||
+        id.startsWith('alsa/usbstream:') ||
+        id.startsWith('alsa/surround')) {
+      return false;
+    }
+    return id.startsWith('alsa/hw:') ||
+        id.startsWith('alsa/front:') ||
+        id.startsWith('alsa/iec958:') ||
+        id.startsWith('alsa/hdmi:');
+  }
+
   /// Filters Linux libmpv audio device lists to present clean PipeWire,
   /// PulseAudio, or real ALSA sinks without virtual PCM / generic backend noise.
+  ///
+  /// When [includeDirectAlsa] is true (e.g. Exclusive / bit-perfect mode),
+  /// direct hardware ALSA PCMs (`hw:`, `front:`, `iec958:`, `hdmi:`) are also
+  /// exposed alongside PipeWire/PulseAudio sinks so users can opt into direct
+  /// ALSA hardware exclusivity for a DAC or S/PDIF interface.
   @visibleForTesting
   static List<AudioOutputDevice> filterLinuxAudioDevices(
     List<AudioOutputDevice> raw, {
     String? selectedId,
+    bool includeDirectAlsa = false,
   }) {
     final normalizedSelected = (selectedId ?? '').trim();
     final keepSelected = normalizedSelected.isNotEmpty &&
@@ -684,6 +717,24 @@ class MediaKitPlayerService implements PlayerService {
       }
     }
 
+    if (includeDirectAlsa && (hasPipeWire || hasPulse)) {
+      for (final d in deduped) {
+        if (_isDirectHardwareAlsaDevice(d.id)) {
+          final desc = d.description.trim();
+          final hasAlsaPrefix = desc.toLowerCase().contains('alsa');
+          addIfNew(
+            AudioOutputDevice(
+              id: d.id,
+              description: hasAlsaPrefix
+                  ? desc
+                  : 'ALSA: ${desc.isNotEmpty ? desc : d.id}',
+              isAuto: false,
+            ),
+          );
+        }
+      }
+    }
+
     if (selectedDevice != null) {
       addIfNew(selectedDevice);
     }
@@ -694,6 +745,7 @@ class MediaKitPlayerService implements PlayerService {
   static List<AudioOutputDevice> _mapAudioDevices(
     List<AudioDevice> raw, {
     String? selectedId,
+    bool includeDirectAlsa = false,
   }) {
     final mapped = <AudioOutputDevice>[AudioOutputDevice.auto];
     final seen = <String>{AudioOutputDevice.auto.id};
@@ -711,7 +763,11 @@ class MediaKitPlayerService implements PlayerService {
       );
     }
     if (!kIsWeb && Platform.isLinux) {
-      return filterLinuxAudioDevices(mapped, selectedId: selectedId);
+      return filterLinuxAudioDevices(
+        mapped,
+        selectedId: selectedId,
+        includeDirectAlsa: includeDirectAlsa,
+      );
     }
     return List<AudioOutputDevice>.unmodifiable(mapped);
   }
@@ -854,7 +910,7 @@ class MediaKitPlayerService implements PlayerService {
     _lastSentVolumeGain = null;
     _lastSentReplayGainPreAmp = null;
     _lastSentVolume = null;
-    _lastSentGapless = null;
+    _lastSentGaplessValue = null;
     _lastSentPrefetch = null;
     _lastSentRepeatMode = switch (target.state.playlistMode) {
       PlaylistMode.none => RepeatMode.off,
@@ -958,7 +1014,7 @@ class MediaKitPlayerService implements PlayerService {
         if (!_playingController.isClosed) _playingController.add(v);
         if (kIsWeb) {
           _webVisualizer.setPlaying(v);
-        } else if (_visualizerEnabled) {
+        } else if (_visualizerEnabled && !_dspConfig.audioExclusiveMode) {
           if (v) {
             if (_visualizerTimer == null) {
               _startVisualizerTimer();
@@ -966,6 +1022,8 @@ class MediaKitPlayerService implements PlayerService {
           } else {
             _stopVisualizerTimer();
             _visualizerEnvelope.reset();
+            _visualizerSyncQueue.clear();
+            _lastPolledVisualizerPtsMod100 = null;
             if (!_visualizerController.isClosed) {
               _visualizerController.add(_zeroVisualizerBands);
             }
@@ -1105,7 +1163,11 @@ class MediaKitPlayerService implements PlayerService {
       target.stream.audioDevices.listen((devices) {
         if (!_audioDevicesController.isClosed) {
           _audioDevicesController.add(
-            _mapAudioDevices(devices, selectedId: _selectedAudioDeviceId),
+            _mapAudioDevices(
+              devices,
+              selectedId: _selectedAudioDeviceId,
+              includeDirectAlsa: _dspConfig.audioExclusiveMode,
+            ),
           );
         }
       }),
@@ -1171,6 +1233,7 @@ class MediaKitPlayerService implements PlayerService {
   List<AudioOutputDevice> get audioDevices => _mapAudioDevices(
     _player.state.audioDevices,
     selectedId: _selectedAudioDeviceId,
+    includeDirectAlsa: _dspConfig.audioExclusiveMode,
   );
 
   @override
@@ -1186,7 +1249,8 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   bool get supportsDualDeckCrossfade =>
-      !_injectedPlayer || _standbyPlayerFactory != null;
+      !_dspConfig.audioExclusiveMode &&
+      (!_injectedPlayer || _standbyPlayerFactory != null);
 
   @override
   bool get playing => _player.state.playing;
@@ -1257,6 +1321,8 @@ class MediaKitPlayerService implements PlayerService {
     if (sources.isEmpty) {
       await _clearOneShotMpvStart();
       _stopPositionInterpTimer();
+      _visualizerSyncQueue.clear();
+      _lastPolledVisualizerPtsMod100 = null;
       _playing = false;
       _buffering = false;
       _awaitingTrackLoad = false;
@@ -1344,8 +1410,9 @@ class MediaKitPlayerService implements PlayerService {
       // blare for the first fraction of a second on Desktop or Web.
       await _applyReplayGainAndVolume(index: safeIdx);
       await _player.open(playlist, play: play);
-      if ((_playbackSpeed - 1.0).abs() > 0.001) {
-        await _player.setRate(_playbackSpeed);
+      final effectiveSpeed = _effectivePlaybackSpeed;
+      if ((effectiveSpeed - 1.0).abs() > 0.001) {
+        await _player.setRate(effectiveSpeed);
       }
       _logInfo(
         '[media_kit] openPlaylist ready '
@@ -1681,7 +1748,10 @@ class MediaKitPlayerService implements PlayerService {
     bool play = true,
     bool Function()? isCancelled,
   }) async {
-    if (_injectedPlayer || sources.isEmpty || isCancelled?.call() == true) {
+    if (_injectedPlayer ||
+        _dspConfig.audioExclusiveMode ||
+        sources.isEmpty ||
+        isCancelled?.call() == true) {
       return false;
     }
     final safeIdx = initialIndex.clamp(0, sources.length - 1);
@@ -1706,7 +1776,10 @@ class MediaKitPlayerService implements PlayerService {
       await _setPlayerProperty(
         standby,
         'gapless-audio',
-        _gaplessEnabled ? 'yes' : 'no',
+        resolveGaplessAudioValue(
+          gaplessEnabled: _gaplessEnabled,
+          audioExclusiveMode: _dspConfig.audioExclusiveMode,
+        ),
       );
       if (_selectedAudioDeviceId != AudioOutputDevice.auto.id) {
         final device = _findAudioDevice(_selectedAudioDeviceId, standby);
@@ -1925,7 +1998,9 @@ class MediaKitPlayerService implements PlayerService {
       final props = buildNetworkProperties(
         gaplessEnabled: _gaplessEnabled,
         isLinux: Platform.isLinux,
+        isMacOS: Platform.isMacOS,
         audioExclusiveMode: _dspConfig.audioExclusiveMode,
+        selectedAudioDeviceId: _selectedAudioDeviceId,
       );
       await Future.wait<void>([
         for (final entry in props.entries)
@@ -1950,6 +2025,9 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   Future<void> _applyStandbyEqualizerFilter(Player standby) {
+    if (!kIsWeb && _dspConfig.audioExclusiveMode) {
+      return _setPlayerProperty(standby, 'af', '');
+    }
     final chain = buildMpvAudioFilterChain(
       equalizer: _equalizerFilterSupported
           ? _equalizerConfig
@@ -2136,6 +2214,8 @@ class MediaKitPlayerService implements PlayerService {
       if (index < 0 || index >= medias.length) return;
       final prevPos = _lastEmittedPosition ?? _player.state.position;
       _stopPositionInterpTimer();
+      _visualizerSyncQueue.clear();
+      _lastPolledVisualizerPtsMod100 = null;
       _awaitingTrackLoad = true;
       _emitBufferingState();
       _pendingSeek = true;
@@ -2200,6 +2280,8 @@ class MediaKitPlayerService implements PlayerService {
     return _runPlaylistMutation(() async {
       await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
       _stopPositionInterpTimer();
+      _visualizerSyncQueue.clear();
+      _lastPolledVisualizerPtsMod100 = null;
       _playing = false;
       _buffering = false;
       _awaitingTrackLoad = false;
@@ -2224,6 +2306,8 @@ class MediaKitPlayerService implements PlayerService {
     _awaitingTrackPosReset = false;
     _trackPosResetStartedAt = null;
     _pendingSeek = true;
+    _visualizerSyncQueue.clear();
+    _lastPolledVisualizerPtsMod100 = null;
     final targetPos = position.isNegative ? Duration.zero : position;
     _anchorPosition(targetPos, resetLastEmitted: true);
     if (_activeStartOffset > Duration.zero ||
@@ -2264,47 +2348,136 @@ class MediaKitPlayerService implements PlayerService {
   @override
   void setShuffleModeEnabled(bool enabled) {}
 
+  /// Resolves libmpv's `gapless-audio` property value.
+  ///
+  /// When [audioExclusiveMode] is enabled alongside gapless playback, `'weak'`
+  /// preserves gapless transitions between matching formats/sample rates while
+  /// reopening the audio output when the sample rate or format changes so the
+  /// hardware DAC switches cleanly without software resampling.
+  @visibleForTesting
+  static String resolveGaplessAudioValue({
+    required bool gaplessEnabled,
+    required bool audioExclusiveMode,
+  }) {
+    if (!gaplessEnabled) return 'no';
+    return audioExclusiveMode ? 'weak' : 'yes';
+  }
+
+  /// Returns whether [deviceId] selects a direct ALSA output rather than
+  /// PipeWire, PulseAudio, or a PipeWire-backed ALSA bridge.
+  @visibleForTesting
+  static bool isDirectAlsaDeviceId(String deviceId) {
+    final id = deviceId.trim();
+    if (id == 'alsa/pipewire') return false;
+    return id == 'alsa' || id.startsWith('alsa/');
+  }
+
+  /// Resolves whether libmpv's `audio-exclusive` property should be enabled.
+  ///
+  /// On Windows (WASAPI) and macOS (CoreAudio), `audio-exclusive=yes` grants
+  /// exclusive hardware access directly.
+  ///
+  /// On Linux, setting `audio-exclusive=yes` on PipeWire sinks causes
+  /// WirePlumber to reject `PW_STREAM_FLAG_EXCLUSIVE`, resulting in an infinite
+  /// AO reload/drain-timeout loop with no audio output. Linux therefore only
+  /// enables `audio-exclusive=yes` when outputting directly to ALSA (`alsa`,
+  /// `alsa/...`, or `auto` on an ALSA-only host where `currentAo == 'alsa'`).
+  /// PipeWire bit-perfect playback relies on bypassing software DSP/filters/
+  /// ReplayGain/speed and setting `gapless-audio=weak` so PipeWire passes
+  /// untouched PCM and switches native sample rates cleanly.
+  @visibleForTesting
+  static bool shouldRequestMpvAudioExclusive({
+    required bool audioExclusiveMode,
+    required bool isLinux,
+    String selectedAudioDeviceId = 'auto',
+    String? currentAo,
+  }) {
+    if (!audioExclusiveMode) return false;
+    if (!isLinux) return true;
+    final id = selectedAudioDeviceId.trim();
+    if (isDirectAlsaDeviceId(id)) return true;
+    if (id.isEmpty || id == AudioOutputDevice.auto.id) {
+      return currentAo?.trim().toLowerCase() == 'alsa';
+    }
+    return false;
+  }
+
+  double get _effectivePlaybackSpeed =>
+      (!kIsWeb && _dspConfig.audioExclusiveMode) ? 1.0 : _playbackSpeed;
+
+  bool _linuxHasSoundServer(Player target) {
+    bool check(List<AudioDevice> devices) => devices.any((d) {
+      final n = d.name.trim();
+      return n == 'pipewire' ||
+          n.startsWith('pipewire/') ||
+          n == 'pulse' ||
+          n.startsWith('pulse/');
+    });
+    return check(target.state.audioDevices) ||
+        check(_player.state.audioDevices);
+  }
+
   @visibleForTesting
   static Map<String, String> buildNetworkProperties({
     required bool gaplessEnabled,
     required bool isLinux,
+    bool isMacOS = false,
     bool audioExclusiveMode = false,
-  }) => <String, String>{
-    'volume-max': '200',
-    'network-timeout': '15',
-    'cache': 'yes',
-    'cache-on-disk': 'no',
-    'demuxer-readahead-secs': '120',
-    'demuxer-max-bytes': '128MiB',
-    'demuxer-max-back-bytes': '64MiB',
-    'cache-pause-initial': 'no',
-    'cache-pause-wait': '0.5',
-    'audio-buffer': '0.1',
-    'audio-display': 'no',
-    'gapless-audio': gaplessEnabled ? 'yes' : 'no',
-    'prefetch-playlist': resolvePrefetchPlaylistValue(
-      gaplessEnabled: gaplessEnabled,
+    String selectedAudioDeviceId = 'auto',
+    String? currentAo,
+  }) {
+    final requestMpvExclusive = shouldRequestMpvAudioExclusive(
+      audioExclusiveMode: audioExclusiveMode,
       isLinux: isLinux,
-    ),
-    if (audioExclusiveMode) 'audio-exclusive': 'yes',
-    if (isLinux) 'curl-enabled': 'no',
-    'stream-lavf-o':
-        'multiple_requests=0,icy=0,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=3,reconnect_max_retries=3,rw_timeout=10000000',
-  };
+      selectedAudioDeviceId: selectedAudioDeviceId,
+      currentAo: currentAo,
+    );
+    return <String, String>{
+      'volume-max': '200',
+      'network-timeout': '15',
+      'cache': 'yes',
+      'cache-on-disk': 'no',
+      'demuxer-readahead-secs': '120',
+      'demuxer-max-bytes': '128MiB',
+      'demuxer-max-back-bytes': '64MiB',
+      'cache-pause-initial': 'no',
+      'cache-pause-wait': '0.5',
+      'audio-buffer': '0.1',
+      'audio-display': 'no',
+      'gapless-audio': resolveGaplessAudioValue(
+        gaplessEnabled: gaplessEnabled,
+        audioExclusiveMode: audioExclusiveMode,
+      ),
+      'prefetch-playlist': resolvePrefetchPlaylistValue(
+        gaplessEnabled: gaplessEnabled,
+        isLinux: isLinux,
+      ),
+      if (requestMpvExclusive) 'audio-exclusive': 'yes',
+      if (isLinux && requestMpvExclusive) 'alsa-resample': 'no',
+      if (isMacOS && audioExclusiveMode)
+        'coreaudio-change-physical-format': 'yes',
+      if (isLinux) 'curl-enabled': 'no',
+      'stream-lavf-o':
+          'multiple_requests=0,icy=0,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=3,reconnect_max_retries=3,rw_timeout=10000000',
+    };
+  }
 
   Future<void> _configureNetworkProperties(Player target) async {
     final isLinux = !kIsWeb && Platform.isLinux;
+    final isMacOS = !kIsWeb && Platform.isMacOS;
     final props = buildNetworkProperties(
       gaplessEnabled: _gaplessEnabled,
       isLinux: isLinux,
+      isMacOS: isMacOS,
       audioExclusiveMode: _dspConfig.audioExclusiveMode,
+      selectedAudioDeviceId: _selectedAudioDeviceId,
     );
     await Future.wait<void>([
       for (final entry in props.entries)
         _setPlayerProperty(target, entry.key, entry.value),
     ]);
     if (identical(target, _player)) {
-      _lastSentGapless = _gaplessEnabled;
+      _lastSentGaplessValue = props['gapless-audio'];
       _lastSentPrefetch = props['prefetch-playlist'];
     }
     if (!kIsWeb) {
@@ -2323,7 +2496,9 @@ class MediaKitPlayerService implements PlayerService {
         // ignore: avoid_dynamic_calls
         await (platform as dynamic).setProperty(key, value);
       } catch (e) {
-        if (key == 'curl-enabled') {
+        if (key == 'curl-enabled' ||
+            key == 'alsa-resample' ||
+            key == 'coreaudio-change-physical-format') {
           final lower = e.toString().toLowerCase();
           if (lower.contains('property not found') ||
               lower.contains('unknown option') ||
@@ -2333,6 +2508,83 @@ class MediaKitPlayerService implements PlayerService {
         }
         _logWarn('[media_kit] Property "$key"="$value" failed: $e');
       }
+    }
+  }
+
+  Future<void> _runPlayerCommand(Player target, List<String> command) async {
+    final platform = target.platform;
+    if (!kIsWeb && platform is NativePlayer) {
+      try {
+        // ignore: avoid_dynamic_calls
+        await (platform as dynamic).command(command);
+      } catch (e) {
+        _logWarn('[media_kit] Command "${command.join(' ')}" failed: $e');
+      }
+    }
+  }
+
+  Future<void> _syncExclusiveModeProperties(
+    Player target, {
+    required bool reloadAo,
+  }) async {
+    if (kIsWeb) return;
+    final isLinux = Platform.isLinux;
+    final isMacOS = Platform.isMacOS;
+    String? currentAo;
+    if (isLinux &&
+        _dspConfig.audioExclusiveMode &&
+        _selectedAudioDeviceId == AudioOutputDevice.auto.id &&
+        !_linuxHasSoundServer(target)) {
+      currentAo = await _getPlayerProperty(target, 'current-ao');
+    }
+    final requestMpvExclusive = shouldRequestMpvAudioExclusive(
+      audioExclusiveMode: _dspConfig.audioExclusiveMode,
+      isLinux: isLinux,
+      selectedAudioDeviceId: _selectedAudioDeviceId,
+      currentAo: currentAo,
+    );
+    final gaplessVal = resolveGaplessAudioValue(
+      gaplessEnabled: _gaplessEnabled,
+      audioExclusiveMode: _dspConfig.audioExclusiveMode,
+    );
+    await Future.wait<void>([
+      _setPlayerProperty(
+        target,
+        'audio-exclusive',
+        requestMpvExclusive ? 'yes' : 'no',
+      ),
+      if (isLinux)
+        _setPlayerProperty(
+          target,
+          'alsa-resample',
+          requestMpvExclusive ? 'no' : 'yes',
+        ),
+      if (isMacOS)
+        _setPlayerProperty(
+          target,
+          'coreaudio-change-physical-format',
+          _dspConfig.audioExclusiveMode ? 'yes' : 'no',
+        ),
+      _setPlayerProperty(target, 'gapless-audio', gaplessVal),
+    ]);
+    if (identical(target, _player)) {
+      _lastSentGaplessValue = gaplessVal;
+    }
+    if (reloadAo) {
+      await _runPlayerCommand(target, const ['ao-reload']);
+      final ao = await _getPlayerProperty(target, 'current-ao');
+      final rate = await _getPlayerProperty(
+        target,
+        'audio-out-params/samplerate',
+      );
+      final fmt = await _getPlayerProperty(target, 'audio-out-params/format');
+      _logInfo(
+        '[media_kit] Exclusive AO synced '
+        '(exclusive=${_dspConfig.audioExclusiveMode}, '
+        'mpvExclusive=$requestMpvExclusive, gapless=$gaplessVal, '
+        'device=$_selectedAudioDeviceId, ao=${ao.isEmpty ? 'idle' : ao}, '
+        'out=${rate.isEmpty ? '-' : '${rate}Hz'}/${fmt.isEmpty ? '-' : fmt})',
+      );
     }
   }
 
@@ -2364,6 +2616,9 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   Future<void> _applyAudioFilters(Player target) {
+    if (!kIsWeb && _dspConfig.audioExclusiveMode) {
+      return _setPlayerProperty(target, 'af', '');
+    }
     final chain = buildMpvAudioFilterChain(
       equalizer: _equalizerFilterSupported
           ? _equalizerConfig
@@ -2387,6 +2642,12 @@ class MediaKitPlayerService implements PlayerService {
     _selectedAudioDeviceId = normalized;
     if (kIsWeb || unchanged) return;
     _hasSentAudioDevice = true;
+    await _networkConfigFuture;
+    // Update exclusive/ALSA properties BEFORE switching device so PipeWire
+    // never opens with `audio-exclusive=yes` and ALSA opens with it already set.
+    if (_dspConfig.audioExclusiveMode || Platform.isLinux) {
+      await _syncExclusiveModeProperties(_player, reloadAo: false);
+    }
     final device = _findAudioDevice(normalized, _player);
     _logInfo('[media_kit] Audio output device -> ${device.name}');
     await _player.setAudioDevice(device);
@@ -2404,6 +2665,7 @@ class MediaKitPlayerService implements PlayerService {
       _webVisualizer.setEqualizer(config);
       return;
     }
+    await _networkConfigFuture;
     _logInfo(
       '[media_kit] Equalizer -> enabled=${config.enabled}, '
       'preset=${config.presetName}, preamp=${config.preampDb.toStringAsFixed(1)}dB',
@@ -2424,21 +2686,58 @@ class MediaKitPlayerService implements PlayerService {
       _webVisualizer.setDspConfig(config);
       return;
     }
+    await _networkConfigFuture;
     _logInfo(
       '[media_kit] DSP -> exclusive=${config.audioExclusiveMode}, '
       'skipSilence=${config.skipSilence}, mono=${config.monoDownmix}, '
       'balance=${config.stereoBalance.toStringAsFixed(2)}, '
       'pitch=${config.pitchSemitones.toStringAsFixed(1)}st',
     );
-    if (prevExclusive != config.audioExclusiveMode) {
-      final exclusiveVal = config.audioExclusiveMode ? 'yes' : 'no';
-      await _setPlayerProperty(_player, 'audio-exclusive', exclusiveVal);
-      final standby = _crossfadeStandbyPlayer;
-      if (standby != null) {
-        await _setPlayerProperty(standby, 'audio-exclusive', exclusiveVal);
+    final exclusiveChanged = prevExclusive != config.audioExclusiveMode;
+    if (exclusiveChanged) {
+      if (config.audioExclusiveMode) {
+        _stopVisualizerTimer();
+        _visualizerEnvelope.reset();
+        _visualizerSyncQueue.clear();
+        _lastPolledVisualizerPtsMod100 = null;
+        if (!_visualizerController.isClosed) {
+          _visualizerController.add(_zeroVisualizerBands);
+        }
+        await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+        if ((_crossfadeMultiplier - 1.0).abs() > 0.001) {
+          _crossfadeMultiplier = 1.0;
+          await _applyVolumeOnly();
+        }
+        if ((_playbackSpeed - 1.0).abs() > 0.001) {
+          await _player.setRate(1.0);
+        }
+      } else {
+        if ((_playbackSpeed - 1.0).abs() > 0.001) {
+          await _player.setRate(_playbackSpeed);
+        }
       }
+      await _applyReplayGainPropertiesOnly(_player);
     }
     await _applyAudioFilters(_player);
+    if (exclusiveChanged) {
+      await _syncExclusiveModeProperties(_player, reloadAo: true);
+      if (!config.audioExclusiveMode &&
+          _visualizerEnabled &&
+          _player.state.playing &&
+          _visualizerTimer == null) {
+        _emptyVisualizerPolls = 0;
+        _startVisualizerTimer();
+      }
+      if (Platform.isLinux && !_audioDevicesController.isClosed) {
+        _audioDevicesController.add(
+          _mapAudioDevices(
+            _player.state.audioDevices,
+            selectedId: _selectedAudioDeviceId,
+            includeDirectAlsa: config.audioExclusiveMode,
+          ),
+        );
+      }
+    }
     final standby = _crossfadeStandbyPlayer;
     if (standby != null) {
       await _applyStandbyEqualizerFilter(standby);
@@ -2447,7 +2746,9 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> setCrossfadeMultiplier(double multiplier) {
-    final next = multiplier.isFinite ? multiplier.clamp(0.0, 1.0) : 1.0;
+    final next = (!kIsWeb && _dspConfig.audioExclusiveMode)
+        ? 1.0
+        : (multiplier.isFinite ? multiplier.clamp(0.0, 1.0) : 1.0);
     if ((next - _crossfadeMultiplier).abs() < 0.001 &&
         next != 0.0 &&
         next != 1.0) {
@@ -2467,6 +2768,13 @@ class MediaKitPlayerService implements PlayerService {
       _anchorPosition(_currentInterpolatedPosition());
     }
     _playbackSpeed = clamped;
+    if (!kIsWeb && _dspConfig.audioExclusiveMode) {
+      _logInfo(
+        '[media_kit] Playback speed saved (${clamped.toStringAsFixed(2)}x) '
+        'but bypassed while exclusive / bit-perfect mode is active',
+      );
+      return;
+    }
     _logInfo('[media_kit] Playback speed -> ${clamped.toStringAsFixed(2)}x');
     await _player.setRate(clamped);
     final standby = _crossfadeStandbyPlayer;
@@ -2485,9 +2793,11 @@ class MediaKitPlayerService implements PlayerService {
     }
     if (_visualizerEnabled == enabled) return;
     _visualizerEnabled = enabled;
-    if (enabled) {
+    if (enabled && !_dspConfig.audioExclusiveMode) {
       _emptyVisualizerPolls = 0;
       _visualizerEnvelope.reset();
+      _visualizerSyncQueue.clear();
+      _lastPolledVisualizerPtsMod100 = null;
       if (_player.state.playing) {
         _startVisualizerTimer();
       } else if (!_visualizerController.isClosed) {
@@ -2496,17 +2806,43 @@ class MediaKitPlayerService implements PlayerService {
     } else {
       _stopVisualizerTimer();
       _visualizerEnvelope.reset();
+      _visualizerSyncQueue.clear();
+      _lastPolledVisualizerPtsMod100 = null;
       if (!_visualizerController.isClosed) {
         _visualizerController.add(_zeroVisualizerBands);
       }
     }
   }
 
+  double _currentStreamPositionSec() {
+    final trackPos = _currentInterpolatedPosition();
+    final streamPos = trackPos - _activeStartOffset;
+    if (streamPos <= Duration.zero) return 0.0;
+    return streamPos.inMicroseconds / 1000000.0;
+  }
+
+  void _drainReadyVisualizerSamples() {
+    if (_visualizerController.isClosed ||
+        !_visualizerEnabled ||
+        _dspConfig.audioExclusiveMode ||
+        !_player.state.playing) {
+      return;
+    }
+    final ready = _visualizerSyncQueue.popReady(_currentStreamPositionSec());
+    if (ready != null) {
+      _visualizerController.add(ready);
+    }
+  }
+
   void _startVisualizerTimer() {
+    if (_dspConfig.audioExclusiveMode) return;
     _visualizerTimer?.cancel();
     _visualizerTimer = Timer.periodic(
-      const Duration(milliseconds: 16),
-      (_) => unawaited(_pollVisualizerSample()),
+      const Duration(milliseconds: 8),
+      (_) {
+        _drainReadyVisualizerSamples();
+        unawaited(_pollVisualizerSample());
+      },
     );
   }
 
@@ -2520,6 +2856,7 @@ class MediaKitPlayerService implements PlayerService {
     if (_pollingVisualizer ||
         _isMutatingQueue ||
         !_visualizerEnabled ||
+        _dspConfig.audioExclusiveMode ||
         _activeVisualizerFilter == null ||
         _visualizerController.isClosed) {
       return;
@@ -2527,6 +2864,8 @@ class MediaKitPlayerService implements PlayerService {
     if (!_player.state.playing) {
       _stopVisualizerTimer();
       _visualizerEnvelope.reset();
+      _visualizerSyncQueue.clear();
+      _lastPolledVisualizerPtsMod100 = null;
       _visualizerController.add(_zeroVisualizerBands);
       return;
     }
@@ -2538,6 +2877,7 @@ class MediaKitPlayerService implements PlayerService {
       final raw = await _getPlayerProperty(_player, 'af-metadata/astats');
       if (_isMutatingQueue ||
           !_visualizerEnabled ||
+          _dspConfig.audioExclusiveMode ||
           _visualizerController.isClosed) {
         return;
       }
@@ -2545,7 +2885,7 @@ class MediaKitPlayerService implements PlayerService {
         _emptyVisualizerPolls++;
         // Automatic staged fallback if bundled libmpv rejects the multi-band
         // filter graph or lacks `aspectralstats`, so playback never breaks.
-        if (_emptyVisualizerPolls >= 8) {
+        if (_emptyVisualizerPolls >= 16) {
           if (_activeVisualizerFilter == _multiBand16Filter) {
             _logWarn(
               '[media_kit] 16-band lavfi metadata empty; falling back to 8-band filter',
@@ -2569,19 +2909,49 @@ class MediaKitPlayerService implements PlayerService {
             await _applyAudioFilters(_player);
           }
         }
+        _visualizerSyncQueue.clear();
+        _lastPolledVisualizerPtsMod100 = null;
         _visualizerController.add(_zeroVisualizerBands);
         return;
       }
       _emptyVisualizerPolls = 0;
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic>) {
-        final bands = computeVisualizerBandsFromAstats(
+        final framePtsMod100 = VisualizerSyncQueue.extractFramePtsMod100(
           decoded,
-          bandCount: 64,
-          envelope: _visualizerEnvelope,
         );
-        if (!_visualizerController.isClosed) {
-          _visualizerController.add(bands);
+        if (framePtsMod100 != null) {
+          final prevPts = _lastPolledVisualizerPtsMod100;
+          if (prevPts != null && (framePtsMod100 - prevPts).abs() < 0.002) {
+            _drainReadyVisualizerSamples();
+            return;
+          }
+          _lastPolledVisualizerPtsMod100 = framePtsMod100;
+          final bands = computeVisualizerBandsFromAstats(
+            decoded,
+            bandCount: 64,
+            envelope: _visualizerEnvelope,
+          );
+          final nowStreamSec = _currentStreamPositionSec();
+          final enqueued = _visualizerSyncQueue.enqueue(
+            framePtsMod100: framePtsMod100,
+            currentStreamSec: nowStreamSec,
+            bands: bands,
+          );
+          if (enqueued) {
+            _drainReadyVisualizerSamples();
+          } else if (!_visualizerController.isClosed) {
+            _visualizerController.add(bands);
+          }
+        } else {
+          final bands = computeVisualizerBandsFromAstats(
+            decoded,
+            bandCount: 64,
+            envelope: _visualizerEnvelope,
+          );
+          if (!_visualizerController.isClosed) {
+            _visualizerController.add(bands);
+          }
         }
       }
     } catch (_) {
@@ -2957,7 +3327,8 @@ class MediaKitPlayerService implements PlayerService {
     final idx = index ?? player.state.playlist.index;
     final track = (idx >= 0 && idx < srcs.length) ? srcs[idx].track : null;
 
-    if (_replayGainMode == ReplayGainMode.off) {
+    if (_replayGainMode == ReplayGainMode.off ||
+        (!kIsWeb && _dspConfig.audioExclusiveMode)) {
       await Future.wait<void>([
         _setCachedReplayGainProperty(player, 'replaygain', 'no'),
         if (!kIsWeb) _setCachedReplayGainProperty(player, 'volume-gain', '0'),
@@ -3112,19 +3483,23 @@ class MediaKitPlayerService implements PlayerService {
   @override
   Future<void> setGapless(bool enabled) async {
     _gaplessEnabled = enabled;
-    final val = enabled ? 'yes' : 'no';
+    await _networkConfigFuture;
+    final val = resolveGaplessAudioValue(
+      gaplessEnabled: enabled,
+      audioExclusiveMode: _dspConfig.audioExclusiveMode,
+    );
     final prefetchVal = resolvePrefetchPlaylistValue(
       gaplessEnabled: enabled,
       isLinux: !kIsWeb && Platform.isLinux,
     );
-    final gaplessChanged = _lastSentGapless != enabled;
+    final gaplessChanged = _lastSentGaplessValue != val;
     final prefetchChanged = _lastSentPrefetch != prefetchVal;
     if (!gaplessChanged && !prefetchChanged) return;
     _logInfo(
       '[media_kit] Gapless property -> $val (prefetch-playlist=$prefetchVal)',
     );
     if (gaplessChanged) {
-      _lastSentGapless = enabled;
+      _lastSentGaplessValue = val;
       await _setPlayerProperty(_player, 'gapless-audio', val);
     }
     if (prefetchChanged) {
@@ -3235,5 +3610,119 @@ class VisualizerEnvelopeState {
     }
 
     return (floorDb: _floorDb, ceilDb: _ceilDb, onset: onset);
+  }
+}
+
+/// Timestamped FIFO alignment queue for desktop `libmpv` visualizer frames.
+///
+/// `af-metadata/astats` executes in libmpv's filter graph *ahead* of audible
+/// speaker output by `audio-buffer` + AO/OS/Bluetooth latency (~150–350 ms).
+/// The `lavfi` timestamp sidechain (`aeval=mod(t,100)/100`) embeds each frame's
+/// exact audio PTS (`mod 100 s`) into `DC_offset`; this queue unwraps that PTS
+/// against the live stream playback clock and releases each frame at the exact
+/// instant it exits the speakers.
+@visibleForTesting
+class VisualizerSyncQueue {
+  static const double wrapPeriodSec = 100.0;
+  static const double _maxLeadSec = 2.5;
+  static const double _maxLagSec = 0.25;
+  // Tiny ~10 ms display presentation lookahead so bars illuminate on the exact
+  // vsync frame matching audible output instead of one frame late.
+  static const double _displayLeadSec = 0.010;
+  static const int _maxEntries = 240;
+
+  final Queue<({double ptsSec, List<double> bands})> _entries =
+      Queue<({double ptsSec, List<double> bands})>();
+
+  int get length => _entries.length;
+
+  void clear() => _entries.clear();
+
+  static double? _parseDcOffset(Object? raw) {
+    if (raw == null) return null;
+    final double? v = raw is num
+        ? raw.toDouble()
+        : double.tryParse(raw.toString().trim());
+    if (v == null || !v.isFinite || v < -0.001 || v > 1.001) return null;
+    return (v * wrapPeriodSec).clamp(0.0, wrapPeriodSec);
+  }
+
+  /// Extracts the `mod 100 s` audio PTS encoded on the timestamp sidechain
+  /// channel (channel 19 for 16-band, channel 11 for 8-band).
+  static double? extractFramePtsMod100(Map<String, dynamic> meta) {
+    if (meta.containsKey('lavfi.astats.19.DC_offset')) {
+      return _parseDcOffset(meta['lavfi.astats.19.DC_offset']);
+    }
+    if (!meta.containsKey('lavfi.astats.12.RMS_level') &&
+        !meta.containsKey('lavfi.astats.12.Peak_level') &&
+        meta.containsKey('lavfi.astats.11.DC_offset')) {
+      return _parseDcOffset(meta['lavfi.astats.11.DC_offset']);
+    }
+    return null;
+  }
+
+  /// Unwraps a `mod 100 s` timestamp to absolute stream seconds nearest
+  /// [currentStreamSec].
+  static double unwrapFramePtsSec({
+    required double framePtsMod100,
+    required double currentStreamSec,
+  }) {
+    final curMod = currentStreamSec % wrapPeriodSec;
+    var delta = framePtsMod100 - curMod;
+    if (delta < -(wrapPeriodSec * 0.5)) {
+      delta += wrapPeriodSec;
+    } else if (delta > (wrapPeriodSec * 0.5)) {
+      delta -= wrapPeriodSec;
+    }
+    return currentStreamSec + delta;
+  }
+
+  /// Enqueues [bands] stamped with [framePtsMod100]. Returns `true` if queued
+  /// for PTS-aligned release, or `false` if the frame falls outside the valid
+  /// sync window (e.g. mid-seek transition) and the queue was cleared.
+  bool enqueue({
+    required double framePtsMod100,
+    required double currentStreamSec,
+    required List<double> bands,
+  }) {
+    if (!framePtsMod100.isFinite || !currentStreamSec.isFinite) {
+      return false;
+    }
+    final ptsSec = unwrapFramePtsSec(
+      framePtsMod100: framePtsMod100,
+      currentStreamSec: currentStreamSec,
+    );
+    final leadSec = ptsSec - currentStreamSec;
+    if (leadSec < -_maxLagSec || leadSec > _maxLeadSec) {
+      _entries.clear();
+      return false;
+    }
+    if (_entries.isNotEmpty) {
+      final lastPts = _entries.last.ptsSec;
+      if (ptsSec < lastPts - 0.15) {
+        // Backward jump (seek / loop restart).
+        _entries.clear();
+      } else if ((ptsSec - lastPts).abs() < 0.003) {
+        _entries.removeLast();
+      }
+    }
+    _entries.addLast((ptsSec: ptsSec, bands: bands));
+    while (_entries.length > _maxEntries) {
+      _entries.removeFirst();
+    }
+    return true;
+  }
+
+  /// Pops and returns the latest frame whose audio PTS has reached
+  /// [currentStreamSec] (plus tiny display presentation lead), or `null` if
+  /// all queued frames are still ahead of audible output.
+  List<double>? popReady(double currentStreamSec) {
+    if (_entries.isEmpty || !currentStreamSec.isFinite) return null;
+    final cutoff = currentStreamSec + _displayLeadSec;
+    List<double>? ready;
+    while (_entries.isNotEmpty && _entries.first.ptsSec <= cutoff) {
+      ready = _entries.removeFirst().bands;
+    }
+    return ready;
   }
 }

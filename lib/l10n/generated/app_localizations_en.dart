@@ -1491,7 +1491,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get eqExclusiveModeSubtitle =>
-      'Requests exclusive hardware access via mpv audio-exclusive';
+      'Bypasses software EQ, DSP, ReplayGain, crossfade, speed, and visualizer for bit-perfect output';
+
+  @override
+  String get eqExclusiveModeBypassNotice =>
+      'Bit-perfect output active: software EQ, DSP filters, ReplayGain, crossfade, playback speed, and visualizer are bypassed. Keep app volume at 100% and adjust volume on your DAC.';
+
+  @override
+  String get eqExclusiveModeLinuxHint =>
+      'Linux: PipeWire receives untouched PCM at native sample rates. For direct hardware lock, select an ALSA device in Settings → Playback → Audio output device.';
 
   @override
   String get eqMonoDownmix => 'Mono downmix';
