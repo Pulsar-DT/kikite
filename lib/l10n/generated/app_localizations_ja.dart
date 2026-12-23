@@ -12232,4 +12232,82 @@ class AppLocalizationsJa extends AppLocalizations {
   String coreCErrLocalReadPlaylistFile(String path, String error) {
     return 'プレイリストファイル「$path」を読み込めません: $error';
   }
+
+  @override
+  String get explicitBadgeLabel => '露骨な表現あり';
+
+  @override
+  String get tagEditorExplicitStatus => '露骨な表現 (Explicit)';
+
+  @override
+  String get tagEditorExplicitUnset => '未設定';
+
+  @override
+  String get tagEditorExplicitExplicit => 'Explicit';
+
+  @override
+  String get tagEditorExplicitClean => 'クリーン';
+
+  @override
+  String get setATagExplicitHeading => 'Explicit 楽曲タガー';
+
+  @override
+  String get setATagExplicitDescription =>
+      'Deezer と iTunes を使って Explicit / クリーン楽曲を自動判定し、Onzoku のデータベースを更新します。必要に応じて EXPLICIT / ITUNESADVISORY タグを音声ファイルにも書き込みます。';
+
+  @override
+  String get setATagExplicitStarted => 'Explicit 楽曲タガーを開始しました。';
+
+  @override
+  String get setATagExplicitCancelled => 'Explicit 楽曲タガーをキャンセルしました。';
+
+  @override
+  String setATagExplicitStatExplicit(int count) {
+    return '$count 件 Explicit';
+  }
+
+  @override
+  String setATagExplicitStatClean(int count) {
+    return '$count 件 クリーン';
+  }
+
+  @override
+  String setATagExplicitStatUntagged(int count) {
+    return '$count 件 未タグ';
+  }
+
+  @override
+  String setATagExplicitProgressRunning(int processed, int total) {
+    return '$processed / $total 曲をスキャン中…';
+  }
+
+  @override
+  String setATagExplicitProgressDone(int processed, int total) {
+    return '$processed / $total 曲を処理済み';
+  }
+
+  @override
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound) {
+    return 'Explicit $explicit · クリーン $clean · 未一致 $notFound';
+  }
+
+  @override
+  String get setATagExplicitWriteTagsTitle => '音声ファイルにタグを書き込む';
+
+  @override
+  String get setATagExplicitWriteTagsSubtitle =>
+      'ディスク上の音声ファイルに EXPLICIT と ITUNESADVISORY タグを埋め込みます';
+
+  @override
+  String get setATagExplicitForceTitle => 'タグ済みの曲を再判定する';
+
+  @override
+  String get setATagExplicitForceSubtitle =>
+      'すでに Explicit またはクリーンが設定されている曲も再チェックします';
+
+  @override
+  String get setATagExplicitRunButton => 'Explicit タガーを実行';
+
+  @override
+  String get setATagExplicitStopButton => '停止';
 }

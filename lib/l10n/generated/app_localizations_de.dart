@@ -12657,4 +12657,83 @@ class AppLocalizationsDe extends AppLocalizations {
   String coreCErrLocalReadPlaylistFile(String path, String error) {
     return 'Playlist-Datei „$path“ konnte nicht gelesen werden: $error';
   }
+
+  @override
+  String get explicitBadgeLabel => 'Explizit';
+
+  @override
+  String get tagEditorExplicitStatus => 'Explizite Inhalte';
+
+  @override
+  String get tagEditorExplicitUnset => 'Nicht festgelegt';
+
+  @override
+  String get tagEditorExplicitExplicit => 'Explizit';
+
+  @override
+  String get tagEditorExplicitClean => 'Clean';
+
+  @override
+  String get setATagExplicitHeading => 'Explicit-Song-Tagger';
+
+  @override
+  String get setATagExplicitDescription =>
+      'Erkennt explizite und bereinigte Titel automatisch über Deezer und iTunes, aktualisiert die Onzoku-Datenbank und schreibt optional EXPLICIT- und ITUNESADVISORY-Tags in Audiodateien.';
+
+  @override
+  String get setATagExplicitStarted => 'Explicit-Song-Tagger gestartet.';
+
+  @override
+  String get setATagExplicitCancelled => 'Explicit-Song-Tagger abgebrochen.';
+
+  @override
+  String setATagExplicitStatExplicit(int count) {
+    return '$count explizit';
+  }
+
+  @override
+  String setATagExplicitStatClean(int count) {
+    return '$count clean';
+  }
+
+  @override
+  String setATagExplicitStatUntagged(int count) {
+    return '$count ohne Tag';
+  }
+
+  @override
+  String setATagExplicitProgressRunning(int processed, int total) {
+    return 'Prüfe $processed / $total Titel…';
+  }
+
+  @override
+  String setATagExplicitProgressDone(int processed, int total) {
+    return '$processed / $total Titel verarbeitet';
+  }
+
+  @override
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound) {
+    return '$explicit explizit · $clean clean · $notFound nicht gefunden';
+  }
+
+  @override
+  String get setATagExplicitWriteTagsTitle => 'Tags in Audiodateien schreiben';
+
+  @override
+  String get setATagExplicitWriteTagsSubtitle =>
+      'EXPLICIT- und ITUNESADVISORY-Tags direkt in Audiodateien auf der Festplatte einbetten';
+
+  @override
+  String get setATagExplicitForceTitle =>
+      'Bereits getaggte Titel erneut prüfen';
+
+  @override
+  String get setATagExplicitForceSubtitle =>
+      'Titel mit vorhandenem Explizit- oder Clean-Tag erneut abgleichen';
+
+  @override
+  String get setATagExplicitRunButton => 'Explicit-Tagger starten';
+
+  @override
+  String get setATagExplicitStopButton => 'Stoppen';
 }

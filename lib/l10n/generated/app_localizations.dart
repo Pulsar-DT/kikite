@@ -20895,6 +20895,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unable to read playlist file \"{path}\": {error}'**
   String coreCErrLocalReadPlaylistFile(String path, String error);
+
+  /// Accessibility label and tooltip for the explicit content badge.
+  ///
+  /// In en, this message translates to:
+  /// **'Explicit'**
+  String get explicitBadgeLabel;
+
+  /// Field label for explicit content status in tag editors.
+  ///
+  /// In en, this message translates to:
+  /// **'Explicit content'**
+  String get tagEditorExplicitStatus;
+
+  /// Unset explicit status option in tag editors.
+  ///
+  /// In en, this message translates to:
+  /// **'Unset'**
+  String get tagEditorExplicitUnset;
+
+  /// Explicit status option in tag editors.
+  ///
+  /// In en, this message translates to:
+  /// **'Explicit'**
+  String get tagEditorExplicitExplicit;
+
+  /// Clean status option in tag editors.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean'**
+  String get tagEditorExplicitClean;
+
+  /// Settings heading for Onzoku's automatic explicit song tagger.
+  ///
+  /// In en, this message translates to:
+  /// **'Explicit song tagger'**
+  String get setATagExplicitHeading;
+
+  /// Explanation of Onzoku's automatic explicit song tagger.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatically detect explicit and clean tracks via Deezer and iTunes, update Onzoku\'s database, and optionally write EXPLICIT and ITUNESADVISORY tags to audio files.'**
+  String get setATagExplicitDescription;
+
+  /// Confirmation message when explicit tagger starts.
+  ///
+  /// In en, this message translates to:
+  /// **'Explicit song tagger started.'**
+  String get setATagExplicitStarted;
+
+  /// Confirmation message when explicit tagger is cancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Explicit song tagger cancelled.'**
+  String get setATagExplicitCancelled;
+
+  /// No description provided for @setATagExplicitStatExplicit.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} explicit'**
+  String setATagExplicitStatExplicit(int count);
+
+  /// No description provided for @setATagExplicitStatClean.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} clean'**
+  String setATagExplicitStatClean(int count);
+
+  /// No description provided for @setATagExplicitStatUntagged.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} untagged'**
+  String setATagExplicitStatUntagged(int count);
+
+  /// No description provided for @setATagExplicitProgressRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning {processed} / {total} tracks…'**
+  String setATagExplicitProgressRunning(int processed, int total);
+
+  /// No description provided for @setATagExplicitProgressDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Processed {processed} / {total} tracks'**
+  String setATagExplicitProgressDone(int processed, int total);
+
+  /// No description provided for @setATagExplicitRunSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{explicit} explicit · {clean} clean · {notFound} unmatched'**
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound);
+
+  /// Toggle title for writing explicit tags into audio files.
+  ///
+  /// In en, this message translates to:
+  /// **'Write tags to audio files'**
+  String get setATagExplicitWriteTagsTitle;
+
+  /// Toggle subtitle for writing explicit tags into audio files.
+  ///
+  /// In en, this message translates to:
+  /// **'Embed EXPLICIT and ITUNESADVISORY tags into audio files on disk'**
+  String get setATagExplicitWriteTagsSubtitle;
+
+  /// Toggle title for re-tagging tracks that already have an explicit/clean status.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-tag already tagged tracks'**
+  String get setATagExplicitForceTitle;
+
+  /// Toggle subtitle for re-tagging tracks that already have an explicit/clean status.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-check tracks that already have an explicit or clean tag'**
+  String get setATagExplicitForceSubtitle;
+
+  /// Button label to start the explicit song tagger.
+  ///
+  /// In en, this message translates to:
+  /// **'Run explicit tagger'**
+  String get setATagExplicitRunButton;
+
+  /// Button label to stop an active explicit song tagger run.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get setATagExplicitStopButton;
 }
 
 class _AppLocalizationsDelegate

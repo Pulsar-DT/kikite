@@ -12515,4 +12515,82 @@ class AppLocalizationsEn extends AppLocalizations {
   String coreCErrLocalReadPlaylistFile(String path, String error) {
     return 'Unable to read playlist file \"$path\": $error';
   }
+
+  @override
+  String get explicitBadgeLabel => 'Explicit';
+
+  @override
+  String get tagEditorExplicitStatus => 'Explicit content';
+
+  @override
+  String get tagEditorExplicitUnset => 'Unset';
+
+  @override
+  String get tagEditorExplicitExplicit => 'Explicit';
+
+  @override
+  String get tagEditorExplicitClean => 'Clean';
+
+  @override
+  String get setATagExplicitHeading => 'Explicit song tagger';
+
+  @override
+  String get setATagExplicitDescription =>
+      'Automatically detect explicit and clean tracks via Deezer and iTunes, update Onzoku\'s database, and optionally write EXPLICIT and ITUNESADVISORY tags to audio files.';
+
+  @override
+  String get setATagExplicitStarted => 'Explicit song tagger started.';
+
+  @override
+  String get setATagExplicitCancelled => 'Explicit song tagger cancelled.';
+
+  @override
+  String setATagExplicitStatExplicit(int count) {
+    return '$count explicit';
+  }
+
+  @override
+  String setATagExplicitStatClean(int count) {
+    return '$count clean';
+  }
+
+  @override
+  String setATagExplicitStatUntagged(int count) {
+    return '$count untagged';
+  }
+
+  @override
+  String setATagExplicitProgressRunning(int processed, int total) {
+    return 'Scanning $processed / $total tracks…';
+  }
+
+  @override
+  String setATagExplicitProgressDone(int processed, int total) {
+    return 'Processed $processed / $total tracks';
+  }
+
+  @override
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound) {
+    return '$explicit explicit · $clean clean · $notFound unmatched';
+  }
+
+  @override
+  String get setATagExplicitWriteTagsTitle => 'Write tags to audio files';
+
+  @override
+  String get setATagExplicitWriteTagsSubtitle =>
+      'Embed EXPLICIT and ITUNESADVISORY tags into audio files on disk';
+
+  @override
+  String get setATagExplicitForceTitle => 'Re-tag already tagged tracks';
+
+  @override
+  String get setATagExplicitForceSubtitle =>
+      'Re-check tracks that already have an explicit or clean tag';
+
+  @override
+  String get setATagExplicitRunButton => 'Run explicit tagger';
+
+  @override
+  String get setATagExplicitStopButton => 'Stop';
 }

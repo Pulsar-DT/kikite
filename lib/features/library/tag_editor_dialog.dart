@@ -125,6 +125,73 @@ int? _parseOptionalInt(String text) {
   return int.tryParse(trimmed);
 }
 
+String _normalizeExplicitChoice(String raw) {
+  switch (raw.trim().toLowerCase()) {
+    case 'explicit':
+      return 'explicit';
+    case 'clean':
+      return 'clean';
+    default:
+      return '';
+  }
+}
+
+class _ExplicitStatusField extends StatelessWidget {
+  const _ExplicitStatusField({
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final String value;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          l10n.tagEditorExplicitStatus,
+          style: TextStyle(
+            color: c.dim,
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 6),
+        SegmentedButton<String>(
+          key: const Key('tag-editor-explicit-selector'),
+          segments: [
+            ButtonSegment<String>(
+              value: '',
+              label: Text(l10n.tagEditorExplicitUnset),
+            ),
+            ButtonSegment<String>(
+              value: 'explicit',
+              label: Text(l10n.tagEditorExplicitExplicit),
+            ),
+            ButtonSegment<String>(
+              value: 'clean',
+              label: Text(l10n.tagEditorExplicitClean),
+            ),
+          ],
+          selected: {value},
+          onSelectionChanged: enabled
+              ? (sel) {
+                  if (sel.isNotEmpty) onChanged(sel.first);
+                }
+              : null,
+        ),
+      ],
+    );
+  }
+}
+
 // =============================================================================
 // Song Tag Editor Dialog
 // =============================================================================
@@ -162,6 +229,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
   final _commentCtrl = TextEditingController();
 
   EditableSongTags? _tags;
+  String _explicitStatus = '';
   bool _loading = true;
   bool _saving = false;
   bool _enqueueing = false;
@@ -224,6 +292,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
       _discTotalCtrl.text = tags.discTotal > 0 ? '${tags.discTotal}' : '';
       _labelCtrl.text = tags.label;
       _commentCtrl.text = tags.comment;
+      _explicitStatus = _normalizeExplicitChoice(tags.explicitStatus);
       setState(() => _loading = false);
     } on SubsonicException catch (e) {
       if (!mounted) return;
@@ -278,6 +347,7 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
         discTotal: discTotal,
         label: _labelCtrl.text.trim(),
         comment: _commentCtrl.text.trim(),
+        explicitStatus: _explicitStatus,
       );
       if (!mounted) return;
       invalidateTagCaches(
@@ -512,6 +582,12 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
                       ),
                     ),
                     const SizedBox(height: AppTokens.spaceSm),
+                    _ExplicitStatusField(
+                      value: _explicitStatus,
+                      enabled: !busy,
+                      onChanged: (v) => setState(() => _explicitStatus = v),
+                    ),
+                    const SizedBox(height: AppTokens.spaceSm),
                     TextField(
                       controller: _commentCtrl,
                       enabled: !busy,
@@ -589,6 +665,8 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
   String _initialGenre = '';
   String _initialYear = '';
   String _initialLabel = '';
+  String _initialExplicitStatus = '';
+  String _explicitStatus = '';
 
   bool _loading = true;
   bool _saving = false;
@@ -637,6 +715,8 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
       _initialGenre = tags.genre;
       _initialYear = tags.year > 0 ? '${tags.year}' : '';
       _initialLabel = tags.label;
+      _initialExplicitStatus = _normalizeExplicitChoice(tags.explicitStatus);
+      _explicitStatus = _initialExplicitStatus;
 
       _albumCtrl.text = _initialAlbum;
       _albumArtistCtrl.text = _initialAlbumArtist;
@@ -680,6 +760,8 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
         : null;
     final String? genreDiff = genreVal != _initialGenre ? genreVal : null;
     final String? labelDiff = labelVal != _initialLabel ? labelVal : null;
+    final String? explicitStatusDiff =
+        _explicitStatus != _initialExplicitStatus ? _explicitStatus : null;
 
     int? yearDiff;
     if (yearText != _initialYear) {
@@ -696,7 +778,8 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
         artistDiff == null &&
         genreDiff == null &&
         yearDiff == null &&
-        labelDiff == null) {
+        labelDiff == null &&
+        explicitStatusDiff == null) {
       setState(() => _submitError = context.l10n.brwNoFieldsModified);
       return;
     }
@@ -714,6 +797,7 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
         genre: genreDiff,
         year: yearDiff,
         label: labelDiff,
+        explicitStatus: explicitStatusDiff,
       );
       if (!mounted) return;
       invalidateTagCaches(ref, albumId: widget.albumId);
@@ -873,6 +957,12 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
                       decoration: InputDecoration(
                         labelText: context.l10n.tagEditorLabel,
                       ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceSm),
+                    _ExplicitStatusField(
+                      value: _explicitStatus,
+                      enabled: !busy,
+                      onChanged: (v) => setState(() => _explicitStatus = v),
                     ),
                   ],
                 ),

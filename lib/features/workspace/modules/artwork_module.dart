@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets.dart';
+import '../../../shared/widgets/star_rating.dart';
 import '../../player/player_widgets.dart';
 
 /// Upgraded Album Artwork module supporting `artShape` (`rounded`, `square`,
@@ -247,18 +248,26 @@ class WorkspaceArtworkModule extends ConsumerWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  track.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: ((h >= 110 ? 18.0 : 14.0) * titleOnlyScale).clamp(
-                      14.0,
-                      28.0,
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        track.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: ((h >= 110 ? 18.0 : 14.0) * titleOnlyScale)
+                              .clamp(14.0, 28.0),
+                          fontWeight: FontWeight.w700,
+                          color: c.text,
+                        ),
+                      ),
                     ),
-                    fontWeight: FontWeight.w700,
-                    color: c.text,
-                  ),
+                    if (track.isExplicit) ...[
+                      const SizedBox(width: 6),
+                      const ExplicitBadge(compact: true),
+                    ],
+                  ],
                 ),
                 if (track.formattedArtist.isNotEmpty) ...[
                   const SizedBox(height: 3),
@@ -337,18 +346,37 @@ class WorkspaceArtworkModule extends ConsumerWidget {
                           : CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: isCircular
-                              ? TextAlign.center
-                              : TextAlign.start,
-                          style: TextStyle(
-                            fontSize: (13.0 * overlayScale).clamp(13.0, 21.0),
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
+                        Row(
+                          mainAxisAlignment: isCircular
+                              ? MainAxisAlignment.center
+                              : MainAxisAlignment.start,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: isCircular
+                                    ? TextAlign.center
+                                    : TextAlign.start,
+                                style: TextStyle(
+                                  fontSize: (13.0 * overlayScale).clamp(
+                                    13.0,
+                                    21.0,
+                                  ),
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            if (track.isExplicit) ...[
+                              const SizedBox(width: 5),
+                              const ExplicitBadge(
+                                compact: true,
+                                onDarkOverlay: true,
+                              ),
+                            ],
+                          ],
                         ),
                         if (track.formattedArtist.isNotEmpty)
                           Text(
@@ -402,15 +430,25 @@ class WorkspaceArtworkModule extends ConsumerWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: (14.0 * hTextScale).clamp(14.0, 22.0),
-                          fontWeight: FontWeight.w600,
-                          color: c.text,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: (14.0 * hTextScale).clamp(14.0, 22.0),
+                                fontWeight: FontWeight.w600,
+                                color: c.text,
+                              ),
+                            ),
+                          ),
+                          if (track.isExplicit) ...[
+                            const SizedBox(width: 5),
+                            const ExplicitBadge(compact: true),
+                          ],
+                        ],
                       ),
                       if (track.formattedArtist.isNotEmpty) ...[
                         const SizedBox(height: 2),
@@ -489,16 +527,27 @@ class WorkspaceArtworkModule extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 8),
-              Text(
-                track.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: (14.0 * vTextScale).clamp(14.0, 22.0),
-                  fontWeight: FontWeight.w600,
-                  color: c.text,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: (14.0 * vTextScale).clamp(14.0, 22.0),
+                        fontWeight: FontWeight.w600,
+                        color: c.text,
+                      ),
+                    ),
+                  ),
+                  if (track.isExplicit) ...[
+                    const SizedBox(width: 5),
+                    const ExplicitBadge(compact: true),
+                  ],
+                ],
               ),
               if (track.formattedArtist.isNotEmpty)
                 GestureDetector(

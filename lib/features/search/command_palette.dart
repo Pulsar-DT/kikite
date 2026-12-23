@@ -17,6 +17,7 @@ import '../../core/desktop/shortcut_bindings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../l10n/l10n.dart';
+import '../../shared/widgets/star_rating.dart';
 import '../media/bookmarks_screen.dart';
 import '../player/expanded_player_screen.dart';
 import '../player/player_widgets.dart';
@@ -1152,15 +1153,25 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                     size: 36,
                     radius: 6,
                   ),
-                  title: Text(
-                    track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: c.text,
-                    ),
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: c.text,
+                          ),
+                        ),
+                      ),
+                      if (track.isExplicit) ...[
+                        const SizedBox(width: 5),
+                        const ExplicitBadge(compact: true),
+                      ],
+                    ],
                   ),
                   subtitle: Text(
                     track.formattedArtist,
@@ -1251,15 +1262,25 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                     size: 36,
                     radius: 6,
                   ),
-                  title: Text(
-                    album.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: c.text,
-                    ),
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          album.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: c.text,
+                          ),
+                        ),
+                      ),
+                      if (album.isExplicit) ...[
+                        const SizedBox(width: 5),
+                        const ExplicitBadge(compact: true),
+                      ],
+                    ],
                   ),
                   subtitle: Text(
                     album.artist,

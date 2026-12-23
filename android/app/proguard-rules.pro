@@ -11,3 +11,7 @@
 
 # Keep audio_service classes intact for media notification and Android Auto MediaBrowserService.
 -keep class com.ryanheise.audioservice.** { *; }
+
+# Keep Kikite's ExoPlayer AudioSink visualizer tap hook intact under R8.
+-keep class com.ryanheise.just_audio.KikiteAudioSinkHook { *; }
+-keep interface com.ryanheise.just_audio.KikiteAudioSinkHook$** { *; }

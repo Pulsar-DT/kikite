@@ -604,4 +604,184 @@ internal class VisualizerDsp {
         }
         return bands
     }
+
+    /**
+     * Direct full-precision linear float PCM (`[-1.0, 1.0]`) FFT path driven by
+     * ExoPlayer's [VisualizerAudioSink].
+     *
+     * Because samples are tapped pre-volume directly from ExoPlayer's decoded
+     * PCM stream:
+     * - Strictly output-volume invariant by construction (no `AudioFlinger` gain
+     *   scaling, no 8-bit quantization noise, no `STREAM_MUSIC` ramp hacks)
+     * - Zero `EffectVisualizer` / deep-buffer stalls or dropouts
+     * - Exact same 1024-pt Hann-windowed Radix-2 FFT + 16-band Parseval
+     *   filterbank + adaptive AGC + Catmull-Rom 64-band spline as Desktop/iOS
+     */
+    fun processPcmFrame(
+        samples: FloatArray,
+        sampleRateHz: Int,
+        dtSec: Double,
+        nowMs: Long,
+        sampleCount: Int = samples.size,
+    ): List<Double> {
+        val nyquist = sampleRateHz * 0.5
+        val n = Integer.highestOneBit(sampleCount.coerceAtMost(samples.size).coerceAtMost(1024))
+        if (n < 64 || nyquist <= 0.0) {
+            return handleSilentFrame(dtSec, nowMs)
+        }
+        ensureFftBuffers(n)
+
+        var meanSum = 0.0
+        for (i in 0 until n) {
+            meanSum += samples[i].toDouble()
+        }
+        val dcMean = meanSum / n
+
+        var waveSqSum = 0.0
+        var wavePeak = 0.0
+        for (i in 0 until n) {
+            val s = samples[i].toDouble() - dcMean
+            waveSqSum += s * s
+            val a = abs(s)
+            if (a > wavePeak) wavePeak = a
+            fftRe[i] = s * hannWindow[i]
+            fftIm[i] = 0.0
+        }
+
+        val waveRms = sqrt(waveSqSum / n)
+        // True digital silence gate (~-80 dBFS RMS / -70 dBFS peak).
+        if (waveRms < 1e-4 && wavePeak < 3e-4) {
+            return handleSilentFrame(dtSec, nowMs)
+        }
+
+        silentSinceMs = 0L
+        staleSinceMs = 0L
+
+        fftInPlace(fftRe, fftIm, n)
+
+        val binCount = n / 2
+        val binHz = nyquist / binCount
+        val powerScale = 2.0 / (n.toDouble() * n.toDouble() * HANN_ENERGY_GAIN)
+        binPowers[0] = 0.0
+        for (k in 1 until binCount) {
+            val re = fftRe[k]
+            val im = fftIm[k]
+            binPowers[k] = (re * re + im * im) * powerScale
+        }
+
+        val rawBandDb = arrayOfNulls<Double>(RAW_BAND_COUNT)
+        val rawBandCrest = DoubleArray(RAW_BAND_COUNT)
+        var maxBandDb = -200.0
+        var sumBandDb = 0.0
+        var activeBands = 0
+        val maxBinDouble = (binCount - 1).toDouble()
+
+        for (b in 0 until RAW_BAND_COUNT) {
+            val fCenter = min(BAND_CENTERS_HZ[b], nyquist * 0.96)
+            val fLo = if (b == 0) {
+                fCenter * 0.68
+            } else {
+                sqrt(BAND_CENTERS_HZ[b - 1] * BAND_CENTERS_HZ[b])
+            }
+            val fHi = if (b == RAW_BAND_COUNT - 1) {
+                min(nyquist * 0.98, fCenter * 1.32)
+            } else {
+                sqrt(BAND_CENTERS_HZ[b] * BAND_CENTERS_HZ[b + 1])
+            }
+
+            val binCenter = (fCenter / binHz).coerceIn(1.0, maxBinDouble)
+            val binLo = (fLo / binHz).coerceIn(1.0, binCenter)
+            val binHi = (fHi / binHz).coerceIn(binCenter, maxBinDouble)
+
+            val leftSpan = max(binCenter - binLo, 1.0)
+            val rightSpan = max(binHi - binCenter, 1.0)
+            val kLo = floor(binCenter - leftSpan).toInt().coerceIn(1, binCount - 1)
+            val kHi = ceil(binCenter + rightSpan).toInt().coerceIn(kLo, binCount - 1)
+
+            var weightedPowerSum = 0.0
+            var weightSum = 0.0
+            var maxBinPower = 0.0
+            for (k in kLo..kHi) {
+                val dist = k.toDouble() - binCenter
+                val w = if (dist < 0.0) {
+                    1.0 + dist / leftSpan
+                } else {
+                    1.0 - dist / rightSpan
+                }
+                if (w <= 0.0) continue
+                val p = binPowers[k]
+                weightedPowerSum += w * p
+                weightSum += w
+                val wp = w * p
+                if (wp > maxBinPower) maxBinPower = wp
+            }
+
+            if (weightSum <= 0.0) continue
+            val bandWidthBins = max(0.5, binHi - binLo)
+            val bandPower = (weightedPowerSum / weightSum) * bandWidthBins
+            val bandPeakPower = max(bandPower, maxBinPower * 1.5)
+            if (bandPower <= 1e-12 && bandPeakPower <= 1e-12) continue
+
+            val rmsDb = 10.0 * log10(max(bandPower, 1e-12))
+            val peakDb = 10.0 * log10(max(bandPeakPower, 1e-12))
+            if (rmsDb <= WAVE_BAND_SILENCE_RMS_DB && peakDb <= WAVE_BAND_SILENCE_PEAK_DB) {
+                continue
+            }
+
+            val blendedDb = rmsDb * 0.78 + peakDb * 0.22 + BAND_TILT_DB[b]
+            rawBandDb[b] = blendedDb
+            rawBandCrest[b] = ((peakDb - rmsDb - 3.0) / 14.0).coerceIn(0.0, 1.0)
+            if (blendedDb > maxBandDb) maxBandDb = blendedDb
+            sumBandDb += blendedDb
+            activeBands++
+        }
+
+        if (activeBands == 0) {
+            return handleSilentFrame(dtSec, nowMs)
+        }
+
+        val avgBandDb = sumBandDb / activeBands
+        val sample = envelope.update(avgBandDb, maxBandDb, dtSec)
+
+        val softMinCeil = sample.refCeilDb - 8.0
+        val ceilDb = max(softMinCeil, max(sample.ceilDb, maxBandDb + 0.5))
+        val relativeLoudness =
+            ((maxBandDb - (sample.refCeilDb - 28.0)) / 28.0).coerceIn(0.0, 1.0)
+        val span = (24.0 + (1.0 - relativeLoudness) * 8.0).coerceIn(18.0, 32.0)
+        val floorDb = ceilDb - span
+
+        val rawLevels = DoubleArray(RAW_BAND_COUNT)
+        val onset = sample.onset
+        for (b in 0 until RAW_BAND_COUNT) {
+            val db = rawBandDb[b] ?: continue
+            val norm = ((db - floorDb) / span).coerceIn(0.0, 1.0)
+            val curved = norm.pow(1.35)
+            val transientBoost =
+                rawBandCrest[b] * 0.08 + onset * (if (b <= 3) 0.09 else 0.03)
+            rawLevels[b] = (curved + transientBoost * norm).coerceIn(0.0, 1.0)
+        }
+
+        val bands = ArrayList<Double>(BAND_COUNT)
+        for (i in 0 until BAND_COUNT) {
+            val norm = i.toDouble() / (BAND_COUNT - 1)
+            val pos = norm * (RAW_BAND_COUNT - 1)
+            val idx = pos.toInt().coerceIn(0, RAW_BAND_COUNT - 1)
+            val t = pos - idx
+            val p0 = rawLevels[(idx - 1).coerceIn(0, RAW_BAND_COUNT - 1)]
+            val p1 = rawLevels[idx]
+            val p2 = rawLevels[(idx + 1).coerceIn(0, RAW_BAND_COUNT - 1)]
+            val p3 = rawLevels[(idx + 2).coerceIn(0, RAW_BAND_COUNT - 1)]
+            val t2 = t * t
+            val t3 = t2 * t
+            val interp = 0.5 * (
+                (2.0 * p1) +
+                    (-p0 + p2) * t +
+                    (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
+                    (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+                )
+            bands.add(interp.coerceIn(0.0, 1.0))
+        }
+        lastValidBands = bands
+        return bands
+    }
 }

@@ -2657,6 +2657,7 @@ class EditableSongTags {
     this.discTotal = 0,
     this.comment = '',
     this.label = '',
+    this.explicitStatus = '',
     this.mbRecordingId = '',
     this.mbReleaseId = '',
   });
@@ -2677,6 +2678,7 @@ class EditableSongTags {
   final int discTotal;
   final String comment;
   final String label;
+  final String explicitStatus;
   final String mbRecordingId;
   final String mbReleaseId;
 
@@ -2701,6 +2703,7 @@ class EditableSongTags {
       discTotal: _asInt(map['discTotal']),
       comment: _asString(map['comment']),
       label: _asString(map['label']),
+      explicitStatus: _asString(map['explicitStatus']),
       mbRecordingId: _asString(map['mbRecordingId']),
       mbReleaseId: _asString(map['mbReleaseId']),
     );
@@ -2716,6 +2719,7 @@ class EditableAlbumTrackSummary {
     this.artist = '',
     this.track = 0,
     this.disc = 0,
+    this.explicitStatus = '',
   });
 
   final String id;
@@ -2723,6 +2727,7 @@ class EditableAlbumTrackSummary {
   final String artist;
   final int track;
   final int disc;
+  final String explicitStatus;
 
   factory EditableAlbumTrackSummary.fromJson(Map<String, dynamic> json) {
     return EditableAlbumTrackSummary(
@@ -2731,6 +2736,7 @@ class EditableAlbumTrackSummary {
       artist: _asString(json['artist']),
       track: _asInt(json['track']),
       disc: _asInt(json['disc']),
+      explicitStatus: _asString(json['explicitStatus']),
     );
   }
 }
@@ -2746,6 +2752,7 @@ class EditableAlbumTags {
     this.genre = '',
     this.year = 0,
     this.label = '',
+    this.explicitStatus = '',
     this.trackCount = 0,
     this.tracks = const [],
   });
@@ -2757,6 +2764,7 @@ class EditableAlbumTags {
   final String genre;
   final int year;
   final String label;
+  final String explicitStatus;
   final int trackCount;
   final List<EditableAlbumTrackSummary> tracks;
 
@@ -2777,10 +2785,91 @@ class EditableAlbumTags {
       genre: _asString(map['genre']),
       year: _asInt(map['year']),
       label: _asString(map['label']),
+      explicitStatus: _asString(map['explicitStatus']),
       trackCount: _asInt(map['trackCount']) > 0
           ? _asInt(map['trackCount'])
           : tracks.length,
       tracks: tracks,
+    );
+  }
+}
+
+/// Status snapshot for Onzoku's automatic explicit song tagger
+/// (`GET /rest/onzoku/explicit/status` and `POST /rest/onzoku/explicit/tagger`).
+@immutable
+class OnzokuExplicitTaggerStatus {
+  const OnzokuExplicitTaggerStatus({
+    this.running = false,
+    this.cancelled = false,
+    this.startedAt = '',
+    this.finishedAt = '',
+    this.libraryId = 0,
+    this.force = false,
+    this.writeTags = true,
+    this.delayMs = 250,
+    this.total = 0,
+    this.processed = 0,
+    this.taggedExplicit = 0,
+    this.taggedClean = 0,
+    this.skipped = 0,
+    this.notFound = 0,
+    this.failed = 0,
+    this.writeErrors = 0,
+    this.lastError = '',
+    this.totalTracks = 0,
+    this.explicitTracks = 0,
+    this.cleanTracks = 0,
+    this.untaggedTracks = 0,
+  });
+
+  final bool running;
+  final bool cancelled;
+  final String startedAt;
+  final String finishedAt;
+  final int libraryId;
+  final bool force;
+  final bool writeTags;
+  final int delayMs;
+  final int total;
+  final int processed;
+  final int taggedExplicit;
+  final int taggedClean;
+  final int skipped;
+  final int notFound;
+  final int failed;
+  final int writeErrors;
+  final String lastError;
+  final int totalTracks;
+  final int explicitTracks;
+  final int cleanTracks;
+  final int untaggedTracks;
+
+  factory OnzokuExplicitTaggerStatus.fromJson(Map<String, dynamic> json) {
+    final map = json['status'] is Map<String, dynamic>
+        ? json['status'] as Map<String, dynamic>
+        : json;
+    return OnzokuExplicitTaggerStatus(
+      running: map['running'] == true,
+      cancelled: map['cancelled'] == true,
+      startedAt: _asString(map['startedAt']),
+      finishedAt: _asString(map['finishedAt']),
+      libraryId: _asInt(map['libraryId']),
+      force: map['force'] == true,
+      writeTags: map['writeTags'] != false,
+      delayMs: _asInt(map['delayMs']),
+      total: _asInt(map['total']),
+      processed: _asInt(map['processed']),
+      taggedExplicit: _asInt(map['taggedExplicit']),
+      taggedClean: _asInt(map['taggedClean']),
+      skipped: _asInt(map['skipped']),
+      notFound: _asInt(map['notFound']),
+      failed: _asInt(map['failed']),
+      writeErrors: _asInt(map['writeErrors']),
+      lastError: _asString(map['lastError']),
+      totalTracks: _asInt(map['totalTracks']),
+      explicitTracks: _asInt(map['explicitTracks']),
+      cleanTracks: _asInt(map['cleanTracks']),
+      untaggedTracks: _asInt(map['untaggedTracks']),
     );
   }
 }

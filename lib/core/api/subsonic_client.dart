@@ -3296,6 +3296,7 @@ class SubsonicClient {
     int? discTotal,
     String? comment,
     String? label,
+    String? explicitStatus,
   }) async {
     final data = await _callOnzokuJson(
       'POST',
@@ -3314,6 +3315,7 @@ class SubsonicClient {
         'discTotal': ?discTotal,
         'comment': ?comment,
         'label': ?label,
+        'explicitStatus': ?explicitStatus,
       },
     );
     return TagUpdateResult.fromJson(data);
@@ -3339,6 +3341,7 @@ class SubsonicClient {
     String? genre,
     int? year,
     String? label,
+    String? explicitStatus,
     int? discTotal,
   }) async {
     final data = await _callOnzokuJson(
@@ -3352,6 +3355,7 @@ class SubsonicClient {
         'genre': ?genre,
         'year': ?year,
         'label': ?label,
+        'explicitStatus': ?explicitStatus,
         'discTotal': ?discTotal,
       },
     );
@@ -3386,6 +3390,60 @@ class SubsonicClient {
       },
     );
     return TagUpdateResult.fromJson(data);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku Automatic Explicit Song Tagger (Admin)
+  // ---------------------------------------------------------------------------
+
+  /// Fetches automatic explicit song tagger status and library coverage stats.
+  Future<OnzokuExplicitTaggerStatus> getExplicitTaggerStatus({
+    int? libraryId,
+  }) async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/explicit/status',
+      params: {if (libraryId != null) 'libraryId': '$libraryId'},
+    );
+    return OnzokuExplicitTaggerStatus.fromJson(data);
+  }
+
+  /// Starts Onzoku's automatic explicit song tagger pass.
+  Future<OnzokuExplicitTaggerStatus> startExplicitTagger({
+    int? libraryId,
+    bool force = false,
+    bool writeTags = true,
+    int? delayMs,
+    int? limit,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/explicit/tagger',
+      jsonBody: {
+        'action': 'start',
+        'libraryId': ?libraryId,
+        'force': force,
+        'writeTags': writeTags,
+        'delayMs': ?delayMs,
+        'limit': ?limit,
+      },
+    );
+    return OnzokuExplicitTaggerStatus.fromJson(data);
+  }
+
+  /// Cancels an active automatic explicit song tagger run.
+  Future<OnzokuExplicitTaggerStatus> cancelExplicitTagger({
+    int? libraryId,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/explicit/tagger',
+      jsonBody: {
+        'action': 'cancel',
+        'libraryId': ?libraryId,
+      },
+    );
+    return OnzokuExplicitTaggerStatus.fromJson(data);
   }
 
   // ---------------------------------------------------------------------------

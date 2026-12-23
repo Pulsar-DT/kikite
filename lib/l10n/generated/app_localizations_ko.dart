@@ -12240,4 +12240,81 @@ class AppLocalizationsKo extends AppLocalizations {
   String coreCErrLocalReadPlaylistFile(String path, String error) {
     return '플레이리스트 파일 \"$path\"을(를) 읽을 수 없습니다: $error';
   }
+
+  @override
+  String get explicitBadgeLabel => '성인용(Explicit)';
+
+  @override
+  String get tagEditorExplicitStatus => '성인용 콘텐츠';
+
+  @override
+  String get tagEditorExplicitUnset => '설정 안 함';
+
+  @override
+  String get tagEditorExplicitExplicit => '성인용';
+
+  @override
+  String get tagEditorExplicitClean => '클린';
+
+  @override
+  String get setATagExplicitHeading => '성인용 곡 자동 태거';
+
+  @override
+  String get setATagExplicitDescription =>
+      'Deezer 및 iTunes를 통해 성인용/클린 트랙을 자동으로 감지해 Onzoku 데이터베이스를 업데이트하고, 선택적으로 오디오 파일에 EXPLICIT 및 ITUNESADVISORY 태그를 기록합니다.';
+
+  @override
+  String get setATagExplicitStarted => '성인용 곡 태거를 시작했습니다.';
+
+  @override
+  String get setATagExplicitCancelled => '성인용 곡 태거가 취소되었습니다.';
+
+  @override
+  String setATagExplicitStatExplicit(int count) {
+    return '성인용 $count곡';
+  }
+
+  @override
+  String setATagExplicitStatClean(int count) {
+    return '클린 $count곡';
+  }
+
+  @override
+  String setATagExplicitStatUntagged(int count) {
+    return '미태그 $count곡';
+  }
+
+  @override
+  String setATagExplicitProgressRunning(int processed, int total) {
+    return '$processed / $total곡 스캔 중…';
+  }
+
+  @override
+  String setATagExplicitProgressDone(int processed, int total) {
+    return '$processed / $total곡 처리 완료';
+  }
+
+  @override
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound) {
+    return '성인용 $explicit · 클린 $clean · 미일치 $notFound';
+  }
+
+  @override
+  String get setATagExplicitWriteTagsTitle => '오디오 파일에 태그 기록';
+
+  @override
+  String get setATagExplicitWriteTagsSubtitle =>
+      '디스크의 오디오 파일에 EXPLICIT 및 ITUNESADVISORY 태그를 포함합니다';
+
+  @override
+  String get setATagExplicitForceTitle => '이미 태그된 트랙 다시 검사';
+
+  @override
+  String get setATagExplicitForceSubtitle => '이미 성인용 또는 클린 태그가 있는 트랙을 다시 확인합니다';
+
+  @override
+  String get setATagExplicitRunButton => '성인용 태거 실행';
+
+  @override
+  String get setATagExplicitStopButton => '중지';
 }

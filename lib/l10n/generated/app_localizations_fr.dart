@@ -12696,4 +12696,86 @@ class AppLocalizationsFr extends AppLocalizations {
   String coreCErrLocalReadPlaylistFile(String path, String error) {
     return 'Impossible de lire le fichier de playlist « $path » : $error';
   }
+
+  @override
+  String get explicitBadgeLabel => 'Explicite';
+
+  @override
+  String get tagEditorExplicitStatus => 'Contenu explicite';
+
+  @override
+  String get tagEditorExplicitUnset => 'Non défini';
+
+  @override
+  String get tagEditorExplicitExplicit => 'Explicite';
+
+  @override
+  String get tagEditorExplicitClean => 'Clean';
+
+  @override
+  String get setATagExplicitHeading => 'Étiqueteur de titres explicites';
+
+  @override
+  String get setATagExplicitDescription =>
+      'Détecte automatiquement les titres explicites et clean via Deezer et iTunes, met à jour la base Onzoku et écrit en option les balises EXPLICIT et ITUNESADVISORY dans les fichiers audio.';
+
+  @override
+  String get setATagExplicitStarted =>
+      'Étiqueteur de titres explicites démarré.';
+
+  @override
+  String get setATagExplicitCancelled =>
+      'Étiqueteur de titres explicites annulé.';
+
+  @override
+  String setATagExplicitStatExplicit(int count) {
+    return '$count explicites';
+  }
+
+  @override
+  String setATagExplicitStatClean(int count) {
+    return '$count clean';
+  }
+
+  @override
+  String setATagExplicitStatUntagged(int count) {
+    return '$count non étiquetés';
+  }
+
+  @override
+  String setATagExplicitProgressRunning(int processed, int total) {
+    return 'Analyse de $processed / $total pistes…';
+  }
+
+  @override
+  String setATagExplicitProgressDone(int processed, int total) {
+    return '$processed / $total pistes traitées';
+  }
+
+  @override
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound) {
+    return '$explicit explicites · $clean clean · $notFound introuvables';
+  }
+
+  @override
+  String get setATagExplicitWriteTagsTitle =>
+      'Écrire les balises dans les fichiers audio';
+
+  @override
+  String get setATagExplicitWriteTagsSubtitle =>
+      'Intégrer les balises EXPLICIT et ITUNESADVISORY dans les fichiers audio sur le disque';
+
+  @override
+  String get setATagExplicitForceTitle =>
+      'Ré-étiqueter les pistes déjà étiquetées';
+
+  @override
+  String get setATagExplicitForceSubtitle =>
+      'Vérifier à nouveau les pistes disposant déjà d\'une balise explicite ou clean';
+
+  @override
+  String get setATagExplicitRunButton => 'Lancer l\'étiqueteur explicite';
+
+  @override
+  String get setATagExplicitStopButton => 'Arrêter';
 }

@@ -12655,4 +12655,85 @@ class AppLocalizationsPt extends AppLocalizations {
   String coreCErrLocalReadPlaylistFile(String path, String error) {
     return 'Não foi possível ler o arquivo de playlist \"$path\": $error';
   }
+
+  @override
+  String get explicitBadgeLabel => 'Explícito';
+
+  @override
+  String get tagEditorExplicitStatus => 'Conteúdo explícito';
+
+  @override
+  String get tagEditorExplicitUnset => 'Não definido';
+
+  @override
+  String get tagEditorExplicitExplicit => 'Explícito';
+
+  @override
+  String get tagEditorExplicitClean => 'Limpo';
+
+  @override
+  String get setATagExplicitHeading => 'Marcador de músicas explícitas';
+
+  @override
+  String get setATagExplicitDescription =>
+      'Detecta automaticamente faixas explícitas e limpas via Deezer e iTunes, atualiza o banco de dados do Onzoku e, opcionalmente, grava as tags EXPLICIT e ITUNESADVISORY nos arquivos de áudio.';
+
+  @override
+  String get setATagExplicitStarted =>
+      'Marcador de músicas explícitas iniciado.';
+
+  @override
+  String get setATagExplicitCancelled =>
+      'Marcador de músicas explícitas cancelado.';
+
+  @override
+  String setATagExplicitStatExplicit(int count) {
+    return '$count explícitas';
+  }
+
+  @override
+  String setATagExplicitStatClean(int count) {
+    return '$count limpas';
+  }
+
+  @override
+  String setATagExplicitStatUntagged(int count) {
+    return '$count sem tag';
+  }
+
+  @override
+  String setATagExplicitProgressRunning(int processed, int total) {
+    return 'Verificando $processed / $total faixas…';
+  }
+
+  @override
+  String setATagExplicitProgressDone(int processed, int total) {
+    return 'Processadas $processed / $total faixas';
+  }
+
+  @override
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound) {
+    return '$explicit explícitas · $clean limpas · $notFound sem correspondência';
+  }
+
+  @override
+  String get setATagExplicitWriteTagsTitle =>
+      'Gravar tags nos arquivos de áudio';
+
+  @override
+  String get setATagExplicitWriteTagsSubtitle =>
+      'Incorporar as tags EXPLICIT e ITUNESADVISORY nos arquivos de áudio em disco';
+
+  @override
+  String get setATagExplicitForceTitle => 'Remarcar faixas já marcadas';
+
+  @override
+  String get setATagExplicitForceSubtitle =>
+      'Verificar novamente faixas que já possuem tag explícita ou limpa';
+
+  @override
+  String get setATagExplicitRunButton => 'Executar marcador explícito';
+
+  @override
+  String get setATagExplicitStopButton => 'Parar';
 }

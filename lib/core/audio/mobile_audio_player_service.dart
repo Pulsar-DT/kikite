@@ -369,7 +369,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       mediaItem.add(effectiveItem);
     }
     _syncAndroidHomeWidget();
-    if (starredChanged) {
+    if (starredChanged || !sameItem) {
       _rebroadcastPlaybackState();
     }
   }
@@ -548,12 +548,12 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     _playerSubs.add(
       target.playbackEventStream.listen(
         (event) {
-          _broadcastPlaybackState(event, target);
           final source = target.sequenceState.currentSource;
           final tag = source?.tag;
           if (tag is asvc.MediaItem && !_isSameMediaItem(mediaItem.value, tag)) {
             setActiveMediaItem(tag, fromEngineTag: true);
           }
+          _broadcastPlaybackState(event, target);
         },
         onError: (Object err, StackTrace _) {
           _logError('[mobile-audio] Engine playback error: $err');

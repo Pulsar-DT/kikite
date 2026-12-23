@@ -16,6 +16,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -37,18 +38,7 @@ class MediaItemContentProvider : ContentProvider() {
         }
     }
 
-    private val byteArrayPipeWriter =
-        PipeDataWriter<ByteArray> { output, _, _, _, args ->
-            if (args == null) return@PipeDataWriter
-            try {
-                FileOutputStream(output.fileDescriptor).use { stream ->
-                    stream.write(args)
-                    stream.flush()
-                }
-            } catch (_: IOException) {
-                // Client closed the pipe early; ignore.
-            }
-        }
+    private val inFlightFetches = ConcurrentHashMap<String, Any>()
 
     override fun onCreate(): Boolean {
         hydrateAllowedOrigins(context?.applicationContext)
@@ -102,13 +92,112 @@ class MediaItemContentProvider : ContentProvider() {
         }
         val cacheKey = remoteUri.toString()
 
-        val bytes = memoryCache.get(cacheKey) ?: fetchRemoteBytes(cacheKey).also { fetched ->
-            if (fetched.isNotEmpty() && fetched.size <= MAX_CACHE_ITEM_BYTES) {
-                memoryCache.put(cacheKey, fetched)
-            }
+        // Prefer a real disk-cached file descriptor over openPipeHelper():
+        // Linux pipes have a 64 KB buffer and rely on AsyncTask writer threads,
+        // which can deadlock/exhaust threads if a reader (e.g. AudioService's
+        // BitmapFactory.decodeFileDescriptor) stops reading early or leaks the FD.
+        val cachedFile = resolveOrFetchDiskCachedArt(cacheKey)
+        return ParcelFileDescriptor.open(cachedFile, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    private fun resolveOrFetchDiskCachedArt(cacheKey: String): File {
+        val cacheDir = resolveRemoteArtCacheDir()
+            ?: throw FileNotFoundException("Cache directory unavailable for remote art")
+        val targetFile = File(cacheDir, "remote_${sha256Hex(cacheKey)}.img")
+        if (targetFile.isFile && targetFile.length() > 0L) {
+            runCatching { targetFile.setLastModified(System.currentTimeMillis()) }
+            return targetFile
         }
 
-        return openPipeHelper(uri, MIME_IMAGE_ANY, Bundle.EMPTY, bytes, byteArrayPipeWriter)
+        // Deduplicate concurrent fetches for the same artwork URL (e.g. media
+        // notification, Android Auto, and home widget requesting it at once).
+        val keyLock = inFlightFetches.computeIfAbsent(cacheKey) { Any() }
+        try {
+            synchronized(keyLock) {
+                if (targetFile.isFile && targetFile.length() > 0L) {
+                    runCatching { targetFile.setLastModified(System.currentTimeMillis()) }
+                    return targetFile
+                }
+                val bytes = memoryCache.get(cacheKey) ?: fetchRemoteBytes(cacheKey).also { fetched ->
+                    if (fetched.isNotEmpty() && fetched.size <= MAX_CACHE_ITEM_BYTES) {
+                        memoryCache.put(cacheKey, fetched)
+                    }
+                }
+                writeFileAtomically(cacheDir, targetFile, bytes)
+                pruneRemoteArtCacheIfNeeded(cacheDir)
+                return targetFile
+            }
+        } finally {
+            inFlightFetches.remove(cacheKey, keyLock)
+        }
+    }
+
+    private fun resolveRemoteArtCacheDir(): File? {
+        val ctx = context?.applicationContext ?: context ?: return null
+        val base = ctx.cacheDir ?: ctx.externalCacheDir ?: return null
+        val dir = File(base, COVER_CACHE_DIR_NAME)
+        if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory) {
+            return null
+        }
+        return dir
+    }
+
+    private fun writeFileAtomically(cacheDir: File, targetFile: File, bytes: ByteArray) {
+        val tempFile = File.createTempFile("remote_art_", ".tmp", cacheDir)
+        try {
+            FileOutputStream(tempFile).use { out ->
+                out.write(bytes)
+                out.flush()
+            }
+            if (!tempFile.renameTo(targetFile)) {
+                // Fallback copy if rename across mount/race failed.
+                FileOutputStream(targetFile).use { out ->
+                    out.write(bytes)
+                    out.flush()
+                }
+                tempFile.delete()
+            }
+        } catch (e: IOException) {
+            tempFile.delete()
+            throw FileNotFoundException("Failed to cache remote art: ${e.message}")
+        }
+    }
+
+    private fun pruneRemoteArtCacheIfNeeded(cacheDir: File) {
+        try {
+            val files = cacheDir.listFiles { f ->
+                f.isFile && f.name.startsWith("remote_") && f.name.endsWith(".img")
+            } ?: return
+            var totalBytes = files.sumOf { it.length() }
+            if (files.size <= MAX_DISK_CACHE_FILES && totalBytes <= MAX_DISK_CACHE_BYTES) {
+                return
+            }
+            files.sortBy { it.lastModified() }
+            var remaining = files.size
+            for (f in files) {
+                if (remaining <= MAX_DISK_CACHE_FILES && totalBytes <= MAX_DISK_CACHE_BYTES) {
+                    break
+                }
+                val len = f.length()
+                if (f.delete()) {
+                    remaining--
+                    totalBytes -= len
+                }
+            }
+        } catch (_: Throwable) {
+            // Best-effort LRU cleanup.
+        }
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            val v = b.toInt() and 0xFF
+            sb.append(HEX_CHARS[v ushr 4])
+            sb.append(HEX_CHARS[v and 0x0F])
+        }
+        return sb.toString()
     }
 
     private fun isAllowedRemoteArtPath(path: String, isRegisteredOrigin: Boolean): Boolean {
@@ -349,11 +438,14 @@ class MediaItemContentProvider : ContentProvider() {
 
     companion object {
         private const val MIME_IMAGE_ANY = "image/*"
-        private const val CONNECT_TIMEOUT_MS = 10_000
-        private const val READ_TIMEOUT_MS = 10_000
+        private const val CONNECT_TIMEOUT_MS = 4_000
+        private const val READ_TIMEOUT_MS = 5_000
         private const val MAX_CACHE_ITEM_BYTES = 5 * 1024 * 1024
+        private const val MAX_DISK_CACHE_FILES = 150
+        private const val MAX_DISK_CACHE_BYTES = 32L * 1024L * 1024L
         private const val MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024
         private const val MAX_REDIRECTS = 3
+        private const val HEX_CHARS = "0123456789abcdef"
         private const val COVER_CACHE_DIR_NAME = "kikite_cover_cache"
         private const val DOWNLOADS_DIR_NAME = "kikite_downloads"
         private const val DOWNLOAD_COVERS_SUBDIR = "covers"

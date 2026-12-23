@@ -491,6 +491,10 @@ class MainActivity : AudioServiceActivity() {
             result.success(true)
             return
         }
+        if (isFinishing || isDestroyed) {
+            result.success(false)
+            return
+        }
         if (postNotificationsRequestInFlight) {
             pendingPostNotificationsResult?.success(false)
             pendingPostNotificationsResult = result
@@ -522,6 +526,10 @@ class MainActivity : AudioServiceActivity() {
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
             result.success(true)
+            return
+        }
+        if (isFinishing || isDestroyed) {
+            result.success(false)
             return
         }
         pendingNearbyWifiResult?.success(false)

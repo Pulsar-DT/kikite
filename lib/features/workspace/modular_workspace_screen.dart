@@ -21,6 +21,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../shared/desktop_window_chrome.dart';
+import '../../shared/widgets/star_rating.dart';
 import '../player/ambient_visualizer.dart';
 import '../player/expanded_player_screen.dart';
 import '../player/lyrics_view.dart';
@@ -6300,11 +6301,21 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            album.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: c.text),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  album.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: c.text),
+                                ),
+                              ),
+                              if (album.isExplicit) ...[
+                                const SizedBox(width: 5),
+                                const ExplicitBadge(compact: true),
+                              ],
+                            ],
                           ),
                           if (album.artist.isNotEmpty)
                             Text(
@@ -6486,11 +6497,21 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: c.text),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  track.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12, color: c.text),
+                                ),
+                              ),
+                              if (track.isExplicit) ...[
+                                const SizedBox(width: 5),
+                                const ExplicitBadge(compact: true),
+                              ],
+                            ],
                           ),
                           if (track.formattedArtist.isNotEmpty)
                             Text(

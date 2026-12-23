@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../shared/widgets/star_rating.dart';
 import '../../player/player_widgets.dart';
 import '../workspace_layout.dart';
 import 'workspace_tile_colors.dart';
@@ -150,17 +151,32 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
           }
 
           lines.add(
-            Text(
-              track.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: textAlign,
-              style: TextStyle(
-                fontSize: titleSize,
-                fontWeight: FontWeight.w700,
-                height: 1.15,
-                color: tileColors.fg,
-              ),
+            Row(
+              mainAxisAlignment: mainRowAlign,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: textAlign,
+                    style: TextStyle(
+                      fontSize: titleSize,
+                      fontWeight: FontWeight.w700,
+                      height: 1.15,
+                      color: tileColors.fg,
+                    ),
+                  ),
+                ),
+                if (track.isExplicit) ...[
+                  const SizedBox(width: 6),
+                  ExplicitBadge(
+                    compact: titleSize < 15,
+                    color: tileColors.fg,
+                  ),
+                ],
+              ],
             ),
           );
 

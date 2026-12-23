@@ -11,6 +11,7 @@ import '../../core/audio/queue_engine.dart';
 import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
+import '../../shared/widgets/star_rating.dart';
 import 'player_widgets.dart';
 
 /// Clears everything after the currently playing track and shows an Undo
@@ -231,17 +232,27 @@ class SharedQueueList extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              item.track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: isCurrent
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                                color: isCurrent ? c.accent : c.text,
-                              ),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    item.track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: isCurrent
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      color: isCurrent ? c.accent : c.text,
+                                    ),
+                                  ),
+                                ),
+                                if (item.track.isExplicit) ...[
+                                  const SizedBox(width: 5),
+                                  const ExplicitBadge(compact: true),
+                                ],
+                              ],
                             ),
                             if (item.track.formattedArtist.isNotEmpty)
                               Text(
@@ -299,7 +310,7 @@ class SharedQueueList extends ConsumerWidget {
                                   ),
                                   const SizedBox(width: 6),
                                 ],
-                                Expanded(
+                                Flexible(
                                   child: Text(
                                     item.track.title,
                                     maxLines: 1,
@@ -313,6 +324,10 @@ class SharedQueueList extends ConsumerWidget {
                                     ),
                                   ),
                                 ),
+                                if (item.track.isExplicit) ...[
+                                  const SizedBox(width: 6),
+                                  const ExplicitBadge(compact: true),
+                                ],
                               ],
                             ),
                             const SizedBox(height: 2),

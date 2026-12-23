@@ -19,6 +19,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
 import '../../l10n/l10n.dart';
 import '../../shared/widgets/music_folder_filter_pill.dart';
+import '../../shared/widgets/star_rating.dart';
 import '../player/player_widgets.dart';
 
 /// Home screen: single vertically scrollable page of horizontal rows.
@@ -885,16 +886,26 @@ class _HeroSongSlide extends ConsumerWidget {
             color: c.accent,
           ),
         );
-        final titleText = MarqueeText(
-          track.title,
-          style:
-              (isWide
-                      ? Theme.of(context).textTheme.headlineMedium
-                      : Theme.of(context).textTheme.titleLarge)
-                  ?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                  ),
+        final titleText = Row(
+          children: [
+            Flexible(
+              child: MarqueeText(
+                track.title,
+                style:
+                    (isWide
+                            ? Theme.of(context).textTheme.headlineMedium
+                            : Theme.of(context).textTheme.titleLarge)
+                        ?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+              ),
+            ),
+            if (track.isExplicit) ...[
+              const SizedBox(width: 8),
+              const ExplicitBadge(onDarkOverlay: true),
+            ],
+          ],
         );
         final subtitleText = Text(
           track.album.isNotEmpty
@@ -1151,13 +1162,25 @@ class _HeroAlbumSlide extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            album.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: isWide
-                                ? Theme.of(context).textTheme.headlineMedium
-                                : Theme.of(context).textTheme.titleLarge,
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  album.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: isWide
+                                      ? Theme.of(
+                                          context,
+                                        ).textTheme.headlineMedium
+                                      : Theme.of(context).textTheme.titleLarge,
+                                ),
+                              ),
+                              if (album.isExplicit) ...[
+                                const SizedBox(width: 8),
+                                const ExplicitBadge(),
+                              ],
+                            ],
                           ),
                           const SizedBox(height: 2),
                           Text(

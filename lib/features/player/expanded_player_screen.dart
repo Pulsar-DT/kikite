@@ -1391,15 +1391,25 @@ class _PlayerHeader extends ConsumerWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5 * s,
-                            fontWeight: FontWeight.w700,
-                            color: c.text,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5 * s,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.text,
+                                ),
+                              ),
+                            ),
+                            if (track.isExplicit) ...[
+                              const SizedBox(width: 5),
+                              const ExplicitBadge(compact: true),
+                            ],
+                          ],
                         ),
                         if (track.formattedArtist.isNotEmpty)
                           Text(
@@ -5234,15 +5244,25 @@ class _DockedBottomTransportBar extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
-                                  track.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13 * s,
-                                    fontWeight: FontWeight.w700,
-                                    color: c.text,
-                                  ),
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        track.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13 * s,
+                                          fontWeight: FontWeight.w700,
+                                          color: c.text,
+                                        ),
+                                      ),
+                                    ),
+                                    if (track.isExplicit) ...[
+                                      const SizedBox(width: 5),
+                                      const ExplicitBadge(compact: true),
+                                    ],
+                                  ],
                                 ),
                                 if (track.formattedArtist.isNotEmpty)
                                   Text(

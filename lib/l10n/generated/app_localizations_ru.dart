@@ -12766,4 +12766,82 @@ class AppLocalizationsRu extends AppLocalizations {
   String coreCErrLocalReadPlaylistFile(String path, String error) {
     return 'Не удалось прочитать файл плейлиста «$path»: $error';
   }
+
+  @override
+  String get explicitBadgeLabel => 'Ненормативная лексика';
+
+  @override
+  String get tagEditorExplicitStatus => 'Маркировка 18+ (Explicit)';
+
+  @override
+  String get tagEditorExplicitUnset => 'Не указано';
+
+  @override
+  String get tagEditorExplicitExplicit => 'Explicit';
+
+  @override
+  String get tagEditorExplicitClean => 'Clean';
+
+  @override
+  String get setATagExplicitHeading => 'Теггер треков Explicit';
+
+  @override
+  String get setATagExplicitDescription =>
+      'Автоматически определяет треки Explicit и Clean через Deezer и iTunes, обновляет базу Onzoku и при необходимости записывает теги EXPLICIT и ITUNESADVISORY в аудиофайлы.';
+
+  @override
+  String get setATagExplicitStarted => 'Теггер треков Explicit запущен.';
+
+  @override
+  String get setATagExplicitCancelled => 'Теггер треков Explicit остановлен.';
+
+  @override
+  String setATagExplicitStatExplicit(int count) {
+    return '$count explicit';
+  }
+
+  @override
+  String setATagExplicitStatClean(int count) {
+    return '$count clean';
+  }
+
+  @override
+  String setATagExplicitStatUntagged(int count) {
+    return '$count без тега';
+  }
+
+  @override
+  String setATagExplicitProgressRunning(int processed, int total) {
+    return 'Сканирование $processed / $total треков…';
+  }
+
+  @override
+  String setATagExplicitProgressDone(int processed, int total) {
+    return 'Обработано $processed / $total треков';
+  }
+
+  @override
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound) {
+    return '$explicit explicit · $clean clean · $notFound не найдено';
+  }
+
+  @override
+  String get setATagExplicitWriteTagsTitle => 'Записывать теги в аудиофайлы';
+
+  @override
+  String get setATagExplicitWriteTagsSubtitle =>
+      'Встраивать теги EXPLICIT и ITUNESADVISORY в аудиофайлы на диске';
+
+  @override
+  String get setATagExplicitForceTitle => 'Повторно проверять помеченные треки';
+
+  @override
+  String get setATagExplicitForceSubtitle =>
+      'Перепроверять треки, у которых уже указан статус explicit или clean';
+
+  @override
+  String get setATagExplicitRunButton => 'Запустить теггер Explicit';
+
+  @override
+  String get setATagExplicitStopButton => 'Остановить';
 }

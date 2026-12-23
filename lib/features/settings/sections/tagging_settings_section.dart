@@ -16,9 +16,11 @@ import '../../../core/tagger/musicbrainz_oauth_service.dart';
 import '../../../core/tagger/musicbrainz_seeding.dart';
 import '../../../core/tagger/musicbrainz_tagger_listener.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../shared/widgets/star_rating.dart';
 import '../../library/tag_editor_dialog.dart';
 import '../../upload/upload_sheet.dart';
 import '../settings_widgets.dart';
+import 'explicit_tagger_section.dart';
 
 enum _LibraryTagFilter {
   songs,
@@ -1964,6 +1966,7 @@ class _TaggingSettingsSectionState
     required String enqueueKey,
     required VoidCallback onEditTags,
     required VoidCallback onAutoTag,
+    bool isExplicit = false,
   }) {
     final c = context.colors;
     final l10n = context.l10n;
@@ -1980,15 +1983,25 @@ class _TaggingSettingsSectionState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: c.text,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: c.text,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (isExplicit) ...[
+                      const SizedBox(width: 6),
+                      const ExplicitBadge(compact: true),
+                    ],
+                  ],
                 ),
                 if (subtitle.isNotEmpty) ...[
                   const SizedBox(height: 2),
@@ -2083,6 +2096,7 @@ class _TaggingSettingsSectionState
               title: track.title,
               subtitle: subtitle,
               enqueueKey: 'song:${track.id}',
+              isExplicit: track.isExplicit,
               onEditTags: () async {
                 final saved = await showSongTagEditorDialog(
                   context,
@@ -2120,6 +2134,7 @@ class _TaggingSettingsSectionState
               title: album.name,
               subtitle: subtitle,
               enqueueKey: 'album:${album.id}',
+              isExplicit: album.isExplicit,
               onEditTags: () async {
                 final saved = await showAlbumTagEditorDialog(
                   context,
@@ -2491,6 +2506,7 @@ class _TaggingSettingsSectionState
             ),
           ],
         ),
+        if (srv?.canOpenAdmin == true) const ExplicitTaggerSection(),
         if (srv?.canOpenAdmin == true)
           SettingsEditorialList(
             subheading: l10n.setATagServerTaggerHeading,

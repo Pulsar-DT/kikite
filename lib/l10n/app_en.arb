@@ -8264,5 +8264,125 @@
         "type": "String"
       }
     }
+  },
+  "explicitBadgeLabel": "Explicit",
+  "@explicitBadgeLabel": {
+    "description": "Accessibility label and tooltip for the explicit content badge."
+  },
+  "tagEditorExplicitStatus": "Explicit content",
+  "@tagEditorExplicitStatus": {
+    "description": "Field label for explicit content status in tag editors."
+  },
+  "tagEditorExplicitUnset": "Unset",
+  "@tagEditorExplicitUnset": {
+    "description": "Unset explicit status option in tag editors."
+  },
+  "tagEditorExplicitExplicit": "Explicit",
+  "@tagEditorExplicitExplicit": {
+    "description": "Explicit status option in tag editors."
+  },
+  "tagEditorExplicitClean": "Clean",
+  "@tagEditorExplicitClean": {
+    "description": "Clean status option in tag editors."
+  },
+  "setATagExplicitHeading": "Explicit song tagger",
+  "@setATagExplicitHeading": {
+    "description": "Settings heading for Onzoku's automatic explicit song tagger."
+  },
+  "setATagExplicitDescription": "Automatically detect explicit and clean tracks via Deezer and iTunes, update Onzoku's database, and optionally write EXPLICIT and ITUNESADVISORY tags to audio files.",
+  "@setATagExplicitDescription": {
+    "description": "Explanation of Onzoku's automatic explicit song tagger."
+  },
+  "setATagExplicitStarted": "Explicit song tagger started.",
+  "@setATagExplicitStarted": {
+    "description": "Confirmation message when explicit tagger starts."
+  },
+  "setATagExplicitCancelled": "Explicit song tagger cancelled.",
+  "@setATagExplicitCancelled": {
+    "description": "Confirmation message when explicit tagger is cancelled."
+  },
+  "setATagExplicitStatExplicit": "{count} explicit",
+  "@setATagExplicitStatExplicit": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "setATagExplicitStatClean": "{count} clean",
+  "@setATagExplicitStatClean": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "setATagExplicitStatUntagged": "{count} untagged",
+  "@setATagExplicitStatUntagged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "setATagExplicitProgressRunning": "Scanning {processed} / {total} tracks…",
+  "@setATagExplicitProgressRunning": {
+    "placeholders": {
+      "processed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "setATagExplicitProgressDone": "Processed {processed} / {total} tracks",
+  "@setATagExplicitProgressDone": {
+    "placeholders": {
+      "processed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "setATagExplicitRunSummary": "{explicit} explicit · {clean} clean · {notFound} unmatched",
+  "@setATagExplicitRunSummary": {
+    "placeholders": {
+      "explicit": {
+        "type": "int"
+      },
+      "clean": {
+        "type": "int"
+      },
+      "notFound": {
+        "type": "int"
+      }
+    }
+  },
+  "setATagExplicitWriteTagsTitle": "Write tags to audio files",
+  "@setATagExplicitWriteTagsTitle": {
+    "description": "Toggle title for writing explicit tags into audio files."
+  },
+  "setATagExplicitWriteTagsSubtitle": "Embed EXPLICIT and ITUNESADVISORY tags into audio files on disk",
+  "@setATagExplicitWriteTagsSubtitle": {
+    "description": "Toggle subtitle for writing explicit tags into audio files."
+  },
+  "setATagExplicitForceTitle": "Re-tag already tagged tracks",
+  "@setATagExplicitForceTitle": {
+    "description": "Toggle title for re-tagging tracks that already have an explicit/clean status."
+  },
+  "setATagExplicitForceSubtitle": "Re-check tracks that already have an explicit or clean tag",
+  "@setATagExplicitForceSubtitle": {
+    "description": "Toggle subtitle for re-tagging tracks that already have an explicit/clean status."
+  },
+  "setATagExplicitRunButton": "Run explicit tagger",
+  "@setATagExplicitRunButton": {
+    "description": "Button label to start the explicit song tagger."
+  },
+  "setATagExplicitStopButton": "Stop",
+  "@setATagExplicitStopButton": {
+    "description": "Button label to stop an active explicit song tagger run."
   }
 }

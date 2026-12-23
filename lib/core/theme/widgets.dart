@@ -972,15 +972,25 @@ class _AlbumCardState extends State<AlbumCard> {
           children: [
             coverWithHover,
             const SizedBox(height: 8),
-            Text(
-              widget.album.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: (supportsHover && _hovered) ? c.accent : c.text,
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-              ),
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.album.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: (supportsHover && _hovered) ? c.accent : c.text,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (widget.album.isExplicit) ...[
+                  const SizedBox(width: 5),
+                  const ExplicitBadge(compact: true),
+                ],
+              ],
             ),
             const SizedBox(height: 2),
             Text(

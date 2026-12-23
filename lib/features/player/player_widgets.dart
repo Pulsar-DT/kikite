@@ -584,6 +584,10 @@ class MiniPlayerBar extends ConsumerWidget {
                                         ),
                                       ),
                                     ),
+                                    if (track != null && track.isExplicit) ...[
+                                      const SizedBox(width: 6),
+                                      const ExplicitBadge(compact: true),
+                                    ],
                                     if (track != null) ...[
                                       const SizedBox(width: 8),
                                       const QualityChip(dense: true),
@@ -1406,6 +1410,10 @@ class MiniPlayerCard extends ConsumerWidget {
                       ),
                     ),
                   ),
+                  if (rowTrack != null && rowTrack.isExplicit) ...[
+                    const SizedBox(width: 5),
+                    const ExplicitBadge(compact: true),
+                  ],
                   if (rowTrack != null) ...[
                     const SizedBox(width: 6),
                     const QualityChip(dense: true),

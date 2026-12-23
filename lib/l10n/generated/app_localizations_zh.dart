@@ -12098,6 +12098,83 @@ class AppLocalizationsZh extends AppLocalizations {
   String coreCErrLocalReadPlaylistFile(String path, String error) {
     return '无法读取歌单文件“$path”：$error';
   }
+
+  @override
+  String get explicitBadgeLabel => '儿童不宜';
+
+  @override
+  String get tagEditorExplicitStatus => '内容分级';
+
+  @override
+  String get tagEditorExplicitUnset => '未设置';
+
+  @override
+  String get tagEditorExplicitExplicit => '儿童不宜';
+
+  @override
+  String get tagEditorExplicitClean => '纯净版';
+
+  @override
+  String get setATagExplicitHeading => '儿童不宜曲目标记器';
+
+  @override
+  String get setATagExplicitDescription =>
+      '通过 Deezer 和 iTunes 自动检测儿童不宜与纯净版曲目，更新 Onzoku 数据库，并可选择将 EXPLICIT 与 ITUNESADVISORY 标签写入音频文件。';
+
+  @override
+  String get setATagExplicitStarted => '已启动儿童不宜曲目标记器。';
+
+  @override
+  String get setATagExplicitCancelled => '已取消儿童不宜曲目标记器。';
+
+  @override
+  String setATagExplicitStatExplicit(int count) {
+    return '$count 首儿童不宜';
+  }
+
+  @override
+  String setATagExplicitStatClean(int count) {
+    return '$count 首纯净版';
+  }
+
+  @override
+  String setATagExplicitStatUntagged(int count) {
+    return '$count 首未标记';
+  }
+
+  @override
+  String setATagExplicitProgressRunning(int processed, int total) {
+    return '正在扫描 $processed / $total 首曲目…';
+  }
+
+  @override
+  String setATagExplicitProgressDone(int processed, int total) {
+    return '已处理 $processed / $total 首曲目';
+  }
+
+  @override
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound) {
+    return '$explicit 儿童不宜 · $clean 纯净版 · $notFound 未匹配';
+  }
+
+  @override
+  String get setATagExplicitWriteTagsTitle => '将标签写入音频文件';
+
+  @override
+  String get setATagExplicitWriteTagsSubtitle =>
+      '将 EXPLICIT 和 ITUNESADVISORY 标签嵌入磁盘上的音频文件';
+
+  @override
+  String get setATagExplicitForceTitle => '重新标记已标记的曲目';
+
+  @override
+  String get setATagExplicitForceSubtitle => '重新检查已有儿童不宜或纯净版标签的曲目';
+
+  @override
+  String get setATagExplicitRunButton => '运行儿童不宜标记器';
+
+  @override
+  String get setATagExplicitStopButton => '停止';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -24199,4 +24276,81 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String coreCErrLocalReadPlaylistFile(String path, String error) {
     return '無法讀取播放清單檔案「$path」：$error';
   }
+
+  @override
+  String get explicitBadgeLabel => '兒童不宜';
+
+  @override
+  String get tagEditorExplicitStatus => '內容分級';
+
+  @override
+  String get tagEditorExplicitUnset => '未設定';
+
+  @override
+  String get tagEditorExplicitExplicit => '兒童不宜';
+
+  @override
+  String get tagEditorExplicitClean => '純淨版';
+
+  @override
+  String get setATagExplicitHeading => '兒童不宜曲目標記器';
+
+  @override
+  String get setATagExplicitDescription =>
+      '透過 Deezer 與 iTunes 自動偵測兒童不宜與純淨版曲目，更新 Onzoku 資料庫，並可選擇將 EXPLICIT 與 ITUNESADVISORY 標籤寫入音訊檔案。';
+
+  @override
+  String get setATagExplicitStarted => '已啟動兒童不宜曲目標記器。';
+
+  @override
+  String get setATagExplicitCancelled => '已取消兒童不宜曲目標記器。';
+
+  @override
+  String setATagExplicitStatExplicit(int count) {
+    return '$count 首兒童不宜';
+  }
+
+  @override
+  String setATagExplicitStatClean(int count) {
+    return '$count 首純淨版';
+  }
+
+  @override
+  String setATagExplicitStatUntagged(int count) {
+    return '$count 首未標記';
+  }
+
+  @override
+  String setATagExplicitProgressRunning(int processed, int total) {
+    return '正在掃描 $processed / $total 首曲目…';
+  }
+
+  @override
+  String setATagExplicitProgressDone(int processed, int total) {
+    return '已處理 $processed / $total 首曲目';
+  }
+
+  @override
+  String setATagExplicitRunSummary(int explicit, int clean, int notFound) {
+    return '$explicit 兒童不宜 · $clean 純淨版 · $notFound 未比對';
+  }
+
+  @override
+  String get setATagExplicitWriteTagsTitle => '將標籤寫入音訊檔案';
+
+  @override
+  String get setATagExplicitWriteTagsSubtitle =>
+      '將 EXPLICIT 與 ITUNESADVISORY 標籤嵌入磁碟上的音訊檔案';
+
+  @override
+  String get setATagExplicitForceTitle => '重新標記已標記的曲目';
+
+  @override
+  String get setATagExplicitForceSubtitle => '重新檢查已有兒童不宜或純淨版標籤的曲目';
+
+  @override
+  String get setATagExplicitRunButton => '執行兒童不宜標記器';
+
+  @override
+  String get setATagExplicitStopButton => '停止';
 }

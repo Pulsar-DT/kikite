@@ -13,31 +13,51 @@ import '../../l10n/l10n.dart';
 
 /// Subtle `[E]` explicit content indicator badge.
 class ExplicitBadge extends StatelessWidget {
-  const ExplicitBadge({super.key, this.compact = false});
+  const ExplicitBadge({
+    super.key,
+    this.compact = false,
+    this.onDarkOverlay = false,
+    this.color,
+  });
 
   final bool compact;
+  final bool onDarkOverlay;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 4 : 5,
-        vertical: compact ? 0.5 : 1,
-      ),
-      decoration: BoxDecoration(
-        color: c.text.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: c.text.withValues(alpha: 0.24), width: 0.75),
-      ),
-      child: Text(
-        'E',
-        style: TextStyle(
-          color: c.dim,
-          fontSize: compact ? 9 : 10,
-          fontWeight: FontWeight.w700,
-          height: 1.15,
-          letterSpacing: 0.2,
+    final base = onDarkOverlay ? Colors.white : (color ?? c.text);
+    final labelColor = onDarkOverlay
+        ? Colors.white.withValues(alpha: 0.92)
+        : (color != null ? color!.withValues(alpha: 0.85) : c.dim);
+    return Semantics(
+      label: context.l10n.explicitBadgeLabel,
+      child: Tooltip(
+        message: context.l10n.explicitBadgeLabel,
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 4 : 5,
+            vertical: compact ? 0.5 : 1,
+          ),
+          decoration: BoxDecoration(
+            color: base.withValues(alpha: onDarkOverlay ? 0.22 : 0.14),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(
+              color: base.withValues(alpha: onDarkOverlay ? 0.40 : 0.24),
+              width: 0.75,
+            ),
+          ),
+          child: Text(
+            'E',
+            style: TextStyle(
+              color: labelColor,
+              fontSize: compact ? 9 : 10,
+              fontWeight: FontWeight.w700,
+              height: 1.15,
+              letterSpacing: 0.2,
+            ),
+          ),
         ),
       ),
     );
