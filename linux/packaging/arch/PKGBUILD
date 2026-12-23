@@ -39,7 +39,7 @@ options=('!strip' '!debug')
 
 # Pulsar-DT Release Signing Key
 # Import with: curl -fsSL https://raw.githubusercontent.com/Pulsar-DT/.github/main/SIGNING_KEY.asc | gpg --import
-validpgpkeys=('66610A5C43187CAAE2A0545DDD8C0255C8930B4A')
+validpgpkeys=('F730F798A424A29948F28E1BF886DD850B866AE8')
 
 source_x86_64=(
   "${pkgname}-${pkgver}-x64.tar.gz::https://github.com/Pulsar-DT/kikite/releases/download/v${pkgver}/kikite-linux-x64.tar.gz"
