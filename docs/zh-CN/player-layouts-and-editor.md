@@ -54,8 +54,8 @@ Kikite 预置了 **10 套精选默认预设**（每套均针对竖屏与横屏�
 每个模块化布局都由 **23 个可自由编排的原子模块**构成，在可视化编辑器面板中分为 5 大类别：
 
 ### 媒体（Media）
-1. **`artwork`（专辑封面）** — 支持 `contain`/`cover` 填充方式、形状（`rounded`、`square`、`circle` 以及带旋转动画的 `vinyl` 黑胶）、边缘羽化（`none`、`bottom`、`radial`）与立体阴影。
-2. **`visualizer`（音频可视化）** — 支持按磁贴独立覆盖完整 `VisualizerConfig`（全平台音量无关；7 种风格、3 种配色模式、12–1024 频段、灵敏度、平滑度、柱间距、峰值保持、倒影）。
+1. **`artwork`（专辑封面）** — 支持 `contain`/`cover` 填充方式、形状（`rounded`、`square`、`circle` 以及带旋转动画的 `vinyl` 黑胶）、边缘羽化（`none`、`bottom`、`radial`）与立体阴影；在展开播放器中支持**封面交互手势**（**左右滑动切歌**，以及**双击左侧/右侧快退或快进 `±10s`**）。
+2. **`visualizer`（音频可视化）** — 支持按磁贴独立覆盖完整 `VisualizerConfig`（全平台音量无关、后台省电模式 60 Hz 帧率上限；7 种风格、3 种配色模式、12–1024 频段、灵敏度、平滑度、柱间距、峰值保持、倒影）。
 3. **`spacer`（占位 / 背景板）** — 视觉留白或装饰背景面板（`empty`、`divider_h`、`divider_v`、`glass_card`）。
 
 ### 信息（Info）
@@ -66,7 +66,7 @@ Kikite 预置了 **10 套精选默认预设**（每套均针对竖屏与横屏�
 8. **`clock`（氛围时钟）** — 实时时钟，支持 12/24 小时制切换（`clock24h`）与可选日期显示（`clockShowDate`）。
 
 ### 控制（Controls）
-9. **`seekbar`（进度条）** — 4 种视觉样式（`slider`、`thick_pill`、`waveform`、`minimal_line`）、时间戳位置（`below`、`inline`、`above`、`hidden`）以及已播/剩余时长切换。
+9. **`seekbar`（进度条）** — 4 种视觉样式（`slider`、`thick_pill`、`waveform`、`minimal_line`）、时间戳位置（`below`、`inline`、`above`、`hidden`）以及已播/剩余时长切换；内置**桌面悬停时间预览（Hover Preview）**、**有声书/长音频书签刻度（Bookmark Ticks）**以及 **A-B 循环区间括号（A-B Loop Brackets）** 视觉标记。
 10. **`playbackButtons`（播放控制按钮）** — 可选按钮组合（`play_only`、`prev_play_next`、`full_5`、`with_skip15`）、播放键样式（`filled_circle`、`white_circle`、`squircle`、`plain_icon`、`outlined`）、间距模式（`spread`、`clustered`）与按钮缩放（`0.7×`–`1.5×`）。
 11. **`volumeSlider`（音量滑块）** — 支持水平或垂直方向、多种样式（`slider`、`thick_pill`、`compact`）以及可选静音/音量图标。
 12. **`transport`（一体化播控栏）** — 紧凑的一站式播控模块，支持可选进度条、音量控制以及随机/循环模式覆写。
@@ -80,7 +80,7 @@ Kikite 预置了 **10 套精选默认预设**（每套均针对竖屏与横屏�
 
 ### 面板（Panels）
 18. **`lyrics`（同步歌词）** — 支持多种模式（`scrolling`、`spotlight`、`caption`）、对齐方式（`left`、`center`、`right`）、卡拉 OK 逐字同步开关、缩放（`0.7×`–`1.5×`）、上下边缘渐隐、点击行为（`seek` 或 `open_lyrics`）、可选 `Queue | Lyrics` 标签切换（`showQueueTab`）配独立**歌词标签背景**（`lyricsBackgroundStyle`），以及**全屏时隐藏背景**（`hideBgInFullscreen`，默认开启）。
-19. **`queue`（播放队列）** — 基于统一的 `SharedQueueList`，支持拖拽排序、一键移除、滑动删除与可调行密度。
+19. **`queue`（播放队列）** — 基于统一的 `SharedQueueList`，支持拖拽排序、一键移除、滑动删除、桌面端从曲库直接拖入曲目/专辑、队列替换撤销缓冲区与可调行密度。
 20. **`equalizer`（10 段均衡器）** — 实时交互式 10 段参量均衡器与前级增益面板。
 21. **`sessions`（听歌会话与输出设备）** — 实时同步听歌会话与音频输出设备切换面板。
 22. **`library`（曲库与搜索浏览器）** — 停靠在播放器工作区内的曲库与搜索浏览面板。

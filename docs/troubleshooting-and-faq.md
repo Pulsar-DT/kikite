@@ -9,6 +9,7 @@ Answers to common questions about streaming quality, caches, native Linux Waylan
 ### Should I use `Max (Original)` or a transcoded profile?
 - Use **`Max (Original)`** on Wi-Fi, Ethernet, or fast unlimited mobile connections to stream your server's original lossless (FLAC/ALAC/WAV) or source files bit-for-bit without server CPU overhead.
 - Use a **transcoded profile** (such as `Balanced · 192 OPUS`, `High · 320 MP3`, or a custom **Onzoku server transcode profile**) on metered or slower cellular connections.
+- Kikite also monitors real-time throughput and can automatically downgrade quality during sustained bandwidth drops, then recover smoothly with hysteresis once your connection stabilizes.
 - You can configure **Streaming Quality**, **Mobile Data Quality**, and **Offline Download Format** independently in **Settings → Playback & Audio** and **Settings → Offline & Downloads**, and quickly switch mobile quality from the adaptive picker inside the player UI when on cellular data.
 
 ### Why can't I seek mid-song on a transcoded stream?
@@ -26,7 +27,9 @@ Kikite maintains local caches on native platforms (Android, iOS, macOS, Windows,
 - **Clear Server Transcode Cache (Onzoku Admins):** Go to **Settings → Server & Account → Server admin → Transcoding** to inspect transcode cache file count/disk usage and click **Clear Cache** (`/rest/onzoku/transcodeClear`).
 - **Clear Cached Lyrics:** Available in **Onzoku Manager (`/onzoku`) → Lyrics & Sync** or via **Clear Metadata / UI Cache**.
 
-> **Offline Scrobbles:** If you scrobble tracks while offline or during a brief server outage, Kikite queues them in SQLite (`PendingScrobbles`) and automatically submits them once connectivity is restored.
+- **Verify & Repair / Retry Failed Downloads:** In **Settings → Offline & Downloads**, use **Retry All Failed** (alongside automatic exponential-backoff retries) or **Verify & Repair** to check downloaded files and re-fetch any missing or corrupted tracks.
+
+> **Offline Mutation Outbox & Reconnect Sync:** Stars, ratings, playlist edits, and scrobbles performed while offline are saved in a unified durable **Offline Mutation Queue** with automatic coalescing, and replay automatically when connectivity returns (along with automatic SWR cache revalidation). You can inspect or retry pending items anytime in the **Outbox** UI. If server credentials expire, Kikite displays an actionable **auth-expired banner** so you can re-authenticate without losing queued offline edits.
 
 ---
 

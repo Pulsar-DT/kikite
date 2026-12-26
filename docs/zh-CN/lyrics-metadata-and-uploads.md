@@ -62,15 +62,15 @@ Kikite 将卡拉 OK 级同步歌词、多格式歌词编辑器与 Picard 风格�
 
 ---
 
-## Onzoku Manager（`/onzoku`）、上传与服务器管理
+## Onzoku Manager（`/onzoku`）、管理上传与服务器管理
 
-连接至 **Onzoku** 服务器时，打开 **Onzoku Manager（`/onzoku`）**（桌面端采用完整的无边框标题栏外观），即可在一个工作区中使用所有 Onzoku 专属功能：
+连接至 **Onzoku** 服务器时，Kikite 使用标准的 **`Authorization: Bearer`** 认证头并建立 **SSE 实时事件流**以即时接收曲库、歌单与服务端任务状态推送。打开 **Onzoku Manager（`/onzoku`）**（桌面端采用完整的无边框标题栏外观），即可在一个工作区中使用所有 Onzoku 专属功能：
 
-- **上传与入库（Uploads & Ingest）：** 直接从磁盘流式上传**单个文件**、**整个文件夹**（保留相对路径以及 `cover.jpg`、`.lrc` 等伴随文件）或 **`.zip` / `.tar.*` 压缩包**，支持实时进度展示、随时取消以及 Beets 专辑批处理。
+- **全面焕新的「管理上传（Manage Uploads）」面板：** 整合**上传与入库**、专用的 **Beets 标签队列（Beets Tagging Queue）** 与 **音乐曲库（Music Libraries）** 管理视图。支持直接从磁盘流式上传**单个文件**、**整个文件夹**（保留相对路径以及 `cover.jpg`、`.lrc` 等伴随文件）或 **`.zip` / `.tar.*` 压缩包**，在统一面板中实时监控上传进度、随时取消、审核待处理的 Beets 标签队列并管理服务端各音乐曲库目录。
 - **标签与 Beets（Tagging & Beets）：** 可视化 Picard 风格 MusicBrainz 标签器、按曲库执行并实时显示进度的 MusicBrainz 元数据补全、Beets 重新打标签、`tport` 浏览器监听器、发行版/录音种子提交与 MetaBrainz OAuth2 登录。
 - **声学分析（Sonic Analysis）：** 查看曲库声学覆盖情况（96 维嵌入向量、情绪、BPM、能量度、明亮度），并启动或监控 Sonic 分析任务。
 - **歌词与同步（Lyrics & Sync）：** 配置歌词源优先级、查看查询追踪日志，并启动同步歌词编辑器。
-- **第三方集成（Integrations）：** 管理 **ListenBrainz** 听歌记录（scrobble）/喜欢反馈同步，以及 **MusicBrainz** 信息补全。
+- **第三方集成与多目标 Scrobbling（Integrations）：** 支持**兼容 ListenBrainz 协议的多目标 Scrobbling**（可同时配置 ListenBrainz、Maloja 等多个兼容 ListenBrainz API 的端点，同步听歌记录与喜欢反馈；**不含 Last.fm**），以及 **MusicBrainz** 元数据补全。
 - **Discord Presence：** 配置**服务端 Discord 网关状态**（支持 Token 或二维码登录）。
 - **API 密钥（API Keys）：** 生成与吊销个人 Onzoku API 密钥。
 
@@ -87,9 +87,12 @@ Kikite 将卡拉 OK 级同步歌词、多格式歌词编辑器与 Picard 风格�
 - **全目录曲库标签页（`Genres`、`Decades`、`Folders`）：** 跨专辑、艺术家、歌曲、**流派（Genres）**、**年代（Decades）**与**文件夹（Folders）**浏览完整曲库并支持排序与筛选（通过 `getMusicFolders` / `getIndexes` / `getMusicDirectory` 实现——同时支持 OpenSubsonic/Onzoku 服务器与**本地文件夹模式**）。
 - **多选批量曲目操作：** 在曲目列表中进入多选模式（桌面端支持 `Shift+Click` 连续范围选择），可对选中曲目批量执行**播放**、**加入队列**、**添加到歌单**、**下载**或**收藏（Star）**。
 - **完整艺术家作品集：** 在艺术家详情页浏览完整作品集，支持查看 **Top Songs**，并一键**播放**或**随机播放**该艺术家的全部作品。
-- **声学桥梁（Acoustic Bridge / Sonic Path）与即时电台（Instant Mix）：** 使用 **Build Acoustic Bridge…**（可从曲目菜单、播放器操作栏或 `Ctrl+K` 命令面板呼出）在任意两首曲目之间生成平滑过渡的声学队列并保存为歌单，或以当前曲目为种子生成无限相似曲目电台。
-- **增强型智能歌单与 M3U8 导入/导出：** 创建和编辑基于动态规则的智能歌单，支持丰富的元数据/音频属性规则、嵌套 AND/OR 规则组以及实时**智能歌单预览**（`totalCount` + 示例曲目）；同时支持 **`.m3u` / `.m3u8` 歌单导入与导出**（服务器模式与本地文件夹模式均可用）。
-- **命令面板、搜索与听歌统计：** 使用 `Ctrl+K` / `Cmd+K` 快速导航、打开声学桥梁或均衡器；在桌面端搜索结果上右键呼出快捷操作菜单，或直接点击行内入队/电台按钮；在 **Stats** 中查看听歌时长、最常听艺术家/专辑/曲目、每日趋势以及 **Top Genres**。
+- **声学发现（Sonic Mix、Acoustic Radio 与声学桥梁）：** 支持一键启动基于声学特征的 **Sonic Mix（声学混音）** 与 **Acoustic Radio（声学电台）**，或使用 **Build Acoustic Bridge…**（可从曲目菜单、播放器操作栏或 `Ctrl+K` 命令面板呼出）在任意两首曲目之间生成平滑过渡的声学队列并保存为歌单。
+- **增强型智能歌单、固化歌单与协作歌单：**
+  - **动态智能歌单与一键固化（Freeze Smart Playlist）：** 创建和编辑基于动态规则的智能歌单，支持丰富的元数据/音频属性规则、嵌套 AND/OR 规则组以及实时预览（`totalCount` + 示例曲目）；支持随时将智能歌单的当前匹配结果**固化（Freeze）**为静态普通歌单保存。
+  - **协作歌单角色权限与冲突安全增量补丁：** 支持为歌单协作者分配细粒度**角色权限**（Collaborative Playlist Roles），并在多人或多端同时增删/重排曲目时通过**冲突安全歌单增量补丁（Conflict-Safe Playlist Patching）**避免并发修改互相覆盖。
+  - **M3U8 导入/导出与拖拽添加：** 支持 `.m3u` / `.m3u8` 歌单导入与导出（服务器模式与本地文件夹模式均可用），桌面端还支持直接将曲目/专辑拖拽至左侧边栏歌单。
+- **跨歌单与流派的统一搜索、离线回退与听歌统计：** 统一搜索框现已全面覆盖歌曲、专辑、艺术家、**歌单（Playlists）**与**流派（Genres）**，并在断网或离线时**无缝回退**至本地缓存与已下载内容；使用 `Ctrl+K` / `Cmd+K` 快速导航、打开声学桥梁或均衡器；在桌面端搜索结果上右键呼出快捷操作菜单，或直接点击行内入队/电台按钮；在 **Stats** 中查看听歌时长、最常听艺术家/专辑/曲目、每日趋势以及 **Top Genres**。
 
 ---
 
@@ -97,7 +100,7 @@ Kikite 将卡拉 OK 级同步歌词、多格式歌词编辑器与 Picard 风格�
 
 ![Kikite 移动端主页、专辑详情与播放队列](../images/mobile-shell.png)
 
-- **Android Auto 与 Apple CarPlay：** 专为驾驶场景设计的一目了然浏览界面，支持 **Now Playing**、**Quick Picks**、**Playlists**、**Offline Downloads** 与 **Library**，且 Android Auto 支持本地队列持久化与自动续播。
+- **Android Auto 与 Apple CarPlay：** 专为驾驶场景设计的一目了然浏览界面，支持实时 **接下来播放（Up Next）**、**流派（Genres）**、**电台（Radio）**、**播客（Podcasts）**、**Quick Picks**、**Playlists**、**Offline Downloads** 与 **Library**，且 Android Auto 支持本地队列持久化与自动续播。
 - **Android 正在播放桌面小组件：** 原生主屏幕小组件（`KikiteMediaWidgetProvider`），展示专辑封面、曲目信息及播放/暂停/上一曲/下一曲控制。
 - **Siri 语音播放（iOS）：** 原生集成 `INPlayMediaIntent`，可直接通过 Siri 语音播放曲库中的歌曲、专辑、艺术家或歌单。
 - **桌面端 IPC v1 与 `kikite-integrations`：** 统一的跨平台 HTTP/JSON + SSE（以及 Unix 套接字）IPC 服务，为 **Waybar、Polybar、Hyprland、KDE Plasma、Denial、SketchyBar、macOS MenuBar、Windows、OBS、`kikite-ctl` 与 Go SDK** 等官方集成提供支持——详见[桌面端 IPC 协议](./ipc.md)。

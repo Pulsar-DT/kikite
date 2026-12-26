@@ -4,6 +4,28 @@ All notable changes to Kikite are documented in this file. Release versions foll
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+### Added
+- **Native Android Software DSP (`KikiteDspAudioProcessor`), Limiter & Night Mode DRC:** Added a native software 10-band parametric EQ, mono downmix, and stereo balance processor on Android alongside a soft-knee true-peak limiter (`-0.5 dBFS`) and **Night Mode DRC** across both Android and the desktop `libmpv` filter chain.
+- **Fallback ReplayGain Pre-Amp for Untagged Tracks:** Added a configurable fallback ReplayGain pre-amp (default `-4.0 dB`) applied to tracks without ReplayGain tags so untagged music stays volume-matched with tagged albums.
+- **Album-Aware Smart Crossfade:** Automatically keeps transitions gapless between consecutive tracks of the same album while engaging crossfade across different albums, playlists, and shuffled queues.
+- **Throughput-Aware Adaptive Quality:** Automatically downgrades streaming quality during sustained low throughput and recovers smoothly with hysteresis once bandwidth stabilizes.
+- **Audiobook / Long-Form Engine & Enhanced Sleep Timer:** Added automatic position bookmarking and pause-duration-scaled smart-rewind for long-form audio/audiobooks, plus `+5m` / `+15m` quick extensions and an **End of Album** mode for the Sleep Timer.
+- **Queue Replacement Undo Ring Buffer:** Added a 5-snapshot undo ring buffer so accidental queue replacements or clears can be rolled back across multiple steps.
+- **Lifecycle-Aware Background Power Mode:** Automatically suspends visualizers and relaxes background timers when minimized or backgrounded while keeping audio uninterrupted, and caps the desktop visualizer to 60 Hz (`16 ms`).
+- **Dedicated Compact Desktop Mini-Player Surface:** Added a standalone compact mini-player window (~340×480 with an ultra-compact strip down to 300×180), always-on-top pin toggle, and integrated Up Next drawer.
+- **Desktop Drag-and-Drop to Queue & Sidebar Playlists:** Drag tracks and albums directly onto the docked Queue or sidebar playlists on desktop.
+- **Expanded Player Touch Gestures & Enhanced Seekbar:** Added artwork swipe-to-skip and double-tap `±10s` seek gestures, plus seekbar hover scrub previews, bookmark ticks, and A-B loop brackets.
+- **Unified Search with Offline Fallback:** Extended search across **Playlists** and **Genres** with seamless automatic fallback to the local offline library when disconnected.
+- **Resilient Downloads & "Keep Synced Offline":** Added exponential-backoff auto-retry, **Retry All Failed**, configurable download concurrency (`1×`–`6×`), **Verify & Repair**, and per-collection **"Keep Synced Offline"** two-way pruning with shared-track reference counting.
+- **Durable Offline Mutation Queue & Outbox UI:** Unified offline stars, ratings, playlist edits, and scrobbles into a persistent coalescing mutation queue with an inspectable **Outbox** UI.
+- **LAN mDNS Server Discovery & QR Login Import:** Automatically discovers OpenSubsonic/Onzoku servers on the local network via mDNS and supports importing server credentials via QR code on the connect screen.
+- **Auth-Expired Banner & SWR Reconnect Revalidation:** Displays an actionable banner when server credentials expire and automatically revalidates SWR caches on offline-to-online recovery.
+- **Overhauled Manage Uploads View:** Redesigned the Manage Uploads sheet to show live **Beets Tagging Queue** status alongside **Music Libraries** with one-click **Scan**, **Force Rescan**, and **Browse** actions.
+- **Expanded CarPlay & Android Auto Browsing:** Added live **"Up Next"** queue, **Genres**, **Internet Radio**, and **Podcasts** sections to both Apple CarPlay and Android Auto.
+- **Cross-Repo Onzoku Client Support:** Added `Authorization: Bearer` header authentication, real-time SSE user event streaming (`UserEventsClient`), **Sonic Mix**, **Acoustic Radio**, **Freeze Smart Playlist**, collaborative playlist roles (`viewer` / `editor`) with conflict-safe playlist patching, and ListenBrainz-compatible multi-target scrobbling.
+
 ## [0.0.75] - 2026-12-19
 
 ### Added

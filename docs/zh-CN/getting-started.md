@@ -17,8 +17,8 @@ Kikite 是一款跨平台音乐播放器，支持 **[Onzoku](https://github.com/
 | **Linux** | `.deb`、`.rpm`、`.pkg.tar.zst`、`.AppImage`、`.tar.gz`（`x64` 与 `arm64`），另支持 Flatpak、Nix Flake 与 Denial OS | **原生 Wayland + Vulkan + Impeller** 运行器（零 GTK、零 GLib、零 OpenGL、零 X11）、`media_kit`（`libmpv`）、`xdg-decoration` 实时 CSD/SSD 与透明标题栏、Wayland SNI 系统托盘、MPRIS2、XDG Portals、IPC v1、10 段 EQ/DSP、双卡座淡入淡出。 |
 | **Windows** | `-setup.exe` / 便携版 `.zip`（`x64`） | `media_kit` 音频引擎、Win32 DWM 无边框/原生与透明标题栏、系统托盘与迷你播放器、SMTC 封面/时间轴/进度拖动、IPC v1、Discord RPC、10 段 EQ/DSP、双卡座淡入淡出。 |
 | **macOS** | `.dmg` / `.zip`（Apple Silicon） | `media_kit` 音频引擎、无边框/原生与透明窗口样式、系统托盘与迷你播放器、IPC v1、Discord RPC、10 段 EQ/DSP、双卡座淡入淡出。 |
-| **Android** | `.apk`（`--split-per-abi`：`arm64` 与 `armv7`） | `just_audio` + `audio_service`、**Android TV / Google TV / Fire TV**（`LEANBACK_LAUNCHER` 与 10-Foot 方向键界面）、Android Auto（队列持久化与自动恢复）、桌面小组件、音量无关 FFT 可视化、10 段 EQ、Chromecast、本地文件夹（SAF）、折叠屏、Shizuku + PackageInstaller 应用内更新器。 |
-| **iOS** | `.ipa`（未签名） | `just_audio` + `audio_service`、Apple CarPlay、Siri（`INPlayMediaIntent`）、Chromecast、`MTAudioProcessingTap` FFT 可视化、本地文件夹（Documents 目录）。 |
+| **Android** | `.apk`（`--split-per-abi`：`arm64` 与 `armv7`） | `just_audio` + `audio_service`、**Android TV / Google TV / Fire TV**（`LEANBACK_LAUNCHER` 与 10-Foot 方向键界面）、Android Auto（实时 Up Next/流派/电台/播客与自动恢复）、桌面小组件、音量无关 FFT 可视化、**原生软件 10 段 EQ/单声道/平衡 `AudioProcessor`**、Chromecast、本地文件夹（SAF）、折叠屏、Shizuku + PackageInstaller 应用内更新器。 |
+| **iOS** | `.ipa`（未签名） | `just_audio` + `audio_service`、Apple CarPlay（实时 Up Next/流派/电台/播客）、Siri（`INPlayMediaIntent`）、Chromecast、`MTAudioProcessingTap` FFT 可视化、本地文件夹（Documents 目录）。 |
 | **Web** | `.tar.gz` 静态 SPA / Docker（`ghcr.io/pulsar-dt/kikite`） | `media_kit` HTML5 播放、Web Audio API 10 段 EQ/DSP 与音量无关 `AnalyserNode` 可视化、Web Media Session API，已开箱内置于 `ghcr.io/pulsar-dt/onzoku`。 |
 
 ---
@@ -84,11 +84,17 @@ Kikite 可直接读取设备上的本地目录，作为功能完备的**独立�
 
 ## 连接到服务器
 
-1. 启动 Kikite，在首次引导页（或**设置 → 服务器与账户**）填写服务器信息：
-   - **服务器地址（Server URL）：** 例如 `https://music.example.com` 或 `http://192.168.1.50:4533`
-   - **用户名与密码**（或 **Onzoku API Key**），凭证将通过平台原生的 `SecureCredentialStore` 安全存储。
-2. Kikite 会自动探测 **OpenSubsonic 扩展能力**（`formPost`、`songLyrics`、`songLyrics v2`、`sonicSimilarity`、`indexBasedQueue`、`playbackReport`、`transcodeOffset`），并自动识别 **Onzoku** 服务器。
-3. 连接至 **Onzoku** 后，Kikite 会自动解锁专属的 **[Onzoku 管理器（`/onzoku`）](./lyrics-metadata-and-uploads.md)** 工作区、共享/联邦同步听歌会话、扫码配对、多端偏好同步、服务端 Discord 状态展示、上传管理、Picard 风格 MusicBrainz 标签匹配、96 维声学分析与声学桥接（Acoustic Bridge）以及服务端管理控制。
+1. 启动 Kikite，在首次引导页（或**设置 → 服务器与账户**）通过以下任一方式添加服务器：
+   - **手动填写：** 输入**服务器地址（Server URL）**（例如 `https://music.example.com` 或 `http://192.168.1.50:4533`）以及**用户名与密码**（或 **Onzoku API Key**），凭证将通过平台原生的 `SecureCredentialStore` 安全存储，并在支持的接口上使用标准的 **`Authorization: Bearer`** 认证头。
+   - **局域网 mDNS 自动发现：** 在添加服务器界面自动发现同一局域网内广播的 Onzoku / OpenSubsonic 实例，点击即可自动填充地址，免去手动输入 IP 与端口。
+   - **扫码登录导入（QR Login Import）：** 直接扫描由其他已登录设备或 Onzoku 生成的登录二维码，一键导入服务器配置与认证信息。
+2. Kikite 会自动探测 **OpenSubsonic 扩展能力**（`formPost`、`songLyrics`、`songLyrics v2`、`sonicSimilarity`、`indexBasedQueue`、`playbackReport`、`transcodeOffset`），并自动识别 **Onzoku** 服务器，同时建立 **SSE 实时事件流**连接以即时同步曲库、歌单与服务端任务更新。
+3. 连接至 **Onzoku** 后，Kikite 会自动解锁专属的 **[Onzoku 管理器（`/onzoku`）](./lyrics-metadata-and-uploads.md)** 工作区、全面焕新的管理上传面板、共享/联邦同步听歌会话、扫码配对、多端偏好同步、服务端 Discord 状态展示、Picard 风格 MusicBrainz 标签匹配、96 维声学分析（Sonic Mix / Acoustic Radio / 声学桥接）、协作歌单与服务端管理控制。
+
+### 认证过期提示与断网重连自动刷新
+
+- **可操作的认证过期横幅（Auth-Expired Banner）：** 当服务器令牌、API Key 或密码失效（例如返回 `401` / 认证失败）时，应用顶部会显示清晰且**可直接操作**的提示横幅，点击即可快速重新登录或更新凭据，无需反复排查错误。
+- **断网重连 SWR 自动重新校验（Stale-While-Revalidate）：** 离线或弱网期间优先即时呈现本地缓存数据；网络恢复后，Kikite 会自动在后台执行 SWR 重新校验并刷新陈旧视图，同时重放[离线变更发件箱（Outbox）](./audio-visualizer-and-playback.md#离线下载高可靠同步与离线发件箱)中暂存的操作。
 
 ### 多服务器与本地模式切换
 
@@ -140,6 +146,8 @@ Kikite 内置专为 **Android TV、Google TV 与 Fire TV** 遥控器打造的 **
 - 可在**设置 → 外观 → 自定义窗口标题栏（无边框）**中切换无边框模式与系统原生窗口装饰。
 - 在 Linux Wayland 上，Kikite 支持 `xdg-decoration-unstable-v1` 实时 CSD/SSD 切换、帧同步 Vulkan 窗口缩放，以及不遮挡滚动条操作的窄边缘缩放热区。
 - **窗口透明与系统托盘：** 在**设置 → 外观**中开启**透明窗口**并调节**窗口不透明度**滑块（`20%`–`95%`），同时可开启**最小化到系统托盘**（Linux 上支持原生 Wayland SNI 托盘）。
+- **紧凑桌面迷你播放器（约 `340×480`）：** 一键切换为精巧的紧凑迷你播放器窗口（默认约 `340×480` 像素，支持置顶悬浮），在桌面角落清晰呈现专辑封面、进度条与核心播控按钮，随时可切回完整主窗口。
+- **桌面端拖拽到队列与侧边栏歌单：** 在桌面端浏览曲库时，可直接将任意曲目或专辑**拖拽**至右侧**停靠式播放队列**快速插播/入队，或直接拖放至左侧**侧边栏歌单**中完成添加。
 - **下滑收起迷你播放器：** 在底部迷你播放器上向下滑动即可静默收起并停止播放；当播放队列清空时，迷你播放器也会自动收起以释放屏幕空间。
 
 ### 自适应 4K / HiDPI `AppScale`

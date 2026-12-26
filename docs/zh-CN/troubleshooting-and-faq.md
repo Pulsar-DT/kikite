@@ -28,7 +28,17 @@ Kikite 会在原生平台（Android、iOS、macOS、Windows、Linux）上维护�
 - **清理服务端转码缓存（Onzoku 管理员）：** 前往 **Settings → Server & Account → Server admin → Transcoding** 查看转码缓存文件数量与磁盘占用，并点击 **Clear Cache**（`/rest/onzoku/transcodeClear`）。
 - **清理已缓存歌词：** 可在 **Onzoku Manager（`/onzoku`）→ Lyrics & Sync** 中执行，或通过 **Clear Metadata / UI Cache** 一并清理。
 
-> **离线听歌记录（Offline Scrobbles）：** 如果你在离线或服务器短暂中断期间收听音乐，Kikite 会将记录暂存在 SQLite（`PendingScrobbles`）中，并在网络恢复后自动补交。
+> **离线听歌记录与离线变更发件箱（Outbox）：** 如果你在离线或服务器短暂中断期间收听音乐、收藏曲目、评分或编辑歌单，Kikite 会将播放记录暂存在 SQLite（`PendingScrobbles`）中，并将收藏/歌单等变更写入**持久化合并式离线发件箱（Outbox）**自动去重，网络恢复后自动重放并触发 **SWR 自动重新校验**刷新界面。
+
+### 离线下载失败、中断或文件损坏怎么办？
+- Kikite 的下载队列内置**指数退避自动重试**；若网络长时间中断导致部分任务失败，可在下载管理界面一键点击 **重试全部失败项（Retry All Failed）**，并在 **Settings → Offline & Downloads** 中按需调整**并发下载数**。
+- 如怀疑本地离线文件缺失或损坏，请运行 **校验与修复（Verify & Repair）**，Kikite 会检查全部已下载文件的完整性并自动重新下载异常项。
+- 若启用了**「保持离线同步（Keep Synced Offline）」**，从歌单移除的曲目会在双向同步时自动清理以释放空间。
+
+### 顶部出现认证过期横幅，或局域网内找不到服务器？
+- **认证过期横幅：** 若服务器 API Key、Bearer 令牌或密码失效，直接点击顶部**可操作的认证过期横幅**即可快速重新认证，无需删除现有服务器或缓存。
+- **局域网 mDNS 自动发现与扫码登录：** 请确保设备与服务器处于同一局域网且路由器未隔离 mDNS/组播流量；若跨网段访问，可直接在添加服务器页面使用**扫码登录导入（QR Login Import）**快速完成配置。
+- **多目标 Scrobbling 说明：** Kikite 与 Onzoku 支持向多个兼容 **ListenBrainz** 协议的目标（如 ListenBrainz、Maloja 等）同步播放记录，不支持 Last.fm。
 
 ---
 

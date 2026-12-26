@@ -120,7 +120,12 @@
 
 <p align="center">
   <img src="docs/images/eq-dsp.png" alt="Kikite 10 段均衡器、发烧级 DSP 与双卡座淡入淡出" width="100%" />
-  <sub><strong>10 段均衡器、发烧级 DSP 与双卡座淡入淡出</strong> · 前级增益、自定义预设、单声道混音、立体声平衡、跳过静音、音高偏移、独占模式、A-B 循环以及等功率双卡座重叠淡入淡出。</sub>
+  <sub><strong>10 段均衡器、发烧级 DSP 与双卡座淡入淡出</strong> · 前级增益、自定义预设、单声道混音、立体声平衡、跳过静音、音高偏移、独占模式、A-B 循环、软拐点真峰值限幅器、夜间模式 DRC 以及专辑感知双卡座重叠淡入淡出。</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/desktop-mini-player.png" alt="Kikite 桌面紧凑迷你播放器（竖屏画中画与超紧凑横条模式）" width="100%" />
+  <sub><strong>桌面紧凑迷你播放器</strong> · 专属 ~340×480 竖屏画中画窗口与 320×180 超紧凑横条模式，支持置顶图钉、封面氛围模糊背景、可拖动进度条以及可展开的「接下来播放」队列抽屉。</sub>
 </p>
 
 <details>
@@ -154,11 +159,13 @@
 - **Linux 原生 Wayland + Vulkan + Impeller 与全套打包体系** — 自研独立 Linux 运行器，**零 GTK、零 GLib、零 OpenGL、零 X11**，支持帧同步 Vulkan 窗口缩放、Wayland SNI 系统托盘、XDG Portals，并提供 `.deb`、`.rpm`、`.pkg.tar.zst`（Arch）、`.AppImage`、`.tar.gz`、Flatpak、Nix Flake 与 Denial OS 安装包。（[指南 →](docs/zh-CN/getting-started.md#linux-原生-wayland--vulkan--impeller-与打包)）
 - **独立本地文件夹模式** — 无需配置任何服务器即可完全离线使用 Kikite：纯 Dart 增量标签扫描器（20+ 格式）、ReplayGain、文件夹与内嵌封面、M3U/M3U8 导入导出以及旁挂 `.lrc` / `.lyricsfile.yaml` 歌词编辑。（[指南 →](docs/zh-CN/getting-started.md#本地文件夹模式离线无需服务器)）
 - **跨平台桌面 IPC v1 与集成生态** — 统一的本地 HTTP/JSON + SSE（Linux/macOS 另支持 Unix 套接字）桥接协议，附带发现文件、`/search`、`/cover`、`/lyrics` 与播放控制接口。现成插件托管于 **[`kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md)**，涵盖 **Waybar、Polybar、Hyprland、KDE Plasma、Denial、SketchyBar、macOS MenuBar、Windows、OBS、`kikite-ctl` 与 Go SDK**。（[协议 →](docs/zh-CN/ipc.md)）
-- **10 段 EQ、发烧级 DSP、极速起播与音量无关频谱可视化** — 带前级增益与自定义预设的 10 段均衡器（桌面端、Android、Web）、跳过静音、单声道混音、立体声平衡、音高偏移、独占模式、A-B 循环、双卡座重叠淡入淡出、极速起播与队列切换、500 MiB 完整性校验音频/封面缓存，以及**全平台 7 种风格的音量无关实时 FFT 可视化**（Android、iOS、macOS、Linux、Windows、Web）。（[指南 →](docs/zh-CN/audio-visualizer-and-playback.md)）
+- **10 段 EQ、发烧级 DSP、智能播放与音量无关频谱可视化** — 带前级增益与自定义预设的 10 段均衡器（桌面端、**Android 原生软件 10 段 EQ/单声道/立体声平衡 `AudioProcessor`**、Web）、**软拐点真峰值限幅器与夜间模式 DRC**、ReplayGain **无标签曲目回退前级增益**、**专辑感知智能双卡座淡入淡出**、**吞吐量感知自适应音质（迟滞防抖）**、跳过静音、音高偏移、独占模式、A-B 循环、**有声书/长音频自动书签与智能回退**、扩展睡眠定时器（`+5m`/`+15m`/当前专辑结束）、**队列替换撤销缓冲区**、**生命周期感知后台省电模式（可视化 60 Hz 上限）**、500 MiB 完整性校验音频/封面缓存，以及**全平台 7 种风格的音量无关实时 FFT 可视化**。（[指南 →](docs/zh-CN/audio-visualizer-and-playback.md)）
+- **紧凑桌面迷你播放器、手势交互与高可靠离线体验** — 约 `340×480` 的**紧凑桌面迷你播放器窗口**、**桌面端拖拽**曲目/专辑至停靠式队列与侧边栏歌单、展开播放器**封面手势**（滑动切歌、双击 `±10s`）与**进度条悬停预览 / 书签刻度 / A-B 循环括号**；支持**跨歌单与流派的统一搜索及无缝离线回退**、弹性离线下载（指数退避重试、一键重试全部失败项、并发控制、校验与修复）与**「保持离线同步」双向自动清理**，以及**持久化合并式离线变更队列与发件箱（Outbox）**。（[布局 →](docs/zh-CN/player-layouts-and-editor.md) · [音频与离线 →](docs/zh-CN/audio-visualizer-and-playback.md)）
+- **局域网发现、无缝重连与跨仓库客户端生态** — 支持**局域网 mDNS 自动发现**与**扫码登录导入**、可操作的**认证过期横幅**与断网重连 **SWR 自动刷新**；内置 `Authorization: Bearer` 认证头与 **SSE 实时事件流**、**Sonic Mix**、**Acoustic Radio**、**固化智能歌单**、**协作歌单角色权限**、**冲突安全歌单增量补丁**，以及**兼容 ListenBrainz 协议的多目标 Scrobbling**（不含 Last.fm）。（[快速上手 →](docs/zh-CN/getting-started.md) · [元数据与曲库 →](docs/zh-CN/lyrics-metadata-and-uploads.md)）
 - **高精度同步听歌与 Discord RPC** — 支持共享、联邦与免配置临时访客会话，具备 NTP/RTT 协同起播、**PLL 微同步**、**循环同步**、快速**「在此设备收听」**无缝接力、二维码分享，以及客户端和服务端双模式 Discord RPC。（[指南 →](docs/zh-CN/listen-along-and-discord-rpc.md)）
 - **Picard 风格 MusicBrainz 标签器与多格式歌词编辑器** — 可视化候选匹配与逐曲差异预览、搜索/MBID 查询、浏览器 `[Tagger]` `tport` 回环监听、纯 POST 的 MusicBrainz 发行版（`/release/add`）与独立录音（`/recording/create`）投稿，以及**一键 MetaBrainz OAuth2（PKCE）**登录；同时内置会话安全的歌词编辑器，支持拖拽导入/导出多种格式（`.lrc`、`.elrc`、`.srt`、`.vtt`、`.ttml`、`.ass`、`.txt`）与 **LRCLIB 直接发布**。（[指南 →](docs/zh-CN/lyrics-metadata-and-uploads.md)）
 - **模块化播放器布局引擎 v2 与 10 套主题** — 23 个可自由组合的原子模块、10 套预设、竖屏/横屏独立配置、本地草稿与撤销/重做、剪贴板布局分享、**Material You AMOLED**、**Material Color Utilities（Celebi/Score/HCT）**封面取色、桌面窗口透明与不透明度滑块、无边框设置/管理器标题栏，以及下滑收起迷你播放器。（[布局 →](docs/zh-CN/player-layouts-and-editor.md) · [主题 →](docs/zh-CN/themes-and-customization.md)）
-- **Android TV 10-Foot 模式、Onzoku 管理器与车载生态** — 支持方向键操控的 Leanback 电视界面，内置氛围卡拉 OK 屏保、OLED 像素位移与扫码配对；统一的 **Onzoku 管理器（`/onzoku`）**；流派/年代/文件夹浏览、声学桥接（Acoustic Bridge）、智能播放列表、折叠屏、Chromecast、Android Auto、CarPlay 与 Siri。（[指南 →](docs/zh-CN/getting-started.md#android-tv--google-tv--fire-tv-与-10-foot-电视模式)）
+- **Android TV 10-Foot 模式、焕新上传管理与车载生态** — 支持方向键操控的 Leanback 电视界面，内置氛围卡拉 OK 屏保、OLED 像素位移与扫码配对；统一的 **Onzoku 管理器（`/onzoku`）**与全面焕新的**管理上传面板**（**Beets 标签队列**与**音乐曲库管理**）；流派/年代/文件夹浏览、声学桥接（Acoustic Bridge）、智能播放列表、折叠屏、Chromecast、Siri，以及支持实时 **Up Next / 流派 / 电台 / 播客**的 **Apple CarPlay 与 Android Auto**。（[指南 →](docs/zh-CN/getting-started.md#android-tv--google-tv--fire-tv-与-10-foot-电视模式)）
 
 ---
 
@@ -168,11 +175,11 @@
 
 | 指南 | 内容概览 |
 |---|---|
-| **[快速上手](docs/zh-CN/getting-started.md)** | 支持平台、Linux Wayland+Vulkan 安装包、本地文件夹模式、Android TV 10-Foot 模式与扫码配对、访客同步听歌、快捷键 |
-| **[播放器布局与可视化编辑器](docs/zh-CN/player-layouts-and-editor.md)** | 23 个原子模块、10 套预设、`_Lyrics`/`_Queue` 子布局、网格密度、撤销/重做与剪贴板分享 |
-| **[音频可视化与播放引擎](docs/zh-CN/audio-visualizer-and-playback.md)** | 全平台音量无关 7 风格 FFT 可视化、10 段 EQ 与 DSP、双卡座淡入淡出、极速起播与多层缓存 |
+| **[快速上手](docs/zh-CN/getting-started.md)** | 支持平台、Linux Wayland+Vulkan 安装包、本地文件夹模式、mDNS 局域网发现与扫码登录、紧凑桌面迷你播放器（~340×480）与拖拽、Android TV 10-Foot 模式、快捷键 |
+| **[播放器布局与可视化编辑器](docs/zh-CN/player-layouts-and-editor.md)** | 23 个原子模块、10 套预设、`_Lyrics`/`_Queue` 子布局、展开播放器封面手势与进度条悬停/书签/A-B 括号、网格密度、撤销/重做与剪贴板分享 |
+| **[音频可视化与播放引擎](docs/zh-CN/audio-visualizer-and-playback.md)** | 全平台音量无关 FFT（后台 60 Hz 省电上限）、Android 软件 10 段 `AudioProcessor`、真峰值限幅器/夜间 DRC、专辑感知淡入淡出、自适应音质、有声书书签、高可靠离线下载与发件箱 |
 | **[同步听歌与 Discord RPC](docs/zh-CN/listen-along-and-discord-rpc.md)** | 共享/联邦/访客会话、协同起播、PLL 微同步、循环同步、快速「在此设备收听」、二维码与 Discord RPC |
-| **[歌词、元数据与上传](docs/zh-CN/lyrics-metadata-and-uploads.md)** | 多格式歌词编辑器与 LRCLIB 发布、Picard 风格 MusicBrainz 标签器（`tport`、投稿、OAuth2）、Onzoku 管理器、流派/年代/文件夹 |
+| **[歌词、元数据与上传](docs/zh-CN/lyrics-metadata-and-uploads.md)** | 多格式歌词编辑器与 LRCLIB、Picard 风格标签器、焕新管理上传面板（Beets 队列与曲库）、统一搜索、Sonic Mix/Radio、协作与固化歌单、ListenBrainz 多目标 Scrobbling、CarPlay/Android Auto |
 | **[主题与界面自定义](docs/zh-CN/themes-and-customization.md)** | 10 套主题（含 `Material You AMOLED`）、Celebi/Score/HCT 封面取色、自动浅色/深色、`matugen`、窗口透明与无边框窗口 |
 | **[桌面 IPC 协议（v1）](docs/zh-CN/ipc.md)** | 跨平台 HTTP/JSON + SSE（+ Unix 套接字）IPC、`/search`、`/cover`、`/lyrics`、`/control`、发现文件与 [`kikite-integrations`](https://github.com/Pulsar-DT/kikite-integrations/blob/main/README.zh-CN.md) |
 | **[故障排查与常见问题](docs/zh-CN/troubleshooting-and-faq.md)** | 流媒体/转码、清理缓存、Linux Wayland/Vulkan 依赖、本地文件夹、MusicBrainz `tport`、IPC 与诊断信息 |

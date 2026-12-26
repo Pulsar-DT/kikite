@@ -64,7 +64,7 @@ Every modular layout is composed from **23 rearrangeable modules** organized int
 8. **`clock` (Ambient Clock)** — Live clock with 12h/24h toggle (`clock24h`) and optional date display (`clockShowDate`).
 
 ### Controls
-9. **`seekbar` (Seekbar)** — 4 visual styles (`slider`, `thick_pill`, `waveform`, `minimal_line`), timestamp positioning (`below`, `inline`, `above`, `hidden`), and elapsed vs. remaining time toggle.
+9. **`seekbar` (Seekbar)** — 4 visual styles (`slider`, `thick_pill`, `waveform`, `minimal_line`), timestamp positioning (`below`, `inline`, `above`, `hidden`), elapsed vs. remaining time toggle, **desktop hover scrub preview** (showing exact hovered timestamp before clicking), **audiobook/long-form bookmark ticks**, and **A-B loop brackets** when A-B looping is active.
 10. **`playbackButtons` (Playback Buttons)** — Configurable button sets (`play_only`, `prev_play_next`, `full_5`, `with_skip15`), play button styles (`filled_circle`, `white_circle`, `squircle`, `plain_icon`, `outlined`), spacing (`spread`, `clustered`), and button scale (`0.7×`–`1.5×`).
 11. **`volumeSlider` (Volume Slider)** — Horizontal or vertical orientation, styles (`slider`, `thick_pill`, `compact`), and optional mute/volume icons.
 12. **`transport` (Now Playing & Transport)** — All-in-one compact transport module with optional scrubber, volume, and shuffle/repeat overrides.
@@ -147,6 +147,15 @@ When editing a layout directly in the Visual Layout Editor:
 | `Shift+Arrow Keys` | Resize selected tile by 1 grid step |
 | `Delete` / `Backspace` | Delete selected tile |
 | `Escape` | Exit live preview or deselect active tile |
+
+---
+
+## Expanded Player Gestures, Desktop Mini-Player & Drag-and-Drop
+
+- **Expanded Player Artwork Touch Gestures:** Swipe left/right across the expanded player artwork to skip to the next or previous track, and double-tap the left or right half of the artwork to seek **`-10s` / `+10s`** instantly.
+- **Seekbar Hover Preview, Bookmark Ticks & A-B Loop Brackets:** Hover over the seekbar on desktop to preview the target timestamp before seeking; active long-form bookmarks appear as tick marks along the bar, and active A-B loops highlight the repeated phrase with visible A-B brackets.
+- **Dedicated Compact Desktop Mini-Player Surface:** Switch into a standalone compact desktop mini-player window (**~340×480**, resizing cleanly down to an **ultra-compact strip at 300×180**) featuring an **always-on-top pin** toggle, full transport controls, and a slide-out **Up Next** drawer.
+- **Desktop Drag-and-Drop:** Drag tracks and albums directly from library lists, album pages, or search results onto the **docked Queue** or **sidebar playlists** to enqueue or add them without opening context menus.
 
 ---
 

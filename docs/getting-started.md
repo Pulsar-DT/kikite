@@ -82,11 +82,17 @@ Kikite works as a full-featured **standalone offline music player** straight fro
 
 ## Connecting to a Server
 
-1. Launch Kikite and enter your server details on onboarding (or in **Settings → Server & Account**):
-   - **Server URL:** e.g., `https://music.example.com` or `http://192.168.1.50:4533`
-   - **Username & Password** (or an **Onzoku API Key**), stored using platform-native `SecureCredentialStore`.
+1. Launch Kikite and connect on onboarding (or in **Settings → Server & Account**):
+   - **LAN mDNS Server Auto-Discovery:** Kikite automatically scans your local network via mDNS and lists discovered OpenSubsonic/Onzoku servers right on the connect screen so you can pick your server in one tap without typing IP addresses.
+   - **QR Login Import:** Scan or import a QR login payload on the server connect screen to pre-fill server URL and credentials instantly.
+   - **Manual Entry:** Enter your **Server URL** (e.g., `https://music.example.com` or `http://192.168.1.50:4533`) and **Username & Password** (or an **Onzoku API Key**), stored using platform-native `SecureCredentialStore`. Onzoku connections authenticate cleanly using `Authorization: Bearer` headers.
 2. Kikite automatically probes **OpenSubsonic extensions** (`formPost`, `songLyrics`, `songLyrics v2`, `sonicSimilarity`, `indexBasedQueue`, `playbackReport`, `transcodeOffset`) and detects **Onzoku** servers automatically.
-3. On **Onzoku**, Kikite unlocks the dedicated **[Onzoku Manager (`/onzoku`)](./lyrics-metadata-and-uploads.md#onzoku-manager-onzoku-uploads--server-admin)** workspace, Shared/Federated Listen-Along sessions, QR pairing, synced per-user preferences, Server-Side Discord Presence, uploads, Picard-style MusicBrainz tagging, 96-dim Sonic Analysis & Acoustic Bridge, and Server Admin controls.
+3. On **Onzoku**, Kikite unlocks the dedicated **[Onzoku Manager (`/onzoku`)](./lyrics-metadata-and-uploads.md#onzoku-manager-onzoku-uploads--server-admin)** workspace, real-time **SSE user events (`UserEventsClient`)**, Shared/Federated Listen-Along sessions, QR pairing, synced per-user preferences, Server-Side Discord Presence, uploads, Picard-style MusicBrainz tagging, 96-dim Sonic Analysis / Sonic Mix / Acoustic Radio / Acoustic Bridge, collaborative playlists, and Server Admin controls.
+
+### Auth-Expired Banner & Automatic Reconnect Revalidation
+
+- **Actionable Auth-Expired Banner:** If a saved token, API key, or password expires or is revoked, Kikite surfaces a clear, actionable **auth-expired banner** with a one-tap re-authenticate prompt instead of failing silently.
+- **Automatic SWR Cache Revalidation & Offline Mutation Outbox:** When connectivity transitions from offline back to online, Kikite automatically revalidates stale-while-revalidate (SWR) caches and flushes your durable **Offline Mutation Queue** (stars, ratings, playlist edits, and scrobbles — inspectable in the **Outbox** UI).
 
 ### Multi-Server & Local Switching
 
@@ -137,8 +143,10 @@ On **Linux, macOS, and Windows**, Kikite provides a flush, Fitts'-law custom fra
 
 - Toggle between custom frameless and native OS decorations in **Settings → Appearance → Custom window titlebar (frameless)**.
 - On Linux Wayland, Kikite supports live `xdg-decoration-unstable-v1` CSD/SSD toggling, frame-paced Vulkan resizing, and a narrow edge resize border that keeps scrollbars easy to grab.
-- **Window Transparency & System Tray:** Enable **Transparent window** with an adjustable **Window opacity** slider (`20%`–`95%`) and **Minimize to system tray** (with native Wayland SNI tray support on Linux) in **Settings → Appearance**.
-- **Swipe-Down Collapsible Mini-Player:** Swipe down on the bottom mini-player to dismiss/collapse playback silently, and when the queue empties, the mini-player collapses automatically to reclaim screen space.
+- **Window Transparency & System Tray:** Enable **Transparent window** with an adjustable **Window opacity** slider (`20%`–`95%`) and **Minimize to system tray** (with native Wayland SNI tray support on Linux) in **Settings → Appearance**. When minimized or backgrounded, Kikite's lifecycle-aware **background power mode** suspends visualizers and relaxes timers while keeping audio playing smoothly.
+- **Compact Desktop Mini-Player Surface:** Pop out into a dedicated compact desktop mini-player (**~340×480**, or shrink down to an **ultra-compact 300×180 strip**) with an **always-on-top pin** toggle and an integrated **Up Next** drawer.
+- **Desktop Drag-and-Drop:** Drag tracks and albums directly from library views or search onto the **docked Queue** or **sidebar playlists** to queue or file tracks quickly.
+- **Swipe-Down Collapsible Mini-Player (Mobile):** Swipe down on the bottom mini-player to dismiss/collapse playback silently, and when the queue empties, the mini-player collapses automatically to reclaim screen space.
 
 ### Responsive 4K / HiDPI `AppScale`
 
