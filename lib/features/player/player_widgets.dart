@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -48,6 +49,35 @@ String trackCoverId(Track track) => track.coverArt.isNotEmpty
 
 /// Formats a [Duration] into `m:ss` (or `h:mm:ss` when >= 1 hour).
 String formatPlayerDuration(Duration d) => formatDuration(d);
+
+/// Formats a [Duration] for seekbar hover scrub previews as `MM:SS`
+/// (or `H:MM:SS` when >= 1 hour).
+String formatSeekPreviewDuration(Duration d) {
+  final totalSeconds = d.isNegative ? 0 : d.inSeconds;
+  final hours = totalSeconds ~/ 3600;
+  final minutes = (totalSeconds % 3600) ~/ 60;
+  final seconds = totalSeconds % 60;
+  final minStr = minutes.toString().padLeft(2, '0');
+  final secStr = seconds.toString().padLeft(2, '0');
+  if (hours > 0) {
+    return '$hours:$minStr:$secStr';
+  }
+  return '$minStr:$secStr';
+}
+
+/// Fetches the active server's bookmarks for rendering subtle tick markers on
+/// player seekbars. Overridable in tests.
+final playerBookmarksProvider = FutureProvider<List<Bookmark>>((ref) async {
+  final server = ref.watch(activeServerProvider);
+  if (server == null || server.isLocal) return const [];
+  final client = ref.watch(subsonicClientProvider);
+  if (client == null) return const [];
+  try {
+    return await client.getBookmarks();
+  } catch (_) {
+    return const [];
+  }
+});
 
 /// Localized tooltip/label for [RepeatMode].
 String localizedRepeatLabel(BuildContext context, RepeatMode mode) =>
@@ -1079,6 +1109,21 @@ class _MiniBarSeekRowState extends ConsumerState<_MiniBarSeekRow> {
     final pos = ref.watch(playbackProvider.select((s) => s.position));
     final dur = ref.watch(playbackProvider.select((s) => s.duration));
     final buffer = ref.watch(playbackProvider.select((s) => s.buffer));
+    final (abLoopStart, abLoopEnd) = ref.watch(
+      playbackProvider.select((s) => (s.abLoopStart, s.abLoopEnd)),
+    );
+    final trackId = widget.track?.id;
+    final bookmarks = ref.watch(
+      playerBookmarksProvider.select((async) {
+        final list = async.asData?.value;
+        if (list == null || list.isEmpty || trackId == null) {
+          return const <Bookmark>[];
+        }
+        return list
+            .where((b) => b.entry.id == trackId && b.position >= 0)
+            .toList(growable: false);
+      }),
+    );
     final ctrl = ref.read(playbackControllerProvider);
 
     final durSecs = dur.inSeconds > 0
@@ -1110,35 +1155,35 @@ class _MiniBarSeekRowState extends ConsumerState<_MiniBarSeekRow> {
             ),
           ),
           Expanded(
-            child: SliderTheme(
-              data: _compactSliderTheme(
+            child: PlayerSeekBar(
+              valueSeconds: durSecs > 0 ? posSecs : 0,
+              bufferedSeconds: durSecs > 0 && bufSecs > posSecs ? bufSecs : null,
+              durationSeconds: durSecs,
+              accentColor: c.accent,
+              sliderTheme: _compactSliderTheme(
                 context,
                 touchFriendly: isTouchTarget,
                 scale: s,
               ),
-              child: Semantics(
-                label: context.l10n.plrPlaybackPosition,
-                child: Slider(
-                  value: durSecs > 0 ? posSecs : 0,
-                  secondaryTrackValue:
-                      durSecs > 0 && bufSecs > posSecs ? bufSecs : null,
-                  max: maxSecs,
-                  semanticFormatterCallback: (v) => formatDuration(
-                    Duration(milliseconds: (v * 1000).round()),
-                  ),
-                  onChanged: widget.track != null && durSecs > 0
-                      ? (v) => setState(() => _dragSeconds = v)
-                      : null,
-                  onChangeEnd: widget.track != null && durSecs > 0
-                      ? (v) async {
-                          setState(() => _dragSeconds = null);
-                          await ctrl.seek(
-                            Duration(milliseconds: (v * 1000).round()),
-                          );
-                        }
-                      : null,
-                ),
-              ),
+              horizontalInset: isTouchTarget ? 12.0 : 8.0,
+              compact: true,
+              abLoopStart: abLoopStart,
+              abLoopEnd: abLoopEnd,
+              bookmarks: bookmarks,
+              onChanged: widget.track != null && durSecs > 0
+                  ? (v) => setState(() => _dragSeconds = v)
+                  : null,
+              onChangeEnd: widget.track != null && durSecs > 0
+                  ? (v) async {
+                      setState(() => _dragSeconds = null);
+                      await ctrl.seek(
+                        Duration(milliseconds: (v * 1000).round()),
+                      );
+                    }
+                  : null,
+              onSeekTo: widget.track != null && durSecs > 0
+                  ? (d) => unawaited(ctrl.seek(d))
+                  : null,
             ),
           ),
           ConstrainedBox(
@@ -1149,6 +1194,768 @@ class _MiniBarSeekRowState extends ConsumerState<_MiniBarSeekRow> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Interactive player seekbar with desktop/pointer hover scrub preview (`MM:SS`),
+/// subtle bookmark tick markers, and A-B loop range brackets/highlight.
+class PlayerSeekBar extends StatefulWidget {
+  const PlayerSeekBar({
+    super.key,
+    required this.valueSeconds,
+    required this.durationSeconds,
+    required this.accentColor,
+    required this.sliderTheme,
+    this.bufferedSeconds,
+    this.horizontalInset = 0.0,
+    this.compact = false,
+    this.abLoopStart,
+    this.abLoopEnd,
+    this.bookmarks = const [],
+    this.onChangeStart,
+    this.onChanged,
+    this.onChangeEnd,
+    this.onSeekTo,
+  });
+
+  final double valueSeconds;
+  final double? bufferedSeconds;
+  final double durationSeconds;
+  final Color accentColor;
+  final SliderThemeData sliderTheme;
+  final double horizontalInset;
+  final bool compact;
+  final Duration? abLoopStart;
+  final Duration? abLoopEnd;
+  final List<Bookmark> bookmarks;
+  final ValueChanged<double>? onChangeStart;
+  final ValueChanged<double>? onChanged;
+  final ValueChanged<double>? onChangeEnd;
+  final ValueChanged<Duration>? onSeekTo;
+
+  @override
+  State<PlayerSeekBar> createState() => _PlayerSeekBarState();
+}
+
+class _PlayerSeekBarState extends State<PlayerSeekBar> {
+  final LayerLink _layerLink = LayerLink();
+  final OverlayPortalController _tooltipController = OverlayPortalController();
+
+  double? _hoverFraction;
+  double _lastWidth = 0;
+
+  void _updateHover(PointerHoverEvent event) {
+    if (widget.durationSeconds <= 0 || _lastWidth <= 0) {
+      _clearHover();
+      return;
+    }
+    final trackLeft = widget.horizontalInset;
+    final trackWidth = math.max(1.0, _lastWidth - widget.horizontalInset * 2);
+    final frac = ((event.localPosition.dx - trackLeft) / trackWidth).clamp(
+      0.0,
+      1.0,
+    );
+    if (!_tooltipController.isShowing) {
+      _tooltipController.show();
+    }
+    if (_hoverFraction != frac) {
+      setState(() => _hoverFraction = frac);
+    }
+  }
+
+  void _clearHover() {
+    if (_tooltipController.isShowing) {
+      _tooltipController.hide();
+    }
+    if (_hoverFraction != null) {
+      setState(() => _hoverFraction = null);
+    }
+  }
+
+  Bookmark? _nearestBookmark(double frac) {
+    if (widget.bookmarks.isEmpty || widget.durationSeconds <= 0) return null;
+    final totalMs = widget.durationSeconds * 1000.0;
+    Bookmark? best;
+    double bestDist = 0.025; // ~2.5% of track width snap radius
+    for (final b in widget.bookmarks) {
+      final bFrac = (b.position / totalMs).clamp(0.0, 1.0);
+      final dist = (bFrac - frac).abs();
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final durSecs = widget.durationSeconds;
+    final maxSecs = durSecs > 0 ? durSecs : 1.0;
+    final totalMs = durSecs * 1000.0;
+    final accent = widget.accentColor;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 0.0;
+        _lastWidth = width;
+        final inset = widget.horizontalInset;
+        final trackWidth = math.max(1.0, width - inset * 2);
+        final trackHeight = widget.sliderTheme.trackHeight ?? 4.0;
+
+        final abStart = widget.abLoopStart;
+        final abEnd = widget.abLoopEnd;
+        final hasAbStart = abStart != null && durSecs > 0;
+        final hasAbRange = hasAbStart && abEnd != null && abEnd > abStart;
+        final startFrac = hasAbStart
+            ? (abStart.inMilliseconds / totalMs).clamp(0.0, 1.0)
+            : 0.0;
+        final endFrac = hasAbRange
+            ? (abEnd.inMilliseconds / totalMs).clamp(0.0, 1.0)
+            : 0.0;
+
+        return CompositedTransformTarget(
+          link: _layerLink,
+          child: OverlayPortal(
+            controller: _tooltipController,
+            overlayChildBuilder: (overlayCtx) {
+              final frac = _hoverFraction;
+              if (frac == null || durSecs <= 0 || width <= 0) {
+                return const SizedBox.shrink();
+              }
+              final hoverDur = Duration(
+                milliseconds: (frac * totalMs).round(),
+              );
+              final label = formatSeekPreviewDuration(hoverDur);
+              final nearBookmark = _nearestBookmark(frac);
+              final anchorX = (inset + frac * trackWidth)
+                  .clamp(24.0, math.max(24.0, width - 24.0))
+                  .toDouble();
+              return CompositedTransformFollower(
+                link: _layerLink,
+                showWhenUnlinked: false,
+                targetAnchor: Alignment.topLeft,
+                followerAnchor: Alignment.bottomCenter,
+                offset: Offset(anchorX, -6),
+                child: IgnorePointer(
+                  child: Material(
+                    key: const Key('seekbar-hover-tooltip'),
+                    color: c.elevated.withValues(alpha: 0.96),
+                    elevation: 6,
+                    shadowColor: Colors.black.withValues(alpha: 0.45),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      side: BorderSide(
+                        color: accent.withValues(alpha: 0.45),
+                        width: 1,
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (nearBookmark != null) ...[
+                            Icon(
+                              LucideIcons.bookmark,
+                              size: 11,
+                              color: accent,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: c.text,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          if (nearBookmark != null &&
+                              nearBookmark.comment.trim().isNotEmpty) ...[
+                            const SizedBox(width: 5),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 120),
+                              child: Text(
+                                nearBookmark.comment.trim(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: c.dim,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+            child: MouseRegion(
+              cursor: durSecs > 0
+                  ? SystemMouseCursors.click
+                  : SystemMouseCursors.basic,
+              onHover: _updateHover,
+              onExit: (_) => _clearHover(),
+              child: Stack(
+                alignment: Alignment.center,
+                clipBehavior: Clip.none,
+                children: [
+                  // A-B loop highlighted range band behind the thumb.
+                  if (hasAbRange && width > 0)
+                    Positioned(
+                      left: inset + startFrac * trackWidth,
+                      width: math.max(
+                        2.0,
+                        (endFrac - startFrac) * trackWidth,
+                      ),
+                      child: IgnorePointer(
+                        child: Container(
+                          key: const Key('seekbar-ab-loop-range'),
+                          height: trackHeight + 4,
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.30),
+                            borderRadius: BorderRadius.circular(trackHeight),
+                            border: Border.symmetric(
+                              horizontal: BorderSide(
+                                color: accent.withValues(alpha: 0.65),
+                                width: 0.75,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  // Base interactive slider.
+                  SliderTheme(
+                    data: widget.sliderTheme,
+                    child: Semantics(
+                      label: context.l10n.plrPlaybackPosition,
+                      child: Slider(
+                        padding: EdgeInsets.symmetric(horizontal: inset),
+                        value: durSecs > 0
+                            ? widget.valueSeconds.clamp(0.0, maxSecs)
+                            : 0,
+                        secondaryTrackValue: widget.bufferedSeconds,
+                        max: maxSecs,
+                        semanticFormatterCallback: (v) => formatDuration(
+                          Duration(milliseconds: (v * 1000).round()),
+                        ),
+                        onChangeStart: widget.onChangeStart,
+                        onChanged: widget.onChanged,
+                        onChangeEnd: widget.onChangeEnd,
+                      ),
+                    ),
+                  ),
+                  // Subtle bookmark tick markers along the track.
+                  if (durSecs > 0 && width > 0 && widget.bookmarks.isNotEmpty)
+                    for (final b in widget.bookmarks)
+                      _buildBookmarkTick(
+                        bookmark: b,
+                        x: inset +
+                            (b.position / totalMs).clamp(0.0, 1.0) * trackWidth,
+                        accent: accent,
+                        textColor: c.text,
+                      ),
+                  // A-B loop start bracket `[`
+                  if (hasAbStart && width > 0)
+                    Positioned(
+                      left: (inset + startFrac * trackWidth - 5).clamp(
+                        0.0,
+                        math.max(0.0, width - 10),
+                      ),
+                      child: IgnorePointer(
+                        child: _AbLoopBracketMarker(
+                          key: const Key('seekbar-ab-loop-a'),
+                          isStart: true,
+                          color: accent,
+                          compact: widget.compact,
+                        ),
+                      ),
+                    ),
+                  // A-B loop end bracket `]`
+                  if (hasAbRange && width > 0)
+                    Positioned(
+                      left: (inset + endFrac * trackWidth - 5).clamp(
+                        0.0,
+                        math.max(0.0, width - 10),
+                      ),
+                      child: IgnorePointer(
+                        child: _AbLoopBracketMarker(
+                          key: const Key('seekbar-ab-loop-b'),
+                          isStart: false,
+                          color: accent,
+                          compact: widget.compact,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBookmarkTick({
+    required Bookmark bookmark,
+    required double x,
+    required Color accent,
+    required Color textColor,
+  }) {
+    final tickWidth = widget.compact ? 10.0 : 12.0;
+    final tickHeight = widget.compact ? 14.0 : 18.0;
+    final posDur = Duration(milliseconds: bookmark.position);
+    return Positioned(
+      left: (x - tickWidth / 2).clamp(0.0, math.max(0.0, _lastWidth - tickWidth)),
+      child: GestureDetector(
+        key: Key('seekbar-bookmark-tick-${bookmark.position}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onSeekTo != null
+            ? () {
+                AppHaptics.selection();
+                widget.onSeekTo!(posDur);
+              }
+            : null,
+        child: SizedBox(
+          width: tickWidth,
+          height: tickHeight,
+          child: Center(
+            child: Container(
+              width: 2.5,
+              height: widget.compact ? 9 : 12,
+              decoration: BoxDecoration(
+                color: textColor.withValues(alpha: 0.85),
+                borderRadius: BorderRadius.circular(1.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    blurRadius: 2,
+                  ),
+                ],
+                border: Border.all(
+                  color: accent.withValues(alpha: 0.7),
+                  width: 0.5,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AbLoopBracketMarker extends StatelessWidget {
+  const _AbLoopBracketMarker({
+    super.key,
+    required this.isStart,
+    required this.color,
+    required this.compact,
+  });
+
+  final bool isStart;
+  final Color color;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = compact ? 14.0 : 18.0;
+    return SizedBox(
+      width: 10,
+      height: h,
+      child: CustomPaint(
+        painter: _AbBracketPainter(isStart: isStart, color: color),
+      ),
+    );
+  }
+}
+
+class _AbBracketPainter extends CustomPainter {
+  const _AbBracketPainter({required this.isStart, required this.color});
+
+  final bool isStart;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final midX = size.width / 2;
+    const arm = 3.5;
+    const topY = 1.5;
+    final bottomY = size.height - 1.5;
+
+    final path = Path();
+    if (isStart) {
+      path
+        ..moveTo(midX + arm, topY)
+        ..lineTo(midX, topY)
+        ..lineTo(midX, bottomY)
+        ..lineTo(midX + arm, bottomY);
+    } else {
+      path
+        ..moveTo(midX - arm, topY)
+        ..lineTo(midX, topY)
+        ..lineTo(midX, bottomY)
+        ..lineTo(midX - arm, bottomY);
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(_AbBracketPainter oldDelegate) =>
+      oldDelegate.isStart != isStart || oldDelegate.color != color;
+}
+
+/// Wraps expanded player artwork with touch gestures:
+/// - Horizontal swipe left -> next track, swipe right -> previous track,
+///   with damped drag visual feedback and spring-back animation.
+/// - Double-tap left third / right third -> seek `-10s` / `+10s` with a brief
+///   ripple and badge feedback overlay.
+///
+/// Only registers horizontal drag and double-tap recognizers so vertical
+/// swipe-to-dismiss on the enclosing player sheet works without conflict.
+class ExpandedArtworkGestures extends ConsumerStatefulWidget {
+  const ExpandedArtworkGestures({
+    super.key,
+    required this.child,
+    this.enableSwipe = true,
+    this.enableDoubleTapSeek = true,
+    this.seekDelta = const Duration(seconds: 10),
+    this.accentColor,
+    this.borderRadius = AppTokens.radiusXl,
+  });
+
+  final Widget child;
+  final bool enableSwipe;
+  final bool enableDoubleTapSeek;
+  final Duration seekDelta;
+  final Color? accentColor;
+  final double borderRadius;
+
+  @override
+  ConsumerState<ExpandedArtworkGestures> createState() =>
+      _ExpandedArtworkGesturesState();
+}
+
+class _ExpandedArtworkGesturesState
+    extends ConsumerState<ExpandedArtworkGestures>
+    with SingleTickerProviderStateMixin {
+  static const double _kTriggerDistance = 56.0;
+  static const double _kTriggerVelocity = 320.0;
+  static const double _kMaxDragVisual = 72.0;
+
+  late final AnimationController _springController;
+  Animation<double>? _springAnimation;
+
+  double _dragOffsetX = 0.0;
+  Offset? _lastDoubleTapLocalPos;
+  int _seekFeedbackDir = 0; // -1 backward, +1 forward
+  bool _seekFeedbackVisible = false;
+  Timer? _feedbackTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _springController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    )..addListener(() {
+        final anim = _springAnimation;
+        if (anim != null && mounted) {
+          setState(() => _dragOffsetX = anim.value);
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _feedbackTimer?.cancel();
+    _springController.dispose();
+    super.dispose();
+  }
+
+  void _animateSpringBack() {
+    if (_dragOffsetX == 0.0) return;
+    _springAnimation = Tween<double>(begin: _dragOffsetX, end: 0.0).animate(
+      CurvedAnimation(parent: _springController, curve: Curves.easeOutBack),
+    );
+    _springController.forward(from: 0.0);
+  }
+
+  void _handleHorizontalDragStart(DragStartDetails details) {
+    _springController.stop();
+  }
+
+  void _handleHorizontalDragUpdate(DragUpdateDetails details) {
+    final state = ref.read(playbackProvider);
+    if (state.currentTrack == null) return;
+    final canNext =
+        state.queue.hasNext || state.queue.repeatMode == RepeatMode.all;
+    final delta = details.delta.dx;
+    final resistedDelta = (delta < 0 && !canNext) ? delta * 0.25 : delta * 0.65;
+    final next = (_dragOffsetX + resistedDelta).clamp(
+      -_kMaxDragVisual,
+      _kMaxDragVisual,
+    );
+    if (next != _dragOffsetX) {
+      setState(() => _dragOffsetX = next);
+    }
+  }
+
+  void _handleHorizontalDragEnd(DragEndDetails details) {
+    final state = ref.read(playbackProvider);
+    final ctrl = ref.read(playbackControllerProvider);
+    final velocity = details.primaryVelocity ?? 0.0;
+    final offset = _dragOffsetX;
+    _animateSpringBack();
+
+    if (state.currentTrack == null) return;
+    final canNext =
+        state.queue.hasNext || state.queue.repeatMode == RepeatMode.all;
+
+    if (offset <= -_kTriggerDistance || velocity <= -_kTriggerVelocity) {
+      if (canNext) {
+        AppHaptics.selection();
+        unawaited(ctrl.next());
+      }
+    } else if (offset >= _kTriggerDistance || velocity >= _kTriggerVelocity) {
+      AppHaptics.selection();
+      unawaited(ctrl.previous());
+    }
+  }
+
+  void _handleDoubleTapDown(TapDownDetails details) {
+    _lastDoubleTapLocalPos = details.localPosition;
+  }
+
+  void _handleDoubleTap() {
+    final localPos = _lastDoubleTapLocalPos;
+    final box = context.findRenderObject() as RenderBox?;
+    if (localPos == null || box == null || box.size.width <= 0) return;
+
+    final width = box.size.width;
+    final int direction;
+    if (localPos.dx < width / 3) {
+      direction = -1;
+    } else if (localPos.dx > width * 2 / 3) {
+      direction = 1;
+    } else {
+      return;
+    }
+
+    final state = ref.read(playbackProvider);
+    final track = state.currentTrack;
+    if (track == null) return;
+
+    final dur = state.duration > Duration.zero
+        ? state.duration
+        : Duration(seconds: track.duration);
+    final rawTarget = state.position + (widget.seekDelta * direction);
+    final Duration target;
+    if (rawTarget < Duration.zero) {
+      target = Duration.zero;
+    } else if (dur > Duration.zero && rawTarget > dur) {
+      target = dur;
+    } else {
+      target = rawTarget;
+    }
+
+    AppHaptics.light();
+    unawaited(ref.read(playbackControllerProvider).seek(target));
+
+    _feedbackTimer?.cancel();
+    setState(() {
+      _seekFeedbackDir = direction;
+      _seekFeedbackVisible = true;
+    });
+    _feedbackTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) {
+        setState(() => _seekFeedbackVisible = false);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final accent = widget.accentColor ?? c.accent;
+    final dragProgress = (_dragOffsetX.abs() / _kTriggerDistance).clamp(
+      0.0,
+      1.0,
+    );
+    final scale = 1.0 - dragProgress * 0.03;
+
+    return GestureDetector(
+      key: const Key('expanded-artwork-gestures'),
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart:
+          widget.enableSwipe ? _handleHorizontalDragStart : null,
+      onHorizontalDragUpdate:
+          widget.enableSwipe ? _handleHorizontalDragUpdate : null,
+      onHorizontalDragEnd:
+          widget.enableSwipe ? _handleHorizontalDragEnd : null,
+      onHorizontalDragCancel:
+          widget.enableSwipe ? _animateSpringBack : null,
+      onDoubleTapDown:
+          widget.enableDoubleTapSeek ? _handleDoubleTapDown : null,
+      onDoubleTap: widget.enableDoubleTapSeek ? _handleDoubleTap : null,
+      child: Transform.translate(
+        offset: Offset(_dragOffsetX, 0),
+        child: Transform.scale(
+          scale: scale,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              widget.child,
+              if (_dragOffsetX.abs() > 4.0)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(widget.borderRadius),
+                      child: Align(
+                        alignment: _dragOffsetX < 0
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          child: Opacity(
+                            opacity: dragProgress,
+                            child: Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.58),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: accent.withValues(alpha: 0.65),
+                                ),
+                              ),
+                              child: Icon(
+                                _dragOffsetX < 0
+                                    ? LucideIcons.skipForward
+                                    : LucideIcons.skipBack,
+                                size: 22,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(widget.borderRadius),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 160),
+                      child: _seekFeedbackVisible && _seekFeedbackDir != 0
+                          ? _ArtworkSeekFeedbackOverlay(
+                              key: Key(
+                                _seekFeedbackDir < 0
+                                    ? 'artwork-seek-feedback-backward'
+                                    : 'artwork-seek-feedback-forward',
+                              ),
+                              isForward: _seekFeedbackDir > 0,
+                              seconds: widget.seekDelta.inSeconds,
+                              accent: accent,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ArtworkSeekFeedbackOverlay extends StatelessWidget {
+  const _ArtworkSeekFeedbackOverlay({
+    super.key,
+    required this.isForward,
+    required this.seconds,
+    required this.accent,
+  });
+
+  final bool isForward;
+  final int seconds;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = isForward ? '+${seconds}s' : '-${seconds}s';
+    return Align(
+      alignment: isForward ? Alignment.centerRight : Alignment.centerLeft,
+      child: FractionallySizedBox(
+        widthFactor: 0.45,
+        heightFactor: 1.0,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: isForward ? Alignment.centerRight : Alignment.centerLeft,
+              radius: 1.15,
+              colors: [
+                accent.withValues(alpha: 0.34),
+                Colors.black.withValues(alpha: 0.24),
+                Colors.transparent,
+              ],
+            ),
+          ),
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.68),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: accent.withValues(alpha: 0.6)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    isForward ? LucideIcons.rotateCw : LucideIcons.rotateCcw,
+                    size: 16,
+                    color: Colors.white,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -2153,12 +2960,13 @@ Future<void> showTrackContextMenuAt({
       }
     case 'bookmark':
       if (context.mounted) {
-        await showSaveBookmarkDialog(
+        final saved = await showSaveBookmarkDialog(
           context,
           ref,
           track: track,
           position: ref.read(playbackProvider).position,
         );
+        if (saved) ref.invalidate(playerBookmarksProvider);
       }
     case 'radio':
       await ctrl.startRadio(track, fallbackPool: trackList);
@@ -3058,12 +3866,13 @@ Future<void> showQueueItemContextMenu(
       }
     case 'bookmark':
       if (context.mounted) {
-        await showSaveBookmarkDialog(
+        final saved = await showSaveBookmarkDialog(
           context,
           ref,
           track: track,
           position: ref.read(playbackProvider).position,
         );
+        if (saved) ref.invalidate(playerBookmarksProvider);
       }
     case 'radio':
       await ctrl.startRadio(track);

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/providers.dart';
 import '../core/api/subsonic_models.dart';
+import '../core/desktop/drag_payload.dart';
 import '../core/downloads/download_storage.dart';
 import '../core/theme/haptics.dart';
 import '../core/theme/tokens.dart';
@@ -227,7 +228,7 @@ class SelectableTrackRow extends ConsumerWidget {
           }
         }
 
-        return GestureDetector(
+        final rowContent = GestureDetector(
           onSecondaryTapDown: (d) => showMenuAt(d.globalPosition),
           onLongPress: () {
             AppHaptics.medium();
@@ -295,6 +296,18 @@ class SelectableTrackRow extends ConsumerWidget {
               ],
             ),
           ),
+        );
+
+        final selectedTracks = selected
+            ? controller.selectedTracks(trackList)
+            : const <Track>[];
+        final dragPayload = selectedTracks.length > 1
+            ? MusicDragPayload.tracks(selectedTracks)
+            : MusicDragPayload.track(track);
+
+        return DesktopMusicDraggable(
+          payload: dragPayload,
+          child: rowContent,
         );
       },
     );

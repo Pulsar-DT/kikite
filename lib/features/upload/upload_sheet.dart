@@ -275,12 +275,34 @@ Future<List<UploadQueueItem>> collectUploadableItemsFromDroppedFiles(
   return collected;
 }
 
+final _onzokuTaggerSummaryProvider = FutureProvider.autoDispose<
+    ({TaggerStatus status, List<TaggerQueueItem> queue})?
+>((ref) async {
+  final srv = ref.watch(activeServerProvider);
+  final client = ref.watch(subsonicClientProvider);
+  if (srv == null || client == null || !srv.isOnzoku) return null;
+  try {
+    final results = await Future.wait<Object>([
+      client.getTaggerStatus(),
+      client.getTaggerQueue(),
+    ]);
+    return (
+      status: results[0] as TaggerStatus,
+      queue: results[1] as List<TaggerQueueItem>,
+    );
+  } catch (_) {
+    return null;
+  }
+});
+
 void _invalidateLibraryCaches(WidgetRef ref, String serverId) {
   ref.read(serverCacheProvider).invalidate(serverId, 'homeFeed');
   ref.read(serverCacheProvider).invalidate(serverId, 'libraryOverview');
   ref.read(serverCacheProvider).invalidate(serverId, 'playlists');
   ref.invalidate(onzokuUploadLibraryProvider);
+  ref.invalidate(onzokuLibrariesProvider);
   ref.invalidate(onzokuAdminLibrariesProvider);
+  ref.invalidate(_onzokuTaggerSummaryProvider);
   ref.invalidate(musicFoldersProvider);
   ref.invalidate(playlistsProvider);
   ref.invalidate(homeFeedProvider);
@@ -1029,11 +1051,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
                     ),
                     ButtonSegment(
                       value: 1,
-                      label: Text(
-                        isAdmin
-                            ? context.l10n.brwManageUploads
-                            : context.l10n.brwMyUploadLibrary,
-                      ),
+                      label: Text(context.l10n.brwManageUploads),
                       icon: const Icon(LucideIcons.folderCog, size: 15),
                     ),
                   ],
@@ -1594,8 +1612,20 @@ class _ManageUploadsPane extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
     final l10n = context.l10n;
-    final ownAsync = ref.watch(onzokuUploadLibraryProvider);
-    final adminLibsAsync = isAdmin ? ref.watch(onzokuAdminLibrariesProvider) : null;
+    final own = ref.watch(onzokuUploadLibraryProvider).asData?.value;
+    final allLibsAsync = isAdmin ? ref.watch(onzokuLibrariesProvider) : null;
+    final foldersAsync = !isAdmin ? ref.watch(musicFoldersProvider) : null;
+    final taggerSummary = ref.watch(_onzokuTaggerSummaryProvider).asData?.value;
+    final showTaggerCard =
+        taggerSummary != null &&
+        (taggerSummary.status.installed || taggerSummary.queue.isNotEmpty);
+
+    final userOwnedLibs = isAdmin
+        ? (allLibsAsync?.asData?.value
+                  .where((l) => l.isUserOwned)
+                  .toList(growable: false) ??
+              const <OnzokuLibraryItem>[])
+        : const <OnzokuLibraryItem>[];
 
     return ListView(
       shrinkWrap: true,
@@ -1619,8 +1649,12 @@ class _ManageUploadsPane extends ConsumerWidget {
             ),
           ),
         ],
+        if (showTaggerCard) ...[
+          _buildTaggerQueueCard(context, ref, taggerSummary),
+          const SizedBox(height: AppTokens.spaceMd),
+        ],
         Text(
-          l10n.uploadYourLibrary,
+          l10n.admLibraries,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w700,
@@ -1628,135 +1662,8 @@ class _ManageUploadsPane extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 6),
-        ownAsync.when(
-          loading: () => const Padding(
-            padding: EdgeInsets.all(12),
-            child: Center(child: CircularProgressIndicator()),
-          ),
-          error: (e, _) => Text(
-            l10n.brwCouldNotLoadUploadLib('$e'),
-            style: TextStyle(color: c.err, fontSize: 12),
-          ),
-          data: (own) {
-            if (own == null) {
-              return Container(
-                padding: const EdgeInsets.all(AppTokens.spaceMd),
-                decoration: BoxDecoration(
-                  color: c.card,
-                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                  border: Border.all(color: c.line),
-                ),
-                child: Text(
-                  l10n.brwNoPersonalUploadLib,
-                  style: TextStyle(color: c.dim, fontSize: 12),
-                ),
-              );
-            }
-            return Container(
-              padding: const EdgeInsets.all(AppTokens.spaceMd),
-              decoration: BoxDecoration(
-                color: c.card,
-                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                border: Border.all(color: c.line),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          own.name,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: own.shared
-                              ? c.accentDim
-                              : c.text.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          own.shared
-                              ? l10n.brwPublicToAll
-                              : l10n.uploadPrivate,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: own.shared ? c.accent : c.dim,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    l10n.brwUploadLibStats(
-                      own.songs,
-                      own.accessCount,
-                      own.userCount,
-                    ),
-                    style: TextStyle(fontSize: 11.5, color: c.dim),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => onRunAction(
-                          l10n.brwForceScanStarted(own.name),
-                          (cl) => cl.forceScanOnzokuLibrary(own.id),
-                        ),
-                        icon: const Icon(LucideIcons.refreshCw, size: 13),
-                        label: Text(l10n.uploadScan),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => onRunAction(
-                          own.shared
-                              ? l10n.brwLibNowPrivate(own.name)
-                              : l10n.brwLibNowPublic(own.name),
-                          (cl) => cl.setOnzokuUploadLibraryShared(!own.shared),
-                        ),
-                        icon: Icon(
-                          own.shared ? LucideIcons.lock : LucideIcons.globe,
-                          size: 13,
-                        ),
-                        label: Text(
-                          own.shared
-                              ? l10n.brwMakePrivate
-                              : l10n.brwMakePublicToAll,
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => onBrowse(own.id, own.name),
-                        icon: const Icon(LucideIcons.disc3, size: 13),
-                        label: Text(l10n.uploadBrowse),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-        if (isAdmin && adminLibsAsync != null) ...[
-          const SizedBox(height: AppTokens.spaceMd),
-          Text(
-            l10n.brwAdminUploadLibrariesHeading,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: c.dim,
-            ),
-          ),
-          const SizedBox(height: 6),
-          adminLibsAsync.when(
+        if (isAdmin && allLibsAsync != null)
+          allLibsAsync.when(
             loading: () => const Padding(
               padding: EdgeInsets.all(12),
               child: Center(child: CircularProgressIndicator()),
@@ -1766,15 +1673,26 @@ class _ManageUploadsPane extends ConsumerWidget {
               style: TextStyle(color: c.err, fontSize: 12),
             ),
             data: (libs) {
-              if (libs.isEmpty) {
-                return Text(
-                  l10n.brwNoPerUserUploadLibs,
-                  style: TextStyle(color: c.dim, fontSize: 12),
+              final serverLibs = libs
+                  .where((l) => !l.isUserOwned)
+                  .toList(growable: false);
+              if (serverLibs.isEmpty) {
+                return Container(
+                  padding: const EdgeInsets.all(AppTokens.spaceMd),
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Text(
+                    l10n.admNoLibrariesRegistered,
+                    style: TextStyle(color: c.dim, fontSize: 12),
+                  ),
                 );
               }
               return Column(
                 children: [
-                  for (final lib in libs)
+                  for (final lib in serverLibs)
                     Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       padding: const EdgeInsets.all(AppTokens.spaceSm + 4),
@@ -1786,12 +1704,37 @@ class _ManageUploadsPane extends ConsumerWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '${lib.name} · @${lib.owner}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  lib.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
+                              if (lib.scanning)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: c.accentDim,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    l10n.admScanStateScanning,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.accent,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                           const SizedBox(height: 2),
                           Text(
@@ -1804,46 +1747,39 @@ class _ManageUploadsPane extends ConsumerWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 11.5, color: c.dim),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 8),
                           Wrap(
                             spacing: 6,
                             runSpacing: 6,
                             children: [
-                              OutlinedButton(
+                              OutlinedButton.icon(
                                 onPressed: () => onRunAction(
                                   l10n.brwScanStartedFor(lib.name),
+                                  (cl) => cl
+                                      .triggerOnzokuScan(libraryId: lib.id)
+                                      .then((_) {}),
+                                ),
+                                icon: const Icon(
+                                  LucideIcons.refreshCw,
+                                  size: 13,
+                                ),
+                                label: Text(l10n.uploadScan),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () => onRunAction(
+                                  l10n.brwForceScanStarted(lib.name),
                                   (cl) => cl.forceScanOnzokuLibrary(lib.id),
                                 ),
-                                child: Text(l10n.uploadScan),
-                              ),
-                              OutlinedButton(
-                                onPressed: () => onRunAction(
-                                  l10n.brwLibSharedWithAll(lib.name),
-                                  (cl) => cl.setOnzokuLibraryShared(lib.id, true),
+                                icon: const Icon(
+                                  LucideIcons.rotateCcw,
+                                  size: 13,
                                 ),
-                                child: Text(l10n.uploadVisibleToAll),
+                                label: Text(l10n.admForceRescan),
                               ),
-                              OutlinedButton(
-                                onPressed: () => onRunAction(
-                                  l10n.brwLibSetToPrivate(lib.name),
-                                  (cl) =>
-                                      cl.setOnzokuLibraryShared(lib.id, false),
-                                ),
-                                child: Text(l10n.uploadPrivate),
-                              ),
-                              OutlinedButton(
+                              OutlinedButton.icon(
                                 onPressed: () => onBrowse(lib.id, lib.name),
-                                child: Text(l10n.uploadBrowse),
-                              ),
-                              OutlinedButton(
-                                onPressed: () => onRunAction(
-                                  l10n.brwRemovedLibraryEntry(lib.name),
-                                  (cl) => cl.removeOnzokuLibrary(lib.id),
-                                ),
-                                child: Text(
-                                  l10n.commonRemove,
-                                  style: TextStyle(color: c.err),
-                                ),
+                                icon: const Icon(LucideIcons.disc3, size: 13),
+                                label: Text(l10n.uploadBrowse),
                               ),
                             ],
                           ),
@@ -1853,6 +1789,277 @@ class _ManageUploadsPane extends ConsumerWidget {
                 ],
               );
             },
+          )
+        else if (foldersAsync != null)
+          foldersAsync.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.all(12),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (e, _) => Text(
+              l10n.brwCouldNotLoadUploadLib('$e'),
+              style: TextStyle(color: c.err, fontSize: 12),
+            ),
+            data: (folders) {
+              if (folders.isEmpty) {
+                return Container(
+                  padding: const EdgeInsets.all(AppTokens.spaceMd),
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Text(
+                    l10n.admNoLibrariesRegistered,
+                    style: TextStyle(color: c.dim, fontSize: 12),
+                  ),
+                );
+              }
+              return Column(
+                children: [
+                  for (final folder in folders)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(AppTokens.spaceSm + 4),
+                      decoration: BoxDecoration(
+                        color: c.card,
+                        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                        border: Border.all(color: c.line),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(LucideIcons.folder, size: 16, color: c.accent),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  folder.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                if (folder.id.isNotEmpty)
+                                  Text(
+                                    l10n.brwLibraryWithId(folder.id),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: c.dim,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (int.tryParse(folder.id) != null)
+                            OutlinedButton.icon(
+                              onPressed: () => onBrowse(
+                                int.parse(folder.id),
+                                folder.name,
+                              ),
+                              icon: const Icon(LucideIcons.disc3, size: 13),
+                              label: Text(l10n.uploadBrowse),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        if (own != null) ...[
+          const SizedBox(height: AppTokens.spaceMd),
+          Text(
+            l10n.uploadYourLibrary,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: c.dim,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.all(AppTokens.spaceMd),
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+              border: Border.all(color: c.line),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        own.name,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: own.shared
+                            ? c.accentDim
+                            : c.text.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        own.shared
+                            ? l10n.brwPublicToAll
+                            : l10n.uploadPrivate,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: own.shared ? c.accent : c.dim,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  l10n.brwUploadLibStats(
+                    own.songs,
+                    own.accessCount,
+                    own.userCount,
+                  ),
+                  style: TextStyle(fontSize: 11.5, color: c.dim),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => onRunAction(
+                        l10n.brwForceScanStarted(own.name),
+                        (cl) => cl.forceScanOnzokuLibrary(own.id),
+                      ),
+                      icon: const Icon(LucideIcons.refreshCw, size: 13),
+                      label: Text(l10n.uploadScan),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => onRunAction(
+                        own.shared
+                            ? l10n.brwLibNowPrivate(own.name)
+                            : l10n.brwLibNowPublic(own.name),
+                        (cl) => cl.setOnzokuUploadLibraryShared(!own.shared),
+                      ),
+                      icon: Icon(
+                        own.shared ? LucideIcons.lock : LucideIcons.globe,
+                        size: 13,
+                      ),
+                      label: Text(
+                        own.shared
+                            ? l10n.brwMakePrivate
+                            : l10n.brwMakePublicToAll,
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => onBrowse(own.id, own.name),
+                      icon: const Icon(LucideIcons.disc3, size: 13),
+                      label: Text(l10n.uploadBrowse),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (isAdmin && userOwnedLibs.isNotEmpty) ...[
+          const SizedBox(height: AppTokens.spaceMd),
+          Text(
+            l10n.brwAdminUploadLibrariesHeading,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: c.dim,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Column(
+            children: [
+              for (final lib in userOwnedLibs)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(AppTokens.spaceSm + 4),
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${lib.name} · @${lib.owner}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        l10n.brwAdminLibStats(
+                          lib.songs,
+                          lib.albums,
+                          lib.path,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: c.dim),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () => onRunAction(
+                              l10n.brwScanStartedFor(lib.name),
+                              (cl) => cl.forceScanOnzokuLibrary(lib.id),
+                            ),
+                            child: Text(l10n.uploadScan),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => onRunAction(
+                              l10n.brwLibSharedWithAll(lib.name),
+                              (cl) => cl.setOnzokuLibraryShared(lib.id, true),
+                            ),
+                            child: Text(l10n.uploadVisibleToAll),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => onRunAction(
+                              l10n.brwLibSetToPrivate(lib.name),
+                              (cl) => cl.setOnzokuLibraryShared(lib.id, false),
+                            ),
+                            child: Text(l10n.uploadPrivate),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => onBrowse(lib.id, lib.name),
+                            child: Text(l10n.uploadBrowse),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => onRunAction(
+                              l10n.brwRemovedLibraryEntry(lib.name),
+                              (cl) => cl.removeOnzokuLibrary(lib.id),
+                            ),
+                            child: Text(
+                              l10n.commonRemove,
+                              style: TextStyle(color: c.err),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ],
         if (browsingLibId != null) ...[
@@ -1901,6 +2108,130 @@ class _ManageUploadsPane extends ConsumerWidget {
               ),
         ],
       ],
+    );
+  }
+
+  Widget _buildTaggerQueueCard(
+    BuildContext context,
+    WidgetRef ref,
+    ({TaggerStatus status, List<TaggerQueueItem> queue}) summary,
+  ) {
+    final c = context.colors;
+    final l10n = context.l10n;
+    final pendingOrReviewCount = summary.queue
+        .where(
+          (item) =>
+              item.status == 'pending' ||
+              item.status == 'identifying' ||
+              item.status == 'pending_review' ||
+              item.status == 'needs_review',
+        )
+        .length;
+    final totalCount = summary.queue.length;
+
+    return Container(
+      padding: const EdgeInsets.all(AppTokens.spaceMd),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        border: Border.all(
+          color: pendingOrReviewCount > 0
+              ? c.accent.withValues(alpha: 0.4)
+              : c.line,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.tags, size: 15, color: c.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l10n.setATagBeetsQueueTitle,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              if (pendingOrReviewCount > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.warn.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    l10n.setATagItemCount(pendingOrReviewCount),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: c.warn,
+                    ),
+                  ),
+                )
+              else if (totalCount > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.text.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    l10n.setATagItemCount(totalCount),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: c.dim,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            totalCount == 0
+                ? l10n.setATagQueueEmpty
+                : l10n.admReviewBeetsTaggingQueueSubtitle,
+            style: TextStyle(fontSize: 11.5, color: c.dim),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () {
+                  final router = GoRouter.maybeOf(context);
+                  Navigator.of(context).pop();
+                  if (router != null) {
+                    unawaited(router.push('/onzoku?tab=tagging'));
+                  }
+                },
+                icon: const Icon(LucideIcons.arrowUpRight, size: 13),
+                label: Text(l10n.tagEditorOpenTagging),
+              ),
+              OutlinedButton.icon(
+                onPressed: () {
+                  ref.invalidate(_onzokuTaggerSummaryProvider);
+                  ref.invalidate(onzokuLibrariesProvider);
+                  ref.invalidate(musicFoldersProvider);
+                },
+                icon: const Icon(LucideIcons.refreshCw, size: 13),
+                label: Text(l10n.commonRefresh),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

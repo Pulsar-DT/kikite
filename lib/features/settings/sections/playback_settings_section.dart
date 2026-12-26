@@ -548,6 +548,7 @@ class PlaybackSettingsSection extends ConsumerWidget {
           )) {
             SleepTimerMode.off => l10n.ambienceOff,
             SleepTimerMode.endOfTrack => l10n.setBSleepTimerPauseEndOfTrack,
+            SleepTimerMode.endOfAlbum => 'End of album',
             SleepTimerMode.timed => l10n.setBSleepTimerMinutesRemaining(
               (ref.watch(
                     playbackProvider.select((s) => s.sleepRemaining?.inMinutes),

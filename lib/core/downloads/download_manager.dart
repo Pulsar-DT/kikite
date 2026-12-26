@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:http/http.dart' as http;
@@ -13,6 +14,128 @@ import '../logging/app_logger.dart';
 import '../persistence/app_database.dart';
 import 'download_folder_service.dart';
 import 'download_storage.dart';
+import 'synced_collection_store.dart';
+
+export 'synced_collection_store.dart';
+
+const int kMinDownloadConcurrency = 1;
+const int kMaxDownloadConcurrency = 6;
+const int kDefaultDownloadConcurrency = 2;
+const int kDefaultMaxRetryAttempts = 3;
+const Duration kDefaultRetryBaseDelay = Duration(seconds: 1);
+const Duration kDefaultRetryMaxDelay = Duration(seconds: 30);
+
+final RegExp _httpStatusRegex = RegExp(r'\bHTTP\s+(\d{3})\b');
+
+/// Returns `true` when [error] represents a transient network or server (5xx /
+/// 408 / 429) failure that is safe to automatically retry with backoff.
+bool isTransientDownloadError(Object error) {
+  final typeName = error.runtimeType.toString();
+  if (typeName == 'DownloadCancelledException') return false;
+  if (error is TimeoutException) return true;
+  if (error is http.ClientException) return true;
+
+  final msg = error.toString();
+  final httpMatch = _httpStatusRegex.firstMatch(msg);
+  if (httpMatch != null) {
+    final code = int.tryParse(httpMatch.group(1) ?? '');
+    if (code != null) {
+      if (code == 408 || code == 429 || (code >= 500 && code <= 599)) {
+        return true;
+      }
+      // Permanent 4xx client errors (400, 401, 403, 404, 410, etc.).
+      if (code >= 400 && code < 500) {
+        return false;
+      }
+    }
+  }
+
+  final lower = msg.toLowerCase();
+  if (lower.contains('incomplete download') ||
+      lower.contains('socketexception') ||
+      lower.contains('connection reset') ||
+      lower.contains('connection closed') ||
+      lower.contains('connection refused') ||
+      lower.contains('broken pipe') ||
+      lower.contains('network is unreachable') ||
+      lower.contains('failed host lookup') ||
+      lower.contains('timed out')) {
+    return true;
+  }
+
+  if (typeName.contains('SocketException') ||
+      typeName.contains('HandshakeException') ||
+      typeName.contains('TlsException')) {
+    return true;
+  }
+
+  return false;
+}
+
+/// Computes a bounded exponential-backoff retry delay with ±25% jitter.
+///
+/// [retryIndex] is 0-based (0 for the first retry after the initial failure).
+/// [jitterFactor] should be in `[0.0, 1.0)`; if omitted, `0.5` (no jitter) is
+/// used.
+Duration computeRetryBackoffDelay(
+  int retryIndex, {
+  Duration baseDelay = kDefaultRetryBaseDelay,
+  Duration maxDelay = kDefaultRetryMaxDelay,
+  double? jitterFactor,
+}) {
+  if (baseDelay <= Duration.zero || maxDelay <= Duration.zero) {
+    return Duration.zero;
+  }
+  final clampedShift = retryIndex.clamp(0, 10);
+  final rawMs = baseDelay.inMilliseconds * (1 << clampedShift);
+  final cappedMs = min(rawMs, maxDelay.inMilliseconds);
+  final r = (jitterFactor ?? 0.5).clamp(0.0, 1.0);
+  final multiplier = 0.75 + (0.5 * r);
+  final jitteredMs = (cappedMs * multiplier).round().clamp(
+    0,
+    maxDelay.inMilliseconds,
+  );
+  return Duration(milliseconds: jitteredMs);
+}
+
+/// Summary of a [DownloadManager.verifyAndRepairDownloads] scan.
+class DownloadVerifyRepairResult {
+  const DownloadVerifyRepairResult({
+    this.checkedCount = 0,
+    this.healthyCount = 0,
+    this.requeuedCount = 0,
+    this.removedOrphanCount = 0,
+    this.requeuedTrackIds = const [],
+    this.removedOrphanTrackIds = const [],
+  });
+
+  final int checkedCount;
+  final int healthyCount;
+  final int requeuedCount;
+  final int removedOrphanCount;
+  final List<String> requeuedTrackIds;
+  final List<String> removedOrphanTrackIds;
+
+  bool get hasIssues => requeuedCount > 0 || removedOrphanCount > 0;
+}
+
+/// Summary of a two-way [DownloadManager.syncCollection] reconciliation.
+class CollectionSyncResult {
+  const CollectionSyncResult({
+    required this.collectionId,
+    this.addedTrackIds = const [],
+    this.prunedTrackIds = const [],
+    this.keptSharedTrackIds = const [],
+  });
+
+  final String collectionId;
+  final List<String> addedTrackIds;
+  final List<String> prunedTrackIds;
+  final List<String> keptSharedTrackIds;
+
+  int get addedCount => addedTrackIds.length;
+  int get prunedCount => prunedTrackIds.length;
+}
 
 enum DownloadTaskStatus { queued, downloading, completed, failed }
 
@@ -229,6 +352,9 @@ class DownloadsState {
     this.serverId = '',
     this.tracks = const {},
     this.containers = const [],
+    this.syncedCollections = const [],
+    this.pinnedTrackIds = const {},
+    this.maxConcurrent = kDefaultDownloadConcurrency,
     this.backfillingLyrics = false,
     this.waitingForWifi = false,
     this.isPaused = false,
@@ -248,6 +374,9 @@ class DownloadsState {
     required this.serverId,
     required this.tracks,
     required this.containers,
+    required this.syncedCollections,
+    required this.pinnedTrackIds,
+    required this.maxConcurrent,
     required this.backfillingLyrics,
     required this.waitingForWifi,
     required this.isPaused,
@@ -258,6 +387,9 @@ class DownloadsState {
     String serverId = '',
     Map<String, OfflineTrackEntry> tracks = const {},
     List<OfflineContainerEntry> containers = const [],
+    List<SyncedCollection> syncedCollections = const [],
+    Set<String> pinnedTrackIds = const {},
+    int maxConcurrent = kDefaultDownloadConcurrency,
     bool backfillingLyrics = false,
     bool waitingForWifi = false,
     bool isPaused = false,
@@ -273,6 +405,11 @@ class DownloadsState {
         serverId: serverId,
         tracks: const {},
         containers: const [],
+        syncedCollections: List<SyncedCollection>.unmodifiable(
+          syncedCollections,
+        ),
+        pinnedTrackIds: Set<String>.unmodifiable(pinnedTrackIds),
+        maxConcurrent: maxConcurrent,
         backfillingLyrics: backfillingLyrics,
         waitingForWifi: waitingForWifi,
         isPaused: isPaused,
@@ -289,6 +426,9 @@ class DownloadsState {
       serverId: serverId,
       tracks: Map<String, OfflineTrackEntry>.unmodifiable(tracks),
       containers: List<OfflineContainerEntry>.unmodifiable(containers),
+      syncedCollections: List<SyncedCollection>.unmodifiable(syncedCollections),
+      pinnedTrackIds: Set<String>.unmodifiable(pinnedTrackIds),
+      maxConcurrent: maxConcurrent,
       backfillingLyrics: backfillingLyrics,
       waitingForWifi: waitingForWifi,
       isPaused: isPaused,
@@ -353,6 +493,9 @@ class DownloadsState {
   final String serverId;
   final Map<String, OfflineTrackEntry> tracks;
   final List<OfflineContainerEntry> containers;
+  final List<SyncedCollection> syncedCollections;
+  final Set<String> pinnedTrackIds;
+  final int maxConcurrent;
   final bool backfillingLyrics;
   final bool waitingForWifi;
   final bool isPaused;
@@ -362,6 +505,18 @@ class DownloadsState {
   final List<OfflineTrackEntry>? _completedTracks;
   final List<OfflineTrackEntry>? _activeTransfers;
   final int? _totalCompletedBytes;
+
+  SyncedCollection? syncedCollectionFor(String type, String id) {
+    for (final c in syncedCollections) {
+      if (c.type == type && c.id == id) return c;
+    }
+    return null;
+  }
+
+  bool isCollectionSynced(String type, String id) =>
+      syncedCollectionFor(type, id)?.keepSynced == true;
+
+  bool isTrackPinned(String trackId) => pinnedTrackIds.contains(trackId);
 
   Map<String, String> get coverPathByKey {
     final pre = _coverPathByKey;
@@ -480,6 +635,9 @@ class DownloadsState {
     bool? waitingForWifi,
     bool? isPaused,
     bool? syncingCollections,
+    List<SyncedCollection>? syncedCollections,
+    Set<String>? pinnedTrackIds,
+    int? maxConcurrent,
   }) => DownloadsState._(
     _coverPathByKey,
     _allList,
@@ -489,6 +647,13 @@ class DownloadsState {
     serverId: serverId,
     tracks: tracks,
     containers: containers,
+    syncedCollections: syncedCollections != null
+        ? List<SyncedCollection>.unmodifiable(syncedCollections)
+        : this.syncedCollections,
+    pinnedTrackIds: pinnedTrackIds != null
+        ? Set<String>.unmodifiable(pinnedTrackIds)
+        : this.pinnedTrackIds,
+    maxConcurrent: maxConcurrent ?? this.maxConcurrent,
     backfillingLyrics: backfillingLyrics ?? this.backfillingLyrics,
     waitingForWifi: waitingForWifi ?? this.waitingForWifi,
     isPaused: isPaused ?? this.isPaused,
@@ -528,6 +693,9 @@ class DownloadsState {
         serverId: serverId,
         tracks: Map<String, OfflineTrackEntry>.unmodifiable(nextTracks),
         containers: containers,
+        syncedCollections: syncedCollections,
+        pinnedTrackIds: pinnedTrackIds,
+        maxConcurrent: maxConcurrent,
         backfillingLyrics: backfillingLyrics,
         waitingForWifi: waitingForWifi,
         isPaused: isPaused,
@@ -538,6 +706,9 @@ class DownloadsState {
       serverId: serverId,
       tracks: nextTracks,
       containers: containers,
+      syncedCollections: syncedCollections,
+      pinnedTrackIds: pinnedTrackIds,
+      maxConcurrent: maxConcurrent,
       backfillingLyrics: backfillingLyrics,
       waitingForWifi: waitingForWifi,
       isPaused: isPaused,
@@ -590,7 +761,12 @@ class DownloadManager {
     this.getUseSongLyricsV2,
     this.getCurrentPlayingTrackId,
     this._logger,
-    this.maxConcurrent = 2,
+    int maxConcurrent = kDefaultDownloadConcurrency,
+    int maxRetryAttempts = kDefaultMaxRetryAttempts,
+    this.retryBaseDelay = kDefaultRetryBaseDelay,
+    this.retryMaxDelay = kDefaultRetryMaxDelay,
+    Future<void> Function(Duration delay)? retryDelay,
+    double Function()? randomDouble,
     this._onStateChanged,
   }) : _getCapMb = getCapMb ?? (() => 0),
        _maxStorageBytes = maxStorageBytes < 0 ? 0 : maxStorageBytes,
@@ -599,9 +775,18 @@ class DownloadManager {
        _resolveStagingRootDir =
            resolveStagingRootDir ?? DownloadStorage.resolveDownloadsRoot,
        _writeSafFile = writeSafFile ?? DownloadFolderService.writeFileFromTemp,
-       _createHttpClient = createHttpClient ?? http.Client.new;
+       _createHttpClient = createHttpClient ?? http.Client.new,
+       _maxConcurrent = maxConcurrent.clamp(
+         kMinDownloadConcurrency,
+         kMaxDownloadConcurrency,
+       ),
+       _maxRetryAttempts = maxRetryAttempts < 1 ? 1 : maxRetryAttempts,
+       _retryDelay = retryDelay ?? Future<void>.delayed,
+       _randomDouble = randomDouble ?? Random().nextDouble,
+       _syncedStore = SyncedCollectionStore(_db);
 
   final AppDatabase _db;
+  final SyncedCollectionStore _syncedStore;
   final ServerConfig? Function() _getServer;
   final SubsonicClient? Function() _getClient;
   final AudioQualityPreset Function() _getQualityPreset;
@@ -623,8 +808,33 @@ class DownloadManager {
   final bool Function()? getUseSongLyricsV2;
   final String? Function()? getCurrentPlayingTrackId;
   final AppLogger? _logger;
-  final int maxConcurrent;
+  int _maxConcurrent;
+  final int _maxRetryAttempts;
+  final Duration retryBaseDelay;
+  final Duration retryMaxDelay;
+  final Future<void> Function(Duration delay) _retryDelay;
+  final double Function() _randomDouble;
   final void Function(DownloadsState state)? _onStateChanged;
+
+  /// Active concurrency cap (bounded to `1..6`).
+  int get maxConcurrent => _maxConcurrent;
+
+  /// Updates the concurrent download limit (clamped to `1..6`), persists it,
+  /// and immediately fills newly available slots if queued items are waiting.
+  Future<void> setMaxConcurrent(int value) async {
+    final clamped = value.clamp(
+      kMinDownloadConcurrency,
+      kMaxDownloadConcurrency,
+    );
+    if (_disposed) return;
+    _maxConcurrent = clamped;
+    await _syncedStore.saveMaxConcurrent(clamped);
+    if (_disposed) return;
+    _emit(_state.copyWithFlags(maxConcurrent: clamped));
+    if (_pendingQueue.isNotEmpty) {
+      _schedulePump();
+    }
+  }
 
   int _maxStorageBytes;
   bool _wifiOnlyDownloads;
@@ -658,6 +868,7 @@ class DownloadManager {
     int? maxStorageBytes,
     bool? wifiOnlyDownloads,
     bool? autoDownloadStarred,
+    int? maxConcurrent,
   }) async {
     final prevCap = _effectiveCapBytes;
     if (maxStorageBytes != null) {
@@ -668,6 +879,9 @@ class DownloadManager {
     }
     if (autoDownloadStarred != null) {
       _autoDownloadStarred = autoDownloadStarred;
+    }
+    if (maxConcurrent != null) {
+      await setMaxConcurrent(maxConcurrent);
     }
     final nextCap = _effectiveCapBytes;
     if (maxStorageBytes != null &&
@@ -734,6 +948,9 @@ class DownloadManager {
           serverId: _state.serverId,
           tracks: updatedTracks,
           containers: _state.containers,
+          syncedCollections: _state.syncedCollections,
+          pinnedTrackIds: _state.pinnedTrackIds,
+          maxConcurrent: _maxConcurrent,
           backfillingLyrics: _state.backfillingLyrics,
           waitingForWifi: stillWifiOnly,
           isPaused: _isPaused,
@@ -826,6 +1043,9 @@ class DownloadManager {
           serverId: _state.serverId,
           tracks: updatedTracks,
           containers: _state.containers,
+          syncedCollections: _state.syncedCollections,
+          pinnedTrackIds: _state.pinnedTrackIds,
+          maxConcurrent: _maxConcurrent,
           backfillingLyrics: _state.backfillingLyrics,
           waitingForWifi: _state.waitingForWifi,
           isPaused: _isPaused,
@@ -867,10 +1087,14 @@ class DownloadManager {
     if (_disposed || _boundServerId != serverId || serverId.isEmpty) return;
     final trackRows = await _db.loadDownloadedTracks(serverId);
     final containerRows = await _db.loadDownloadContainers(serverId);
+    final syncedCollections = await _syncedStore.loadCollections(serverId);
+    final pinnedTrackIds = await _syncedStore.loadPinnedTrackIds(serverId);
     _applyDbSnapshot(
       serverId: serverId,
       trackRows: trackRows,
       containerRows: containerRows,
+      syncedCollections: syncedCollections,
+      pinnedTrackIds: pinnedTrackIds,
     );
   }
 
@@ -887,8 +1111,17 @@ class DownloadManager {
     _boundServerId = nextId;
 
     if (nextId.isEmpty) {
-      _emit(const DownloadsState());
+      _emit(DownloadsState(maxConcurrent: _maxConcurrent));
       return;
+    }
+
+    final savedConcurrency = await _syncedStore.loadMaxConcurrent();
+    if (_disposed || _bindEpoch != epoch || _boundServerId != nextId) return;
+    if (savedConcurrency != null) {
+      _maxConcurrent = savedConcurrency.clamp(
+        kMinDownloadConcurrency,
+        kMaxDownloadConcurrency,
+      );
     }
 
     if (DownloadStorage.isSupported) {
@@ -901,10 +1134,16 @@ class DownloadManager {
     if (_disposed || _bindEpoch != epoch || _boundServerId != nextId) return;
     final containerRows = await _db.loadDownloadContainers(nextId);
     if (_disposed || _bindEpoch != epoch || _boundServerId != nextId) return;
+    final syncedCollections = await _syncedStore.loadCollections(nextId);
+    if (_disposed || _bindEpoch != epoch || _boundServerId != nextId) return;
+    final pinnedTrackIds = await _syncedStore.loadPinnedTrackIds(nextId);
+    if (_disposed || _bindEpoch != epoch || _boundServerId != nextId) return;
     _applyDbSnapshot(
       serverId: nextId,
       trackRows: trackRows,
       containerRows: containerRows,
+      syncedCollections: syncedCollections,
+      pinnedTrackIds: pinnedTrackIds,
     );
   }
 
@@ -912,6 +1151,8 @@ class DownloadManager {
     required String serverId,
     required List<DownloadedTrack> trackRows,
     List<DownloadContainer>? containerRows,
+    List<SyncedCollection>? syncedCollections,
+    Set<String>? pinnedTrackIds,
   }) {
     if (_disposed || serverId != _boundServerId) return;
     final map = <String, OfflineTrackEntry>{};
@@ -957,6 +1198,9 @@ class DownloadManager {
         containers: containerRows != null
             ? _decodeContainers(containerRows)
             : _state.containers,
+        syncedCollections: syncedCollections ?? _state.syncedCollections,
+        pinnedTrackIds: pinnedTrackIds ?? _state.pinnedTrackIds,
+        maxConcurrent: _maxConcurrent,
         backfillingLyrics: _state.backfillingLyrics,
         waitingForWifi: _state.waitingForWifi,
         isPaused: _isPaused,
@@ -1004,7 +1248,26 @@ class DownloadManager {
   }
 
   Future<void> enqueueTracks(List<Track> tracks) async {
-    await _enqueueTracksInternal(tracks);
+    await _enqueueTracksInternal(tracks, markPinned: true);
+  }
+
+  /// Marks [trackId] as individually pinned so collection two-way sync pruning
+  /// will never remove it.
+  Future<void> pinTrack(String trackId) async {
+    final srv = _getServer();
+    if (_disposed || srv == null || trackId.isEmpty) return;
+    final next = await _syncedStore.addPinnedTrackIds(srv.id, [trackId]);
+    if (_disposed || _boundServerId != srv.id) return;
+    _emit(_state.copyWithFlags(pinnedTrackIds: next));
+  }
+
+  /// Removes [trackId] from individually pinned tracks.
+  Future<void> unpinTrack(String trackId) async {
+    final srv = _getServer();
+    if (_disposed || srv == null || trackId.isEmpty) return;
+    final next = await _syncedStore.removePinnedTrackId(srv.id, trackId);
+    if (_disposed || _boundServerId != srv.id) return;
+    _emit(_state.copyWithFlags(pinnedTrackIds: next));
   }
 
   /// Enqueues any starred tracks not already completed, queued, or downloading
@@ -1028,12 +1291,26 @@ class DownloadManager {
     return _enqueueTracksInternal(missing);
   }
 
-  Future<int> _enqueueTracksInternal(List<Track> tracks) async {
+  Future<int> _enqueueTracksInternal(
+    List<Track> tracks, {
+    bool markPinned = false,
+  }) async {
     final srv = _getServer();
     if (srv == null || tracks.isEmpty) return 0;
     if (!DownloadStorage.isSupported) return 0;
     if (_boundServerId != null && _boundServerId != srv.id) return 0;
     final epoch = _bindEpoch;
+
+    if (markPinned) {
+      final idsToPin = [
+        for (final t in tracks)
+          if (t.id.isNotEmpty) t.id,
+      ];
+      if (idsToPin.isNotEmpty) {
+        await _syncedStore.addPinnedTrackIds(srv.id, idsToPin);
+        if (_disposed || _bindEpoch != epoch) return 0;
+      }
+    }
 
     final root = await _resolveRootDir();
     if (_disposed || _bindEpoch != epoch) return 0;
@@ -1138,7 +1415,7 @@ class DownloadManager {
         trackIdsJson: Value(jsonEncode([for (final t in tracks) t.id])),
       ),
     );
-    await enqueueTracks(tracks);
+    await _enqueueTracksInternal(tracks, markPinned: false);
   }
 
   Future<void> enqueuePlaylist(Playlist playlist, List<Track> tracks) async {
@@ -1158,11 +1435,248 @@ class DownloadManager {
         trackIdsJson: Value(jsonEncode([for (final t in tracks) t.id])),
       ),
     );
-    await enqueueTracks(tracks);
+    await _enqueueTracksInternal(tracks, markPinned: false);
+  }
+
+  /// Toggles "Keep Synced Offline" for a downloaded album or playlist.
+  Future<void> setCollectionKeepSynced({
+    required String type,
+    required String id,
+    required bool keepSynced,
+    String? title,
+    String? subtitle,
+    String? coverId,
+    List<String>? trackIds,
+  }) async {
+    final srv = _getServer();
+    if (_disposed || srv == null || id.isEmpty) return;
+    if (keepSynced) {
+      final existingContainer = _state.containers
+          .where((c) => c.type == type && c.id == id)
+          .firstOrNull;
+      final existingSynced = _state.syncedCollectionFor(type, id);
+      final collection = SyncedCollection(
+        id: id,
+        type: type,
+        title: title ?? existingContainer?.title ?? existingSynced?.title ?? id,
+        subtitle:
+            subtitle ??
+            existingContainer?.subtitle ??
+            existingSynced?.subtitle ??
+            '',
+        coverId:
+            coverId ??
+            existingContainer?.coverId ??
+            existingSynced?.coverId ??
+            '',
+        trackIds:
+            trackIds ??
+            existingContainer?.trackIds ??
+            existingSynced?.trackIds ??
+            const [],
+        keepSynced: true,
+        lastSyncedAt: existingSynced?.lastSyncedAt,
+      );
+      final updated = await _syncedStore.upsertCollection(srv.id, collection);
+      if (_disposed || _boundServerId != srv.id) return;
+      _emit(_state.copyWithFlags(syncedCollections: updated));
+      _logger?.info(
+        '[downloads] Enabled Keep Synced Offline for $type "${collection.title}" ($id)',
+      );
+    } else {
+      final updated = await _syncedStore.removeCollection(srv.id, type, id);
+      if (_disposed || _boundServerId != srv.id) return;
+      _emit(_state.copyWithFlags(syncedCollections: updated));
+      _logger?.info(
+        '[downloads] Disabled Keep Synced Offline for $type ($id)',
+      );
+    }
+  }
+
+  /// Two-way synchronization for a collection (`playlist` or `album`):
+  ///
+  /// 1. Enqueues newly added tracks in [remoteTrackIds].
+  /// 2. Prunes tracks removed from the collection **only if** they are not
+  ///    referenced by any other synced collection, any other downloaded
+  ///    container, or individually pinned downloads.
+  /// 3. Persists the updated track list in both [SyncedCollectionStore] and
+  ///    `DownloadContainers`.
+  Future<CollectionSyncResult> syncCollection(
+    String collectionId,
+    List<String> remoteTrackIds, {
+    String? collectionType,
+    List<Track>? remoteTracks,
+    String? title,
+    String? subtitle,
+    String? coverId,
+  }) async {
+    final srv = _getServer();
+    if (_disposed ||
+        srv == null ||
+        collectionId.isEmpty ||
+        !DownloadStorage.isSupported) {
+      return CollectionSyncResult(collectionId: collectionId);
+    }
+
+    final persistedSynced = await _syncedStore.loadCollections(srv.id);
+    final pinnedIds = await _syncedStore.loadPinnedTrackIds(srv.id);
+    if (_disposed || _boundServerId != srv.id) {
+      return CollectionSyncResult(collectionId: collectionId);
+    }
+
+    final existingSynced = persistedSynced
+        .where(
+          (c) =>
+              c.id == collectionId &&
+              (collectionType == null || c.type == collectionType),
+        )
+        .firstOrNull;
+    final resolvedType = collectionType ?? existingSynced?.type ?? 'playlist';
+    final existingContainer = _state.containers
+        .where((c) => c.id == collectionId && c.type == resolvedType)
+        .firstOrNull;
+
+    final previousTrackIds = <String>{
+      ...?existingSynced?.trackIds,
+      ...?existingContainer?.trackIds,
+    };
+    final normalizedRemoteIds = <String>[];
+    final remoteSet = <String>{};
+    for (final tid in remoteTrackIds) {
+      if (tid.isNotEmpty && remoteSet.add(tid)) {
+        normalizedRemoteIds.add(tid);
+      }
+    }
+
+    // 1. Enqueue newly added tracks not yet completed/queued/downloading.
+    final remoteTrackById = <String, Track>{
+      if (remoteTracks != null)
+        for (final t in remoteTracks)
+          if (t.id.isNotEmpty) t.id: t,
+    };
+    final client = _getClient();
+    final tracksToEnqueue = <Track>[];
+    final addedTrackIds = <String>[];
+    for (final tid in normalizedRemoteIds) {
+      final existing = _state.tracks[tid];
+      if (existing != null &&
+          (existing.isCompleted ||
+              existing.status == DownloadTaskStatus.downloading ||
+              existing.status == DownloadTaskStatus.queued)) {
+        continue;
+      }
+      Track? track = remoteTrackById[tid] ?? existing?.track;
+      if (track == null && client != null) {
+        try {
+          track = await client.getSong(tid);
+        } catch (_) {}
+      }
+      track ??= Track(id: tid, title: tid);
+      tracksToEnqueue.add(track);
+      addedTrackIds.add(tid);
+    }
+    if (tracksToEnqueue.isNotEmpty) {
+      await _enqueueTracksInternal(tracksToEnqueue, markPinned: false);
+      if (_disposed || _boundServerId != srv.id) {
+        return CollectionSyncResult(
+          collectionId: collectionId,
+          addedTrackIds: addedTrackIds,
+        );
+      }
+    }
+
+    // 2. Two-way prune tracks removed from this collection with reference counting.
+    final removedCandidates = <String>[
+      for (final tid in previousTrackIds)
+        if (!remoteSet.contains(tid)) tid,
+    ];
+
+    final protectedIds = <String>{...pinnedIds};
+    for (final other in persistedSynced) {
+      if (other.id == collectionId && other.type == resolvedType) continue;
+      protectedIds.addAll(other.trackIds);
+    }
+    for (final other in _state.containers) {
+      if (other.id == collectionId && other.type == resolvedType) continue;
+      protectedIds.addAll(other.trackIds);
+    }
+
+    final prunedTrackIds = <String>[];
+    final keptSharedTrackIds = <String>[];
+    for (final tid in removedCandidates) {
+      if (protectedIds.contains(tid)) {
+        keptSharedTrackIds.add(tid);
+      } else {
+        prunedTrackIds.add(tid);
+      }
+    }
+
+    if (prunedTrackIds.isNotEmpty) {
+      await _deleteTracksByIds(srv.id, prunedTrackIds);
+      if (_disposed || _boundServerId != srv.id) {
+        return CollectionSyncResult(
+          collectionId: collectionId,
+          addedTrackIds: addedTrackIds,
+          prunedTrackIds: prunedTrackIds,
+          keptSharedTrackIds: keptSharedTrackIds,
+        );
+      }
+    }
+
+    // 3. Persist updated container & synced collection metadata.
+    final resolvedTitle =
+        title ?? existingContainer?.title ?? existingSynced?.title ?? collectionId;
+    final resolvedSubtitle =
+        subtitle ??
+        (resolvedType == 'playlist'
+            ? '${normalizedRemoteIds.length} tracks'
+            : (existingContainer?.subtitle ?? existingSynced?.subtitle ?? ''));
+    final resolvedCoverId =
+        coverId ?? existingContainer?.coverId ?? existingSynced?.coverId ?? '';
+
+    await _db.upsertDownloadContainer(
+      DownloadContainersCompanion.insert(
+        serverId: srv.id,
+        containerType: resolvedType,
+        containerId: collectionId,
+        title: resolvedTitle,
+        subtitle: Value(resolvedSubtitle),
+        coverId: Value(resolvedCoverId),
+        trackIdsJson: Value(jsonEncode(normalizedRemoteIds)),
+      ),
+    );
+
+    final updatedSynced = SyncedCollection(
+      id: collectionId,
+      type: resolvedType,
+      title: resolvedTitle,
+      subtitle: resolvedSubtitle,
+      coverId: resolvedCoverId,
+      trackIds: List<String>.unmodifiable(normalizedRemoteIds),
+      keepSynced: true,
+      lastSyncedAt: DateTime.now(),
+    );
+    await _syncedStore.upsertCollection(srv.id, updatedSynced);
+    await _refreshFromDb(srv.id);
+
+    _logger?.info(
+      '[downloads] Two-way synced $resolvedType "$resolvedTitle" ($collectionId): '
+      '+${addedTrackIds.length} added, -${prunedTrackIds.length} pruned, '
+      '${keptSharedTrackIds.length} shared/pinned kept',
+    );
+
+    return CollectionSyncResult(
+      collectionId: collectionId,
+      addedTrackIds: List<String>.unmodifiable(addedTrackIds),
+      prunedTrackIds: List<String>.unmodifiable(prunedTrackIds),
+      keptSharedTrackIds: List<String>.unmodifiable(keptSharedTrackIds),
+    );
   }
 
   /// Re-fetches tracks for a downloaded album or playlist [container] from the
   /// server, updates the container's track list, and enqueues any missing tracks.
+  /// If the container is marked "Keep Synced Offline", also performs safe
+  /// reference-counted two-way pruning of removed tracks.
   /// Returns the number of newly enqueued tracks.
   Future<int> syncDownloadedCollection(OfflineContainerEntry container) async {
     final srv = _getServer();
@@ -1170,50 +1684,80 @@ class DownloadManager {
     if (_disposed || srv == null || client == null || !DownloadStorage.isSupported) {
       return 0;
     }
+    final isKeepSynced = _state.isCollectionSynced(
+      container.type,
+      container.id,
+    );
     try {
       if (container.type == 'playlist') {
         final playlist = await client.getPlaylist(container.id);
         if (_disposed || _boundServerId != srv.id) return 0;
         final tracks = playlist.entries;
+        final resolvedTitle =
+            playlist.name.isNotEmpty ? playlist.name : container.title;
+        final resolvedCover = playlist.displayCoverArt.isNotEmpty
+            ? playlist.displayCoverArt
+            : container.coverId;
+        if (isKeepSynced) {
+          final res = await syncCollection(
+            playlist.id,
+            [for (final t in tracks) t.id],
+            collectionType: 'playlist',
+            remoteTracks: tracks,
+            title: resolvedTitle,
+            subtitle: '${tracks.length} tracks',
+            coverId: resolvedCover,
+          );
+          return res.addedCount;
+        }
         await _db.upsertDownloadContainer(
           DownloadContainersCompanion.insert(
             serverId: srv.id,
             containerType: 'playlist',
             containerId: playlist.id,
-            title: playlist.name.isNotEmpty ? playlist.name : container.title,
+            title: resolvedTitle,
             subtitle: Value('${tracks.length} tracks'),
-            coverId: Value(
-              playlist.displayCoverArt.isNotEmpty
-                  ? playlist.displayCoverArt
-                  : container.coverId,
-            ),
+            coverId: Value(resolvedCover),
             trackIdsJson: Value(jsonEncode([for (final t in tracks) t.id])),
           ),
         );
-        return await _enqueueTracksInternal(tracks);
+        return await _enqueueTracksInternal(tracks, markPinned: false);
       }
       if (container.type == 'album') {
         final album = await client.getAlbum(container.id);
         if (_disposed || _boundServerId != srv.id) return 0;
         final tracks = album.songs;
+        final resolvedTitle =
+            album.name.isNotEmpty ? album.name : container.title;
+        final resolvedSubtitle = album.formattedArtist.isNotEmpty
+            ? album.formattedArtist
+            : container.subtitle;
+        final resolvedCover =
+            album.coverArt.isNotEmpty ? album.coverArt : container.coverId;
+        if (isKeepSynced) {
+          final res = await syncCollection(
+            album.id,
+            [for (final t in tracks) t.id],
+            collectionType: 'album',
+            remoteTracks: tracks,
+            title: resolvedTitle,
+            subtitle: resolvedSubtitle,
+            coverId: resolvedCover,
+          );
+          return res.addedCount;
+        }
         await _db.upsertDownloadContainer(
           DownloadContainersCompanion.insert(
             serverId: srv.id,
             containerType: 'album',
             containerId: album.id,
-            title: album.name.isNotEmpty ? album.name : container.title,
-            subtitle: Value(
-              album.formattedArtist.isNotEmpty
-                  ? album.formattedArtist
-                  : container.subtitle,
-            ),
-            coverId: Value(
-              album.coverArt.isNotEmpty ? album.coverArt : container.coverId,
-            ),
+            title: resolvedTitle,
+            subtitle: Value(resolvedSubtitle),
+            coverId: Value(resolvedCover),
             trackIdsJson: Value(jsonEncode([for (final t in tracks) t.id])),
           ),
         );
-        return await _enqueueTracksInternal(tracks);
+        return await _enqueueTracksInternal(tracks, markPinned: false);
       }
     } catch (e) {
       _logger?.warn(
@@ -1351,9 +1895,219 @@ class DownloadManager {
     _schedulePump();
   }
 
+  /// Re-queues all currently failed downloads for the active server.
+  /// Returns the number of failed tracks re-queued.
+  Future<int> retryAllFailed() async {
+    final srv = _getServer();
+    if (_disposed || srv == null || !DownloadStorage.isSupported) return 0;
+    final failed = _state.failedTransfers;
+    if (failed.isEmpty) return 0;
+    var count = 0;
+    for (final entry in failed) {
+      final trackId = entry.track.id;
+      await _db.updateDownloadProgress(
+        srv.id,
+        trackId,
+        status: 'queued',
+        bytesReceived: 0,
+        errorMessage: null,
+      );
+      if (!_pendingQueue.contains(trackId)) {
+        _pendingQueue.add(trackId);
+      }
+      count++;
+    }
+    _logger?.info('[downloads] Re-queued $count failed download(s)');
+    await _refreshFromDb(srv.id);
+    if (_disposed || _boundServerId != srv.id) return count;
+    _schedulePump();
+    return count;
+  }
+
+  /// Verifies that every completed download row has a non-empty file on disk.
+  ///
+  /// Missing or zero-byte files are either re-queued for download (when
+  /// [requeueMissing] is `true` and track metadata is valid) or removed as
+  /// orphaned DB entries (when [requeueMissing] is `false` or track metadata is
+  /// corrupt/unrecoverable). Also cleans up orphaned covers and empty
+  /// non-synced containers.
+  Future<DownloadVerifyRepairResult> verifyAndRepairDownloads({
+    bool requeueMissing = true,
+  }) async {
+    final srv = _getServer();
+    if (_disposed || srv == null || !DownloadStorage.isSupported) {
+      return const DownloadVerifyRepairResult();
+    }
+    final rows = await _db.loadDownloadedTracks(srv.id);
+    if (_disposed || _boundServerId != srv.id) {
+      return const DownloadVerifyRepairResult();
+    }
+
+    var checkedCount = 0;
+    var healthyCount = 0;
+    final requeuedTrackIds = <String>[];
+    final removedOrphanTrackIds = <String>[];
+    final coverPathsToCheck = <String>{};
+
+    for (final row in rows) {
+      if (row.status != 'completed') continue;
+      checkedCount++;
+
+      final isSaf = DownloadFolderService.isContentUri(row.localPath);
+      final bool fileHealthy;
+      if (row.localPath.isEmpty) {
+        fileHealthy = false;
+      } else if (isSaf) {
+        fileHealthy = row.fileBytes > 0;
+      } else {
+        fileHealthy =
+            DownloadStorage.fileExistsSync(row.localPath) &&
+            DownloadStorage.fileSizeSync(row.localPath) > 0;
+      }
+
+      if (fileHealthy) {
+        healthyCount++;
+        continue;
+      }
+
+      // Clean up corrupt/empty file if present on disk.
+      if (row.localPath.isNotEmpty && !isSaf) {
+        await DownloadStorage.deleteFileQuietly(row.localPath);
+      }
+
+      final hasRecoverableMetadata = _isRecoverableTrackRow(row);
+      if (requeueMissing && hasRecoverableMetadata) {
+        await _db.updateDownloadProgress(
+          srv.id,
+          row.trackId,
+          status: 'queued',
+          bytesReceived: 0,
+          totalBytes: 0,
+          errorMessage: null,
+        );
+        if (!_pendingQueue.contains(row.trackId)) {
+          _pendingQueue.add(row.trackId);
+        }
+        requeuedTrackIds.add(row.trackId);
+      } else {
+        await _db.deleteDownloadedTrack(srv.id, row.trackId);
+        await _syncedStore.removePinnedTrackId(srv.id, row.trackId);
+        if (row.coverPath != null && row.coverPath!.isNotEmpty) {
+          coverPathsToCheck.add(row.coverPath!);
+        }
+        removedOrphanTrackIds.add(row.trackId);
+      }
+    }
+
+    for (final coverPath in coverPathsToCheck) {
+      await _pruneOrphanedCover(srv.id, coverPath);
+    }
+    if (removedOrphanTrackIds.isNotEmpty) {
+      await _pruneEmptyContainers(srv.id);
+    }
+
+    await _refreshFromDb(srv.id);
+    if (!_disposed && _boundServerId == srv.id && requeuedTrackIds.isNotEmpty) {
+      _schedulePump();
+    }
+
+    _logger?.info(
+      '[downloads] Verify & repair checked $checkedCount completed track(s): '
+      '$healthyCount healthy, ${requeuedTrackIds.length} re-queued, '
+      '${removedOrphanTrackIds.length} orphan(s) removed',
+    );
+
+    return DownloadVerifyRepairResult(
+      checkedCount: checkedCount,
+      healthyCount: healthyCount,
+      requeuedCount: requeuedTrackIds.length,
+      removedOrphanCount: removedOrphanTrackIds.length,
+      requeuedTrackIds: List<String>.unmodifiable(requeuedTrackIds),
+      removedOrphanTrackIds: List<String>.unmodifiable(removedOrphanTrackIds),
+    );
+  }
+
+  static bool _isRecoverableTrackRow(DownloadedTrack row) {
+    if (row.trackId.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(row.trackJson);
+      if (decoded is! Map<String, dynamic>) return false;
+      final id = (decoded['id'] ?? '').toString();
+      return id.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _deleteTracksByIds(
+    String serverId,
+    List<String> trackIds,
+  ) async {
+    if (trackIds.isEmpty) return;
+    final localPathsToDelete = <String>{};
+    final coverPathsToCheck = <String>{};
+    final cancelledFutures = <Future<void>>[];
+
+    for (final tid in trackIds) {
+      final entry = _state.tracks[tid];
+      _pendingQueue.remove(tid);
+      final activeToken = _activeTokens.remove(tid);
+      final activeFuture = _activeFutures.remove(tid);
+      final activeTargetPath = _activeTargetPaths.remove(tid);
+      if (activeTargetPath != null && activeTargetPath.isNotEmpty) {
+        localPathsToDelete.add(activeTargetPath);
+      }
+      if (activeToken != null) {
+        activeToken.cancel();
+        if (activeFuture != null) {
+          cancelledFutures.add(activeFuture);
+        }
+      }
+      if (entry != null) {
+        if (entry.localPath.isNotEmpty) {
+          localPathsToDelete.add(entry.localPath);
+        }
+        final cp = entry.coverPath;
+        if (cp != null && cp.isNotEmpty) {
+          coverPathsToCheck.add(cp);
+        }
+      }
+    }
+
+    if (cancelledFutures.isNotEmpty) {
+      try {
+        await Future.wait(
+          cancelledFutures.map((f) => f.catchError((_) {})),
+        ).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+
+    for (final tid in trackIds) {
+      final latestRow = await _db.getDownloadedTrack(serverId, tid);
+      if (latestRow != null) {
+        if (latestRow.localPath.isNotEmpty) {
+          localPathsToDelete.add(latestRow.localPath);
+        }
+        final cp = latestRow.coverPath;
+        if (cp != null && cp.isNotEmpty) {
+          coverPathsToCheck.add(cp);
+        }
+      }
+    }
+
+    await _db.deleteDownloadedTracks(serverId, trackIds);
+    for (final localPath in localPathsToDelete) {
+      await DownloadStorage.deleteFileQuietly(localPath);
+    }
+    for (final coverPath in coverPathsToCheck) {
+      await _pruneOrphanedCover(serverId, coverPath);
+    }
+  }
+
   Future<void> removeTrackDownload(String trackId) async {
     final srv = _getServer();
     if (srv == null) return;
+    await _syncedStore.removePinnedTrackId(srv.id, trackId);
     final entry = _state.tracks[trackId];
     final wasQueued = _pendingQueue.remove(trackId);
     final activeToken = _activeTokens.remove(trackId);
@@ -1405,13 +2159,18 @@ class DownloadManager {
         .where((c) => c.type == type && c.id == id)
         .firstOrNull;
     await _db.deleteDownloadContainer(srv.id, type, id);
+    await _syncedStore.removeCollection(srv.id, type, id);
     if (container == null) {
       await _refreshFromDb(srv.id);
       return;
     }
 
-    final referencedElsewhere = <String>{};
+    final referencedElsewhere = <String>{..._state.pinnedTrackIds};
     for (final c in _state.containers) {
+      if (c.type == type && c.id == id) continue;
+      referencedElsewhere.addAll(c.trackIds);
+    }
+    for (final c in _state.syncedCollections) {
       if (c.type == type && c.id == id) continue;
       referencedElsewhere.addAll(c.trackIds);
     }
@@ -1513,6 +2272,7 @@ class DownloadManager {
     }
     final rows = await _db.loadDownloadedTracks(serverId);
     await _db.clearAllDownloadsForServer(serverId);
+    await _syncedStore.clearForServer(serverId);
     for (final path in activeTargetPaths) {
       await DownloadStorage.deleteFileQuietly(path);
     }
@@ -1549,6 +2309,9 @@ class DownloadManager {
         serverId: _state.serverId,
         tracks: updatedTracks,
         containers: _state.containers,
+        syncedCollections: _state.syncedCollections,
+        pinnedTrackIds: _state.pinnedTrackIds,
+        maxConcurrent: _maxConcurrent,
         backfillingLyrics: _state.backfillingLyrics,
         waitingForWifi: _state.waitingForWifi,
         isPaused: _isPaused,
@@ -1693,8 +2456,11 @@ class DownloadManager {
   Future<void> _pruneEmptyContainers(String serverId) async {
     final remainingRows = await _db.loadDownloadedTracks(serverId);
     final remainingIds = {for (final r in remainingRows) r.trackId};
+    final synced = await _syncedStore.loadCollections(serverId);
+    final syncedKeys = {for (final c in synced) c.storageKey};
     final containers = await _db.loadDownloadContainers(serverId);
     for (final c in containers) {
+      if (syncedKeys.contains('${c.containerType}:${c.containerId}')) continue;
       final trackIds = _decodeTrackIdList(c.trackIdsJson);
       final hasAny = trackIds.any(remainingIds.contains);
       if (!hasAny) {
@@ -1957,63 +2723,89 @@ class DownloadManager {
     await _refreshFromDb(serverId);
     if (isStale()) return;
 
-    final httpClient = _createHttpClient();
-    token.onCancel(httpClient.close);
     var lastUiProgressEmit = DateTime.fromMillisecondsSinceEpoch(0);
     var lastDbProgressWrite = DateTime.fromMillisecondsSinceEpoch(0);
     Future<void>? inFlightProgressWrite;
     String? createdSafUri;
     var completedInDb = false;
+    http.Client? httpClient;
     try {
-      final res = await DownloadStorage.downloadToFile(
-        client: httpClient,
-        uri: streamUri,
-        finalPath: downloadTargetPath,
-        cancelToken: token,
-        onProgress: (received, total) {
+      late DownloadFileResult res;
+      for (var attempt = 1; attempt <= _maxRetryAttempts; attempt++) {
+        httpClient?.close();
+        httpClient = _createHttpClient();
+        final activeClient = httpClient;
+        token.onCancel(activeClient.close);
+        try {
+          res = await DownloadStorage.downloadToFile(
+            client: activeClient,
+            uri: streamUri,
+            finalPath: downloadTargetPath,
+            cancelToken: token,
+            onProgress: (received, total) {
+              if (isStale()) return;
+              if (total > 0 && received >= total) return;
+              final now = DateTime.now();
+              if (now.difference(lastUiProgressEmit).inMilliseconds >= 150) {
+                lastUiProgressEmit = now;
+                _updateTrackProgressInMemory(
+                  serverId,
+                  track.id,
+                  bytesReceived: received,
+                  totalBytes: total,
+                );
+              }
+              if (now.difference(lastDbProgressWrite).inMilliseconds < 1000) {
+                return;
+              }
+              lastDbProgressWrite = now;
+              final prev = inFlightProgressWrite;
+              late final Future<void> writeFuture;
+              writeFuture = () async {
+                if (prev != null) {
+                  try {
+                    await prev;
+                  } catch (_) {}
+                }
+                if (isStale()) return;
+                try {
+                  await _db.updateDownloadProgress(
+                    serverId,
+                    track.id,
+                    status: 'downloading',
+                    bytesReceived: received,
+                    totalBytes: total,
+                  );
+                } catch (e) {
+                  _logger?.warn(
+                    '[downloads] Ignoring progress DB write error for "${track.title}" (${track.id}): $e',
+                  );
+                }
+              }();
+              inFlightProgressWrite = writeFuture;
+              unawaited(writeFuture);
+            },
+          );
+          break;
+        } catch (e) {
           if (isStale()) return;
-          if (total > 0 && received >= total) return;
-          final now = DateTime.now();
-          if (now.difference(lastUiProgressEmit).inMilliseconds >= 150) {
-            lastUiProgressEmit = now;
-            _updateTrackProgressInMemory(
-              serverId,
-              track.id,
-              bytesReceived: received,
-              totalBytes: total,
-            );
-          }
-          if (now.difference(lastDbProgressWrite).inMilliseconds < 1000) {
-            return;
-          }
-          lastDbProgressWrite = now;
-          final prev = inFlightProgressWrite;
-          late final Future<void> writeFuture;
-          writeFuture = () async {
-            if (prev != null) {
-              try {
-                await prev;
-              } catch (_) {}
-            }
-            if (isStale()) return;
-            try {
-              await _db.updateDownloadProgress(
-                serverId,
-                track.id,
-                status: 'downloading',
-                bytesReceived: received,
-                totalBytes: total,
-              );
-            } catch (e) {
-              _logger?.warn(
-                '[downloads] Ignoring progress DB write error for "${track.title}" (${track.id}): $e',
-              );
-            }
-          }();
-          inFlightProgressWrite = writeFuture;
-          unawaited(writeFuture);
-        },
-      );
+          final shouldRetry =
+              attempt < _maxRetryAttempts && isTransientDownloadError(e);
+          if (!shouldRetry) rethrow;
+          final delay = computeRetryBackoffDelay(
+            attempt - 1,
+            baseDelay: retryBaseDelay,
+            maxDelay: retryMaxDelay,
+            jitterFactor: _randomDouble(),
+          );
+          _logger?.warn(
+            '[downloads] Transient failure on "${track.title}" (${track.id}) '
+            '(attempt $attempt/$_maxRetryAttempts): $e — retrying in ${delay.inMilliseconds}ms',
+          );
+          await _sleepWithCancel(delay, token);
+          if (isStale()) return;
+        }
+      }
       if (isStale()) return;
 
       var resolvedFinalPath = res.finalPath;
@@ -2050,7 +2842,7 @@ class DownloadManager {
         );
         if (!DownloadStorage.fileExistsSync(targetCover)) {
           final coverUri = buildCoverArtUri(srv, coverId, size: 512);
-          if (coverUri != null) {
+          if (coverUri != null && httpClient != null) {
             try {
               final resp = await httpClient
                   .get(coverUri)
@@ -2164,8 +2956,36 @@ class DownloadManager {
       if (_activeTargetPaths[track.id] == downloadTargetPath) {
         _activeTargetPaths.remove(track.id);
       }
-      httpClient.close();
+      httpClient?.close();
     }
+  }
+
+  Future<void> _sleepWithCancel(
+    Duration delay,
+    DownloadTransferCancelToken token,
+  ) async {
+    if (delay <= Duration.zero || token.cancelled || _disposed) return;
+    final completer = Completer<void>();
+    token.onCancel(() {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    });
+    unawaited(
+      _retryDelay(delay).then<void>(
+        (_) {
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
+        },
+        onError: (_) {
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
+        },
+      ),
+    );
+    await completer.future;
   }
 
   Future<void> _pruneOrphanedCover(String serverId, String? coverPath) async {

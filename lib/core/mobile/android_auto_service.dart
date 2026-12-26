@@ -102,6 +102,10 @@ abstract final class AndroidAutoMediaIds {
   static const String albums = 'kikite:albums';
   static const String artists = 'kikite:artists';
   static const String playlists = 'kikite:playlists';
+  static const String upNext = 'kikite:up_next';
+  static const String genres = 'kikite:genres';
+  static const String radio = 'kikite:radio';
+  static const String podcasts = 'kikite:podcasts';
 
   static const String quickPicks = 'kikite:quick_picks';
   static const String quickPickPrefix = 'kikite:quick_pick:';
@@ -110,6 +114,13 @@ abstract final class AndroidAutoMediaIds {
   static const String shuffleAll = 'kikite:shuffle_all';
   static const String downloads = 'kikite:downloads';
   static const String shuffleDownloads = 'kikite:shuffle_downloads';
+  static const String upNextTrackPrefix = 'kikite:up_next_track:';
+  static const String genrePrefix = 'kikite:genre:';
+  static const String genreShufflePrefix = 'kikite:genre_shuffle:';
+  static const String genreTrackPrefix = 'kikite:genre_track:';
+  static const String radioStationPrefix = 'kikite:radio_station:';
+  static const String podcastChannelPrefix = 'kikite:podcast_channel:';
+  static const String podcastEpisodePrefix = 'kikite:podcast_episode:';
 
   static const String albumPrefix = 'kikite:album:';
   static const String albumShufflePrefix = 'kikite:album_shuffle:';
@@ -122,6 +133,18 @@ abstract final class AndroidAutoMediaIds {
 
   static String quickPickId(String id) => '$quickPickPrefix$id';
   static String starredTrackId(int index) => '$starredTrackPrefix$index';
+  static String upNextTrackId(int index) => '$upNextTrackPrefix$index';
+  static String genreId(String genre) =>
+      '$genrePrefix${Uri.encodeComponent(genre)}';
+  static String genreShuffleId(String genre) =>
+      '$genreShufflePrefix${Uri.encodeComponent(genre)}';
+  static String genreTrackId(String genre, int index) =>
+      '$genreTrackPrefix${Uri.encodeComponent(genre)}:$index';
+  static String radioStationId(String id) => '$radioStationPrefix$id';
+  static String podcastChannelId(String channelId) =>
+      '$podcastChannelPrefix$channelId';
+  static String podcastEpisodeId(String channelId, int index) =>
+      '$podcastEpisodePrefix$channelId:$index';
   static String albumId(String id) => '$albumPrefix$id';
   static String albumShuffleId(String id) => '$albumShufflePrefix$id';
   static String artistId(String id) => '$artistPrefix$id';
@@ -206,6 +229,10 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
     this.onStartMix,
     this.getCurrentTrackId,
     this.getCurrentTrack,
+    this.getQueue,
+    this.getCurrentQueueIndex,
+    this.onJumpToQueueIndex,
+    this.onPlayRadioStation,
     String? contentProviderAuthority,
     this.localeCodeProvider,
     this.logger,
@@ -238,6 +265,10 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
   final Future<void> Function(String trackId)? onStartMix;
   final String? Function()? getCurrentTrackId;
   final Track? Function()? getCurrentTrack;
+  final List<Track> Function()? getQueue;
+  final int Function()? getCurrentQueueIndex;
+  final Future<void> Function(int index)? onJumpToQueueIndex;
+  final Future<void> Function(InternetRadioStation station)? onPlayRadioStation;
   final String contentProviderAuthority;
   final String? Function()? localeCodeProvider;
   final AppLogger? logger;
@@ -256,6 +287,8 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
   }
 
   final Map<String, QuickPick> _cachedQuickPicks = {};
+  final Map<String, InternetRadioStation> _cachedRadioStations = {};
+  final Map<String, PodcastChannel> _cachedPodcastChannels = {};
 
   DownloadsState get _downloadsState =>
       getDownloadsState?.call() ??
@@ -296,6 +329,30 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
       }
       if (parentMediaId == AndroidAutoMediaIds.playlists) {
         return await _loadPlaylists();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.upNext) {
+        return _loadUpNextItems();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.genres) {
+        return await _loadGenres();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.radio) {
+        return await _loadRadioStations();
+      }
+      if (parentMediaId == AndroidAutoMediaIds.podcasts) {
+        return await _loadPodcastChannels();
+      }
+      if (parentMediaId.startsWith(AndroidAutoMediaIds.genrePrefix)) {
+        final genre = _decodeComponentSafe(
+          parentMediaId.substring(AndroidAutoMediaIds.genrePrefix.length),
+        );
+        return await _loadGenreTrackItems(genre);
+      }
+      if (parentMediaId.startsWith(AndroidAutoMediaIds.podcastChannelPrefix)) {
+        final channelId = parentMediaId.substring(
+          AndroidAutoMediaIds.podcastChannelPrefix.length,
+        );
+        return await _loadPodcastEpisodeItems(channelId);
       }
       if (parentMediaId.startsWith(AndroidAutoMediaIds.albumPrefix)) {
         final albumId = parentMediaId.substring(
@@ -352,6 +409,53 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
         final tracks = await _loadPlaylistTracks(parsed.$1);
         if (parsed.$2 < 0 || parsed.$2 >= tracks.length) return null;
         return _trackToMediaItem(tracks[parsed.$2], id: mediaId);
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.upNextTrackPrefix)) {
+        final idx = int.tryParse(
+          mediaId.substring(AndroidAutoMediaIds.upNextTrackPrefix.length),
+        );
+        final queue = getQueue?.call() ?? const <Track>[];
+        if (idx == null || idx < 0 || idx >= queue.length) return null;
+        return _trackToMediaItem(queue[idx], id: mediaId);
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.genreTrackPrefix)) {
+        final parsed = _splitIdAndIndex(
+          mediaId.substring(AndroidAutoMediaIds.genreTrackPrefix.length),
+        );
+        if (parsed == null) return null;
+        final genre = _decodeComponentSafe(parsed.$1);
+        final tracks = await _loadGenreTracks(genre);
+        if (parsed.$2 < 0 || parsed.$2 >= tracks.length) return null;
+        return _trackToMediaItem(tracks[parsed.$2], id: mediaId);
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.radioStationPrefix)) {
+        final stationId = mediaId.substring(
+          AndroidAutoMediaIds.radioStationPrefix.length,
+        );
+        final station = await _resolveRadioStation(stationId);
+        return station == null ? null : _radioStationToMediaItem(station);
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.podcastEpisodePrefix)) {
+        final parsed = _splitIdAndIndex(
+          mediaId.substring(AndroidAutoMediaIds.podcastEpisodePrefix.length),
+        );
+        if (parsed == null) return null;
+        final episodes = await _loadPodcastEpisodes(parsed.$1);
+        if (parsed.$2 < 0 || parsed.$2 >= episodes.length) return null;
+        final channel = _cachedPodcastChannels[parsed.$1];
+        return _podcastEpisodeToMediaItem(
+          episodes[parsed.$2],
+          channelId: parsed.$1,
+          index: parsed.$2,
+          channel: channel,
+        );
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.podcastChannelPrefix)) {
+        final channelId = mediaId.substring(
+          AndroidAutoMediaIds.podcastChannelPrefix.length,
+        );
+        final channel = await _resolvePodcastChannel(channelId);
+        return channel == null ? null : _podcastChannelToMediaItem(channel);
       }
       if (mediaId.startsWith(AndroidAutoMediaIds.albumPrefix)) {
         final albumId = mediaId.substring(
@@ -425,6 +529,82 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
           AndroidAutoMediaIds.quickPickPrefix.length,
         );
         await _playQuickPickById(pickId);
+        return;
+      }
+      if (mediaId == AndroidAutoMediaIds.upNext) {
+        final queue = getQueue?.call() ?? const <Track>[];
+        if (queue.isNotEmpty) {
+          final currentIdx = (getCurrentQueueIndex?.call() ?? 0).clamp(
+            0,
+            queue.length - 1,
+          );
+          await _jumpToQueueIndex(currentIdx, queue);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.upNextTrackPrefix)) {
+        final idx = int.tryParse(
+          mediaId.substring(AndroidAutoMediaIds.upNextTrackPrefix.length),
+        );
+        final queue = getQueue?.call() ?? const <Track>[];
+        if (idx != null && idx >= 0 && idx < queue.length) {
+          await _jumpToQueueIndex(idx, queue);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.genreShufflePrefix)) {
+        final genre = _decodeComponentSafe(
+          mediaId.substring(AndroidAutoMediaIds.genreShufflePrefix.length),
+        );
+        final tracks = await _loadGenreTracks(genre);
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: true);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.genreTrackPrefix)) {
+        final parsed = _splitIdAndIndex(
+          mediaId.substring(AndroidAutoMediaIds.genreTrackPrefix.length),
+        );
+        if (parsed == null) return;
+        final genre = _decodeComponentSafe(parsed.$1);
+        final tracks = await _loadGenreTracks(genre);
+        if (tracks.isNotEmpty) {
+          final safeIndex = parsed.$2.clamp(0, tracks.length - 1);
+          await playTracks(tracks, startIndex: safeIndex, shuffle: false);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.genrePrefix)) {
+        final genre = _decodeComponentSafe(
+          mediaId.substring(AndroidAutoMediaIds.genrePrefix.length),
+        );
+        final tracks = await _loadGenreTracks(genre);
+        if (tracks.isNotEmpty) {
+          await playTracks(tracks, startIndex: 0, shuffle: false);
+        }
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.radioStationPrefix)) {
+        final stationId = mediaId.substring(
+          AndroidAutoMediaIds.radioStationPrefix.length,
+        );
+        await _playRadioStationById(stationId);
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.podcastEpisodePrefix)) {
+        final parsed = _splitIdAndIndex(
+          mediaId.substring(AndroidAutoMediaIds.podcastEpisodePrefix.length),
+        );
+        if (parsed == null) return;
+        await _playPodcastEpisode(parsed.$1, parsed.$2);
+        return;
+      }
+      if (mediaId.startsWith(AndroidAutoMediaIds.podcastChannelPrefix)) {
+        final channelId = mediaId.substring(
+          AndroidAutoMediaIds.podcastChannelPrefix.length,
+        );
+        await _playPodcastEpisode(channelId, 0);
         return;
       }
       if (mediaId.startsWith(AndroidAutoMediaIds.albumTrackPrefix)) {
@@ -700,6 +880,30 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
       asvc.MediaItem(
         id: AndroidAutoMediaIds.playlists,
         title: l10n.libraryPlaylists,
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.upNext,
+        title: l10n.playerUpNext,
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.genres,
+        title: l10n.libraryGenres,
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.radio,
+        title: l10n.radioTitle,
+        playable: false,
+        extras: _listStyleExtras,
+      ),
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.podcasts,
+        title: l10n.podcastsTitle,
         playable: false,
         extras: _listStyleExtras,
       ),
@@ -987,6 +1191,392 @@ class AndroidAutoBrowseDelegate implements AndroidAutoMediaHandler {
           id: AndroidAutoMediaIds.trackId(entry.track.id),
         ),
     ];
+  }
+
+  List<asvc.MediaItem> _loadUpNextItems() {
+    final queue = getQueue?.call() ?? const <Track>[];
+    if (queue.isEmpty) return const [];
+    final limit = queue.length > 100 ? 100 : queue.length;
+    return [
+      for (var i = 0; i < limit; i++)
+        _trackToMediaItem(
+          queue[i],
+          id: AndroidAutoMediaIds.upNextTrackId(i),
+        ),
+    ];
+  }
+
+  Future<void> _jumpToQueueIndex(int index, List<Track> queue) async {
+    final jump = onJumpToQueueIndex;
+    if (jump != null) {
+      await jump(index);
+      return;
+    }
+    if (queue.isNotEmpty && index >= 0 && index < queue.length) {
+      await playTracks(queue, startIndex: index, shuffle: false);
+    }
+  }
+
+  Future<List<asvc.MediaItem>> _loadGenres() async {
+    final l10n = _resolveL10n();
+    final client = getClient();
+    if (!_effectiveOffline && client != null) {
+      try {
+        final genres = await client.getGenres();
+        final valid = genres
+            .where((g) => g.value.trim().isNotEmpty)
+            .take(200)
+            .toList(growable: false);
+        if (valid.isNotEmpty) {
+          return [
+            for (final g in valid)
+              asvc.MediaItem(
+                id: AndroidAutoMediaIds.genreId(g.value.trim()),
+                title: g.value.trim(),
+                displaySubtitle: g.songCount > 0
+                    ? l10n.trackCountLabel(g.songCount)
+                    : null,
+                playable: false,
+              ),
+          ];
+        }
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] getGenres failed, falling back to offline genres: $e',
+        );
+      }
+    }
+    final offlineGenres = _offlineGenres();
+    return [
+      for (final g in offlineGenres)
+        asvc.MediaItem(
+          id: AndroidAutoMediaIds.genreId(g.value),
+          title: g.value,
+          displaySubtitle: g.songCount > 0
+              ? l10n.trackCountLabel(g.songCount)
+              : null,
+          playable: false,
+        ),
+    ];
+  }
+
+  Future<List<Track>> _loadGenreTracks(String genre) async {
+    final trimmed = genre.trim();
+    if (trimmed.isEmpty) return const [];
+    final client = getClient();
+    if (!_effectiveOffline && client != null) {
+      try {
+        final songs = await client.getSongsByGenre(trimmed, count: 50);
+        if (songs.isNotEmpty) return songs;
+      } catch (e) {
+        logger?.warn(
+          '[android-auto] getSongsByGenre($trimmed) failed, checking offline cache: $e',
+        );
+      }
+    }
+    return _offlineGenreTracks(trimmed);
+  }
+
+  Future<List<asvc.MediaItem>> _loadGenreTrackItems(String genre) async {
+    final tracks = await _loadGenreTracks(genre);
+    if (tracks.isEmpty) return const [];
+    final l10n = _resolveL10n();
+    return [
+      asvc.MediaItem(
+        id: AndroidAutoMediaIds.genreShuffleId(genre),
+        title: l10n.commonShuffle,
+        displaySubtitle: l10n.trackCountLabel(tracks.length),
+        playable: true,
+      ),
+      for (var i = 0; i < tracks.length; i++)
+        _trackToMediaItem(
+          tracks[i],
+          id: AndroidAutoMediaIds.genreTrackId(genre, i),
+        ),
+    ];
+  }
+
+  Future<List<asvc.MediaItem>> _loadRadioStations() async {
+    final client = getClient();
+    if (_effectiveOffline || client == null) return const [];
+    try {
+      final stations = await client.getInternetRadioStations();
+      final valid = stations
+          .where((s) => s.streamUrl.trim().isNotEmpty)
+          .toList(growable: false);
+      _cachedRadioStations
+        ..clear()
+        ..addEntries(
+          valid.map(
+            (s) => MapEntry(s.id.isNotEmpty ? s.id : s.streamUrl, s),
+          ),
+        );
+      return [for (final s in valid) _radioStationToMediaItem(s)];
+    } catch (e) {
+      logger?.warn('[android-auto] getInternetRadioStations failed: $e');
+      return const [];
+    }
+  }
+
+  Future<InternetRadioStation?> _resolveRadioStation(String stationId) async {
+    final cached = _cachedRadioStations[stationId];
+    if (cached != null) return cached;
+    final client = getClient();
+    if (_effectiveOffline || client == null) return null;
+    try {
+      final stations = await client.getInternetRadioStations();
+      final valid = stations.where((s) => s.streamUrl.trim().isNotEmpty);
+      _cachedRadioStations
+        ..clear()
+        ..addEntries(
+          valid.map(
+            (s) => MapEntry(s.id.isNotEmpty ? s.id : s.streamUrl, s),
+          ),
+        );
+      return _cachedRadioStations[stationId];
+    } catch (e) {
+      logger?.warn('[android-auto] _resolveRadioStation($stationId) failed: $e');
+      return null;
+    }
+  }
+
+  Future<void> _playRadioStationById(String stationId) async {
+    if (_effectiveOffline) return;
+    final station = await _resolveRadioStation(stationId);
+    if (station == null) return;
+    final handler = onPlayRadioStation;
+    if (handler != null) {
+      await handler(station);
+      return;
+    }
+    final streamUrl = station.streamUrl.trim();
+    if (streamUrl.isEmpty) return;
+    final track = Track(
+      id: 'radio:${station.id.isNotEmpty ? station.id : streamUrl}',
+      title: station.name.trim().isNotEmpty ? station.name.trim() : streamUrl,
+      artist: _resolveL10n().radioTitle,
+      album: station.homePageUrl.trim(),
+      coverArt: station.coverArt.trim(),
+      duration: 0,
+      path: streamUrl,
+    );
+    await playTracks([track], startIndex: 0, shuffle: false);
+  }
+
+  Future<List<asvc.MediaItem>> _loadPodcastChannels() async {
+    final client = getClient();
+    if (_effectiveOffline || client == null) return const [];
+    try {
+      final channels = await client.getPodcasts(includeEpisodes: true);
+      _cachedPodcastChannels
+        ..clear()
+        ..addEntries(channels.map((c) => MapEntry(c.id, c)));
+      return [for (final c in channels) _podcastChannelToMediaItem(c)];
+    } catch (e) {
+      logger?.warn('[android-auto] getPodcasts failed: $e');
+      return const [];
+    }
+  }
+
+  Future<PodcastChannel?> _resolvePodcastChannel(String channelId) async {
+    final cached = _cachedPodcastChannels[channelId];
+    if (cached != null) return cached;
+    final client = getClient();
+    if (_effectiveOffline || client == null) return null;
+    try {
+      final channels = await client.getPodcasts(
+        includeEpisodes: true,
+        id: channelId,
+      );
+      for (final c in channels) {
+        _cachedPodcastChannels[c.id] = c;
+      }
+      return _cachedPodcastChannels[channelId];
+    } catch (e) {
+      logger?.warn('[android-auto] _resolvePodcastChannel($channelId) failed: $e');
+      return null;
+    }
+  }
+
+  Future<List<PodcastEpisode>> _loadPodcastEpisodes(String channelId) async {
+    if (_effectiveOffline) return const [];
+    var channel = _cachedPodcastChannels[channelId];
+    if (channel == null || channel.episodes.isEmpty) {
+      final client = getClient();
+      if (client != null) {
+        try {
+          final channels = await client.getPodcasts(
+            includeEpisodes: true,
+            id: channelId,
+          );
+          for (final c in channels) {
+            _cachedPodcastChannels[c.id] = c;
+          }
+          channel = _cachedPodcastChannels[channelId];
+        } catch (e) {
+          logger?.warn(
+            '[android-auto] getPodcasts(id: $channelId) failed: $e',
+          );
+        }
+      }
+    }
+    if (channel == null) return const [];
+    return _playablePodcastEpisodes(channel.episodes);
+  }
+
+  Future<List<asvc.MediaItem>> _loadPodcastEpisodeItems(
+    String channelId,
+  ) async {
+    final episodes = await _loadPodcastEpisodes(channelId);
+    if (episodes.isEmpty) return const [];
+    final channel = _cachedPodcastChannels[channelId];
+    return [
+      for (var i = 0; i < episodes.length; i++)
+        _podcastEpisodeToMediaItem(
+          episodes[i],
+          channelId: channelId,
+          index: i,
+          channel: channel,
+        ),
+    ];
+  }
+
+  Future<void> _playPodcastEpisode(String channelId, int index) async {
+    if (_effectiveOffline) return;
+    final episodes = await _loadPodcastEpisodes(channelId);
+    if (episodes.isEmpty) return;
+    final channel = _cachedPodcastChannels[channelId];
+    final tracks = [
+      for (final ep in episodes) _podcastEpisodeToTrack(ep, channel: channel),
+    ];
+    final safeIndex = index.clamp(0, tracks.length - 1);
+    await playTracks(tracks, startIndex: safeIndex, shuffle: false);
+  }
+
+  List<SubsonicGenre> _offlineGenres() {
+    final counts = <String, int>{};
+    final displayNames = <String, String>{};
+    for (final entry in _downloadsState.completedTracks) {
+      final raw = entry.track.genre.trim();
+      if (raw.isEmpty) continue;
+      final key = raw.toLowerCase();
+      displayNames.putIfAbsent(key, () => raw);
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    final list = [
+      for (final kv in counts.entries)
+        SubsonicGenre(value: displayNames[kv.key]!, songCount: kv.value),
+    ]..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
+    return list;
+  }
+
+  List<Track> _offlineGenreTracks(String genre) {
+    final needle = genre.trim().toLowerCase();
+    return [
+      for (final entry in _downloadsState.completedTracks)
+        if (entry.track.genre.trim().toLowerCase() == needle) entry.track,
+    ];
+  }
+
+  static List<PodcastEpisode> _playablePodcastEpisodes(
+    List<PodcastEpisode> episodes,
+  ) {
+    return episodes
+        .where(
+          (e) =>
+              e.streamId.isNotEmpty ||
+              e.status == 'completed' ||
+              (e.status.isEmpty && e.id.isNotEmpty),
+        )
+        .toList(growable: false);
+  }
+
+  static Track _podcastEpisodeToTrack(
+    PodcastEpisode episode, {
+    PodcastChannel? channel,
+  }) {
+    final base = episode.track;
+    final album = base.album.isNotEmpty
+        ? base.album
+        : (channel?.title ?? '');
+    final coverArt = base.coverArt.isNotEmpty
+        ? base.coverArt
+        : (channel?.coverArt ?? '');
+    if (album == base.album && coverArt == base.coverArt) return base;
+    return Track(
+      id: base.id,
+      title: base.title,
+      artist: base.artist,
+      album: album,
+      coverArt: coverArt,
+      duration: base.duration,
+      year: base.year,
+      genre: base.genre,
+      bitRate: base.bitRate,
+      suffix: base.suffix,
+      contentType: base.contentType,
+      size: base.size,
+      path: base.path,
+    );
+  }
+
+  asvc.MediaItem _radioStationToMediaItem(InternetRadioStation station) {
+    final l10n = _resolveL10n();
+    final key = station.id.isNotEmpty ? station.id : station.streamUrl;
+    final title = station.name.trim().isNotEmpty
+        ? station.name.trim()
+        : station.streamUrl;
+    return asvc.MediaItem(
+      id: AndroidAutoMediaIds.radioStationId(key),
+      title: title,
+      artist: l10n.radioTitle,
+      displaySubtitle: station.homePageUrl.trim().isNotEmpty
+          ? station.homePageUrl.trim()
+          : l10n.radioLiveBadge,
+      artUri: _resolveCoverArtUri(station.coverArt),
+      playable: true,
+    );
+  }
+
+  asvc.MediaItem _podcastChannelToMediaItem(PodcastChannel channel) {
+    final l10n = _resolveL10n();
+    final title = channel.title.trim().isNotEmpty
+        ? channel.title.trim()
+        : channel.url;
+    final playableCount = _playablePodcastEpisodes(channel.episodes).length;
+    final subtitle = playableCount > 0
+        ? l10n.miscPodcastEpisodeCount(playableCount)
+        : (channel.description.trim().isNotEmpty
+              ? channel.description.trim()
+              : null);
+    return asvc.MediaItem(
+      id: AndroidAutoMediaIds.podcastChannelId(channel.id),
+      title: title,
+      displaySubtitle: subtitle,
+      artUri: _resolveCoverArtUri(channel.coverArt),
+      playable: false,
+    );
+  }
+
+  asvc.MediaItem _podcastEpisodeToMediaItem(
+    PodcastEpisode episode, {
+    required String channelId,
+    required int index,
+    PodcastChannel? channel,
+  }) {
+    final track = _podcastEpisodeToTrack(episode, channel: channel);
+    return _trackToMediaItem(
+      track,
+      id: AndroidAutoMediaIds.podcastEpisodeId(channelId, index),
+    );
+  }
+
+  static String _decodeComponentSafe(String value) {
+    try {
+      return Uri.decodeComponent(value);
+    } catch (_) {
+      return value;
+    }
   }
 
   Future<List<Track>> _loadAlbumTracks(String albumId) async {

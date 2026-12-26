@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/lifecycle/power_lifecycle.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/web/web_platform.dart';
 import 'admin_widgets.dart';
@@ -27,7 +28,7 @@ class AdminLogsTab extends StatefulWidget {
 class _AdminLogsTabState extends State<AdminLogsTab> {
   final TextEditingController _queryCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
-  Timer? _pollTimer;
+  LifecycleAwarePeriodicTimer? _pollTimer;
   String _level = '';
   bool _autoRefresh = true;
   bool _loading = true;
@@ -55,11 +56,13 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
 
   void _syncTimer() {
     _pollTimer?.cancel();
+    _pollTimer = null;
     if (_autoRefresh) {
-      _pollTimer = Timer.periodic(
-        const Duration(seconds: 2),
-        (_) => unawaited(_load(reset: false)),
-      );
+      _pollTimer = LifecycleAwarePeriodicTimer(
+        foregroundInterval: const Duration(seconds: 2),
+        fireOnResume: true,
+        onTick: () => unawaited(_load(reset: false)),
+      )..start();
     }
   }
 

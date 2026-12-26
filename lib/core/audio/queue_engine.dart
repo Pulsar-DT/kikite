@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -122,6 +123,77 @@ class QueueTransition {
   final bool trackChanged;
   final bool shouldSeekZero;
   final bool ended;
+}
+
+/// Snapshot of a non-empty queue and playback position saved before a
+/// destructive queue replacement so the user can undo the change.
+@immutable
+class QueueSnapshot {
+  const QueueSnapshot({
+    required this.queue,
+    required this.position,
+    required this.wasPlaying,
+    required this.reason,
+    required this.timestamp,
+  });
+
+  final QueueState queue;
+  final Duration position;
+  final bool wasPlaying;
+  final String reason;
+  final DateTime timestamp;
+
+  int get trackCount => queue.items.length;
+  Track? get currentTrack => queue.currentTrack;
+}
+
+/// Event emitted when a destructive queue change pushes a [QueueSnapshot] onto
+/// the undo ring buffer, allowing UI layers to surface an "Undo" SnackBar.
+@immutable
+class QueueUndoEvent {
+  const QueueUndoEvent({
+    required this.replacedTrackCount,
+    required this.reason,
+    required this.snapshot,
+    this.shouldPromptUser = true,
+  });
+
+  final int replacedTrackCount;
+  final String reason;
+  final QueueSnapshot snapshot;
+  final bool shouldPromptUser;
+}
+
+/// Bounded FIFO ring buffer of [QueueSnapshot] entries for queue undo.
+class QueueUndoBuffer {
+  QueueUndoBuffer({int maxEntries = defaultMaxEntries})
+    : maxEntries = maxEntries < 1 ? 1 : maxEntries;
+
+  static const int defaultMaxEntries = 5;
+
+  final int maxEntries;
+  final ListQueue<QueueSnapshot> _entries = ListQueue<QueueSnapshot>();
+
+  bool get canUndo => _entries.isNotEmpty;
+  int get length => _entries.length;
+  QueueSnapshot? get latest => _entries.isEmpty ? null : _entries.last;
+  List<QueueSnapshot> get entries => List<QueueSnapshot>.unmodifiable(_entries);
+
+  /// Records [snapshot] if it contains at least one track, evicting the oldest
+  /// entry when the buffer is at [maxEntries].
+  void push(QueueSnapshot snapshot) {
+    if (snapshot.queue.isEmpty) return;
+    while (_entries.length >= maxEntries) {
+      _entries.removeFirst();
+    }
+    _entries.addLast(snapshot);
+  }
+
+  /// Pops and returns the most recent snapshot, or `null` if empty.
+  QueueSnapshot? pop() => _entries.isEmpty ? null : _entries.removeLast();
+
+  /// Clears all stored snapshots.
+  void clear() => _entries.clear();
 }
 
 class QueueEngine {

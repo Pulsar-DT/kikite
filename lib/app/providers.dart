@@ -4554,6 +4554,28 @@ final isDeviceOfflineProvider = Provider<bool>((ref) {
   );
 });
 
+/// Broadcast bus that debounces `offline -> online` connectivity transitions
+/// (combining [isDeviceOfflineProvider] and active server reachability) and
+/// notifies mounted [StaleWhileRevalidateNotifier] instances to silently
+/// revalidate stale or errored data in the background.
+final swrReconnectBusProvider = Provider<SwrReconnectBus>((ref) {
+  bool readOffline() =>
+      ref.read(isDeviceOfflineProvider) ||
+      !ref.read(serversProvider).reachable;
+
+  final bus = SwrReconnectBus(initialOffline: readOffline());
+
+  ref.listen<bool>(isDeviceOfflineProvider, (_, _) {
+    bus.updateConnectivity(isOffline: readOffline());
+  });
+  ref.listen<bool>(serversProvider.select((s) => s.reachable), (_, _) {
+    bus.updateConnectivity(isOffline: readOffline());
+  });
+
+  ref.onDispose(bus.dispose);
+  return bus;
+});
+
 /// Platform audio engine provider; overridden with `FakePlayerService` in tests.
 final playerServiceProvider = Provider<PlayerService>((ref) {
   final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
@@ -6149,8 +6171,8 @@ final onzokuUploadLibraryProvider = FutureProvider<OnzokuUploadLibrary?>((
   }
 });
 
-/// Admin-only list of per-user upload libraries on Onzoku (`owner.isNotEmpty`).
-final onzokuAdminLibrariesProvider = FutureProvider<List<OnzokuLibraryItem>>((
+/// Admin-only list of all libraries registered on an Onzoku server.
+final onzokuLibrariesProvider = FutureProvider<List<OnzokuLibraryItem>>((
   ref,
 ) async {
   final srv = ref.watch(activeServerProvider);
@@ -6159,11 +6181,18 @@ final onzokuAdminLibrariesProvider = FutureProvider<List<OnzokuLibraryItem>>((
     return const [];
   }
   try {
-    final all = await client.getOnzokuLibraries();
-    return all.where((l) => l.isUserOwned).toList(growable: false);
+    return await client.getOnzokuLibraries();
   } on SubsonicException {
     return const [];
   }
+});
+
+/// Admin-only list of legacy per-user upload libraries on Onzoku (`owner.isNotEmpty`).
+final onzokuAdminLibrariesProvider = FutureProvider<List<OnzokuLibraryItem>>((
+  ref,
+) async {
+  final all = await ref.watch(onzokuLibrariesProvider.future);
+  return all.where((l) => l.isUserOwned).toList(growable: false);
 });
 
 class PlaybackNotifier extends Notifier<PlaybackState> {

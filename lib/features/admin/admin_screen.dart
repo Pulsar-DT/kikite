@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/lifecycle/power_lifecycle.dart';
 import '../../core/theme/display_topology.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/widgets.dart';
@@ -60,7 +61,7 @@ class ServerAdminScreen extends ConsumerStatefulWidget {
 
 class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   AdminArea _area = AdminArea.overview;
-  Timer? _scanPollTimer;
+  LifecycleAwarePeriodicTimer? _scanPollTimer;
   Duration? _scanPollInterval;
   bool _scanPollInFlight = false;
   int _loadSeq = 0;
@@ -109,10 +110,11 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
     _scanPollTimer = null;
     _scanPollInterval = desired;
     if (desired != null) {
-      _scanPollTimer = Timer.periodic(
-        desired,
-        (_) => unawaited(_refreshScanOnly()),
-      );
+      _scanPollTimer = LifecycleAwarePeriodicTimer(
+        foregroundInterval: desired,
+        fireOnResume: true,
+        onTick: () => unawaited(_refreshScanOnly()),
+      )..start();
     }
   }
 

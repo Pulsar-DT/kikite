@@ -12,6 +12,7 @@ import '../../core/api/subsonic_models.dart';
 import '../../core/audio/playback_helpers.dart';
 import '../../core/cache/server_cache.dart';
 import '../../core/downloads/download_storage.dart';
+import '../../core/lifecycle/power_lifecycle.dart';
 import '../../core/mix/mix_engine.dart';
 import '../../core/theme/display_topology.dart';
 import '../../core/theme/haptics.dart';
@@ -464,7 +465,7 @@ class _HeroBanner extends ConsumerStatefulWidget {
 
 class _HeroBannerState extends ConsumerState<_HeroBanner> {
   final PageController _pageCtrl = PageController();
-  Timer? _autoTimer;
+  LifecycleAwarePeriodicTimer? _autoTimer;
   int _index = 0;
   bool _tickersEnabled = true;
   bool _disableAnimations = false;
@@ -652,18 +653,22 @@ class _HeroBannerState extends ConsumerState<_HeroBanner> {
 
   void _restartAutoScroll() {
     _autoTimer?.cancel();
+    _autoTimer = null;
     if (_slideCount <= 1 || !_tickersEnabled || _disableAnimations) return;
-    _autoTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!mounted || !_pageCtrl.hasClients || _slideCount <= 1) return;
-      final next = (_index + 1) % _slideCount;
-      unawaited(
-        _pageCtrl.animateToPage(
-          next,
-          duration: const Duration(milliseconds: 420),
-          curve: Curves.easeOutCubic,
-        ),
-      );
-    });
+    _autoTimer = LifecycleAwarePeriodicTimer(
+      foregroundInterval: const Duration(seconds: 5),
+      onTick: () {
+        if (!mounted || !_pageCtrl.hasClients || _slideCount <= 1) return;
+        final next = (_index + 1) % _slideCount;
+        unawaited(
+          _pageCtrl.animateToPage(
+            next,
+            duration: const Duration(milliseconds: 420),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      },
+    )..start();
   }
 
   void _goToPage(int target) {

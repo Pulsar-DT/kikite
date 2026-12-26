@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
 
 import '../api/subsonic_models.dart' show ServerConfig, Track;
+import '../lifecycle/power_lifecycle.dart';
 import '../logging/app_logger.dart';
 import 'equalizer.dart';
 import 'playback_quality.dart';
@@ -21,8 +22,10 @@ class MediaKitPlayerService implements PlayerService {
     Player? player,
     this._logger,
     this._getActiveServer,
+    AppPowerLifecycle? powerLifecycle,
     @visibleForTesting this._standbyPlayerFactory,
   }) : _injectedPlayer = player != null,
+       _powerLifecycle = powerLifecycle ?? AppPowerLifecycle.instance,
        _player = _initAndCreatePlayer(player) {
     _webVisualizer = WebAudioVisualizer(
       onBands: (bands) {
@@ -33,6 +36,10 @@ class MediaKitPlayerService implements PlayerService {
       isServerCorsSafe: _isActiveServerCorsSafe,
       logWarn: _logWarn,
     );
+    _powerLifecycle.addListener(_onPowerLifecycleChanged);
+    if (kIsWeb && _powerLifecycle.isBackgrounded) {
+      _webVisualizer.setBackgrounded(true);
+    }
     _logInfo(
       '[media_kit] Player initialized '
       '(injected=$_injectedPlayer, libmpv=${_selectedLibmpvPath ?? 'default'})',
@@ -126,6 +133,7 @@ class MediaKitPlayerService implements PlayerService {
     );
   }
   final ServerConfig? Function()? _getActiveServer;
+  final AppPowerLifecycle _powerLifecycle;
   late final WebAudioVisualizer _webVisualizer;
   Player _player;
   final List<PlaybackTrackSource> _sources = [];
@@ -134,6 +142,7 @@ class MediaKitPlayerService implements PlayerService {
   RepeatMode _repeatMode = RepeatMode.off;
   ReplayGainMode _replayGainMode = ReplayGainMode.auto;
   double _replayGainPreAmpDb = 0.0;
+  double _replayGainFallbackPreAmpDb = 0.0;
   bool _preferAlbumReplayGain = false;
   double _userVolume = 1.0;
   double _crossfadeMultiplier = 1.0;
@@ -148,9 +157,17 @@ class MediaKitPlayerService implements PlayerService {
   int _playlistGen = 0;
   int _jumpGen = 0;
   Future<void> _mutationTail = Future<void>.value();
+  /// Capped desktop visualizer poll cadence (~60Hz, down from 8ms / 125Hz)
+  /// to avoid unnecessary libmpv property polling and CPU wakeups.
+  static const Duration visualizerPollInterval = Duration(milliseconds: 16);
+
   bool _visualizerEnabled = false;
   bool _pollingVisualizer = false;
   Timer? _visualizerTimer;
+
+  /// Exposed for tests to verify lifecycle-driven visualizer suspension.
+  @visibleForTesting
+  bool get isVisualizerTimerActive => _visualizerTimer != null;
   static const Duration _maxInterpLead = Duration(milliseconds: 500);
 
   bool _playing = false;
@@ -162,6 +179,7 @@ class MediaKitPlayerService implements PlayerService {
   String? _lastSentReplayGain;
   String? _lastSentVolumeGain;
   String? _lastSentReplayGainPreAmp;
+  String? _lastSentReplayGainFallback;
   double? _lastSentVolume;
   String? _lastSentGaplessValue;
   String? _lastSentPrefetch;
@@ -910,6 +928,7 @@ class MediaKitPlayerService implements PlayerService {
     _lastSentReplayGain = null;
     _lastSentVolumeGain = null;
     _lastSentReplayGainPreAmp = null;
+    _lastSentReplayGainFallback = null;
     _lastSentVolume = null;
     _lastSentGaplessValue = null;
     _lastSentPrefetch = null;
@@ -2071,18 +2090,16 @@ class MediaKitPlayerService implements PlayerService {
       final track = (idx >= 0 && idx < _crossfadeStandbySources.length)
           ? _crossfadeStandbySources[idx].track
           : null;
-      final rgScale =
-          (_replayGainMode != ReplayGainMode.off &&
-                  track != null &&
-                  track.replayGain.hasAny)
-              ? computeReplayGainScale(
-                  track.replayGain,
-                  _replayGainMode,
-                  preferAlbum: _preferAlbumReplayGain,
-                  preAmpDb: _replayGainPreAmpDb,
-                  maxScale: kMaxPositiveReplayGainScale,
-                )
-              : 1.0;
+      final rgScale = _replayGainMode != ReplayGainMode.off
+          ? computeReplayGainScale(
+              track?.replayGain,
+              _replayGainMode,
+              preferAlbum: _preferAlbumReplayGain,
+              preAmpDb: _replayGainPreAmpDb,
+              fallbackPreAmpDb: _replayGainFallbackPreAmpDb,
+              maxScale: kMaxPositiveReplayGainScale,
+            )
+          : 1.0;
       vol = (_userVolume * clamped * 100.0 * rgScale.clamp(0.0, 1.0))
           .clamp(0.0, 100.0);
     }
@@ -2855,10 +2872,39 @@ class MediaKitPlayerService implements PlayerService {
     return streamPos.inMicroseconds / 1000000.0;
   }
 
+  void _onPowerLifecycleChanged() {
+    final backgrounded = _powerLifecycle.isBackgrounded;
+    if (kIsWeb) {
+      _webVisualizer.setBackgrounded(backgrounded);
+      return;
+    }
+    if (backgrounded) {
+      if (_visualizerTimer != null) {
+        _stopVisualizerTimer();
+        _visualizerEnvelope.reset();
+        _visualizerSyncQueue.clear();
+        _lastPolledVisualizerPtsMod100 = null;
+        if (!_visualizerController.isClosed) {
+          _visualizerController.add(_zeroVisualizerBands);
+        }
+      }
+    } else if (_visualizerEnabled &&
+        !_dspConfig.audioExclusiveMode &&
+        _player.state.playing &&
+        _visualizerTimer == null) {
+      _emptyVisualizerPolls = 0;
+      _visualizerEnvelope.reset();
+      _visualizerSyncQueue.clear();
+      _lastPolledVisualizerPtsMod100 = null;
+      _startVisualizerTimer();
+    }
+  }
+
   void _drainReadyVisualizerSamples() {
     if (_visualizerController.isClosed ||
         !_visualizerEnabled ||
         _dspConfig.audioExclusiveMode ||
+        _powerLifecycle.isBackgrounded ||
         !_player.state.playing) {
       return;
     }
@@ -2869,10 +2915,10 @@ class MediaKitPlayerService implements PlayerService {
   }
 
   void _startVisualizerTimer() {
-    if (_dspConfig.audioExclusiveMode) return;
+    if (_dspConfig.audioExclusiveMode || _powerLifecycle.isBackgrounded) return;
     _visualizerTimer?.cancel();
     _visualizerTimer = Timer.periodic(
-      const Duration(milliseconds: 8),
+      visualizerPollInterval,
       (_) {
         _drainReadyVisualizerSamples();
         unawaited(_pollVisualizerSample());
@@ -2891,6 +2937,7 @@ class MediaKitPlayerService implements PlayerService {
         _isMutatingQueue ||
         !_visualizerEnabled ||
         _dspConfig.audioExclusiveMode ||
+        _powerLifecycle.isBackgrounded ||
         _activeVisualizerFilter == null ||
         _visualizerController.isClosed) {
       return;
@@ -3347,6 +3394,9 @@ class MediaKitPlayerService implements PlayerService {
         case 'replaygain-preamp':
           if (_lastSentReplayGainPreAmp == value) return;
           _lastSentReplayGainPreAmp = value;
+        case 'replaygain-fallback':
+          if (_lastSentReplayGainFallback == value) return;
+          _lastSentReplayGainFallback = value;
       }
     }
     await _setPlayerProperty(player, key, value);
@@ -3404,6 +3454,12 @@ class MediaKitPlayerService implements PlayerService {
         'replaygain-preamp',
         _replayGainPreAmpDb.toStringAsFixed(1),
       ),
+      if (!kIsWeb)
+        _setCachedReplayGainProperty(
+          player,
+          'replaygain-fallback',
+          _replayGainFallbackPreAmpDb.toStringAsFixed(1),
+        ),
     ]);
   }
 
@@ -3421,18 +3477,16 @@ class MediaKitPlayerService implements PlayerService {
       final srcs = sourcesOverride ?? _sources;
       final idx = index ?? player.state.playlist.index;
       final track = (idx >= 0 && idx < srcs.length) ? srcs[idx].track : null;
-      final rgScale =
-          (_replayGainMode != ReplayGainMode.off &&
-                  track != null &&
-                  track.replayGain.hasAny)
-              ? computeReplayGainScale(
-                  track.replayGain,
-                  _replayGainMode,
-                  preferAlbum: _preferAlbumReplayGain,
-                  preAmpDb: _replayGainPreAmpDb,
-                  maxScale: kMaxPositiveReplayGainScale,
-                )
-              : 1.0;
+      final rgScale = _replayGainMode != ReplayGainMode.off
+          ? computeReplayGainScale(
+              track?.replayGain,
+              _replayGainMode,
+              preferAlbum: _preferAlbumReplayGain,
+              preAmpDb: _replayGainPreAmpDb,
+              fallbackPreAmpDb: _replayGainFallbackPreAmpDb,
+              maxScale: kMaxPositiveReplayGainScale,
+            )
+          : 1.0;
       if (isActive && _webVisualizer.isAvailable) {
         final boostDb = computePositiveReplayGainBoostDb(rgScale);
         _webVisualizer.setReplayGainBoostDb(boostDb);
@@ -3484,18 +3538,27 @@ class MediaKitPlayerService implements PlayerService {
   Future<void> setReplayGain(
     ReplayGainMode mode, {
     double preAmpDb = 0.0,
+    double fallbackPreAmpDb = 0.0,
     bool preferAlbum = false,
     bool deferApply = false,
   }) {
     final clampedPreAmp = preAmpDb.isFinite
         ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
         : 0.0;
+    final clampedFallback = fallbackPreAmpDb.isFinite
+        ? fallbackPreAmpDb.clamp(
+            kReplayGainMinFallbackPreAmpDb,
+            kReplayGainMaxFallbackPreAmpDb,
+          )
+        : 0.0;
     final unchanged =
         _replayGainMode == mode &&
         (_replayGainPreAmpDb - clampedPreAmp).abs() < 1e-6 &&
+        (_replayGainFallbackPreAmpDb - clampedFallback).abs() < 1e-6 &&
         _preferAlbumReplayGain == preferAlbum;
     _replayGainMode = mode;
     _replayGainPreAmpDb = clampedPreAmp;
+    _replayGainFallbackPreAmpDb = clampedFallback;
     _preferAlbumReplayGain = preferAlbum;
     if (deferApply || _sources.isEmpty) {
       // Caller is about to call openPlaylist (or no active queue yet);
@@ -3509,6 +3572,7 @@ class MediaKitPlayerService implements PlayerService {
     _logInfo(
       '[media_kit] ReplayGain -> mode=${mode.id}, '
       'preAmp=${_replayGainPreAmpDb.toStringAsFixed(1)}dB, '
+      'fallback=${_replayGainFallbackPreAmpDb.toStringAsFixed(1)}dB, '
       'preferAlbum=$_preferAlbumReplayGain',
     );
     return _applyReplayGainAndVolume();
@@ -3553,6 +3617,7 @@ class MediaKitPlayerService implements PlayerService {
 
   @override
   Future<void> dispose() async {
+    _powerLifecycle.removeListener(_onPowerLifecycleChanged);
     _stopPositionInterpTimer();
     _stopVisualizerTimer();
     _webVisualizer.dispose();

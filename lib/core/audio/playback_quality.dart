@@ -308,6 +308,15 @@ enum ReplayGainMode {
 const double kReplayGainMinPreAmpDb = -12.0;
 const double kReplayGainMaxPreAmpDb = 12.0;
 
+/// Allowed fallback ReplayGain pre-amp adjustment range in dB for tracks
+/// without any ReplayGain tags.
+const double kReplayGainMinFallbackPreAmpDb = -12.0;
+const double kReplayGainMaxFallbackPreAmpDb = 12.0;
+
+/// Default fallback ReplayGain pre-amp in dB applied to untagged tracks when
+/// ReplayGain is enabled so they don't blast louder than tagged tracks.
+const double kReplayGainDefaultFallbackPreAmpDb = -4.0;
+
 /// Computes the effective ReplayGain adjustment in dB from [info].
 ///
 /// - [ReplayGainMode.off]: always returns `0.0`.
@@ -316,17 +325,22 @@ const double kReplayGainMaxPreAmpDb = 12.0;
 /// - [ReplayGainMode.auto]: uses album gain/peak when [preferAlbum] is true,
 ///   otherwise track gain/peak.
 ///
-/// Applies [preAmpDb], enforces an anti-clipping peak guard
+/// When [info] is null or has no finite track/album gain tags, applies
+/// [fallbackPreAmpDb] (clamped to `[kReplayGainMinFallbackPreAmpDb,
+/// kReplayGainMaxFallbackPreAmpDb]` and `[minDb, maxDb]`).
+///
+/// Otherwise applies [preAmpDb], enforces an anti-clipping peak guard
 /// (`<= 20 * log10(1.0 / peak)`), and clamps the result to `[minDb, maxDb]`.
 double computeReplayGainDb(
   ReplayGainInfo? info,
   ReplayGainMode mode, {
   bool preferAlbum = false,
   double preAmpDb = 0.0,
+  double fallbackPreAmpDb = 0.0,
   double minDb = -30.0,
   double maxDb = 12.0,
 }) {
-  if (mode == ReplayGainMode.off || info == null) return 0.0;
+  if (mode == ReplayGainMode.off) return 0.0;
 
   final useAlbum =
       mode == ReplayGainMode.album ||
@@ -334,7 +348,10 @@ double computeReplayGainDb(
 
   final double? gainDb;
   final double? peak;
-  if (useAlbum) {
+  if (info == null) {
+    gainDb = null;
+    peak = null;
+  } else if (useAlbum) {
     gainDb = info.albumGain ?? info.trackGain;
     peak = info.albumGain != null
         ? (info.albumPeak ?? info.trackPeak)
@@ -346,7 +363,14 @@ double computeReplayGainDb(
         : (info.albumPeak ?? info.trackPeak);
   }
 
-  if (gainDb == null || !gainDb.isFinite) return 0.0;
+  if (gainDb == null || !gainDb.isFinite) {
+    if (!fallbackPreAmpDb.isFinite || fallbackPreAmpDb == 0.0) return 0.0;
+    final clampedFallback = fallbackPreAmpDb.clamp(
+      kReplayGainMinFallbackPreAmpDb,
+      kReplayGainMaxFallbackPreAmpDb,
+    );
+    return clampedFallback.clamp(minDb, maxDb);
+  }
 
   final effectivePreAmp = preAmpDb.isFinite
       ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
@@ -372,16 +396,21 @@ double computeReplayGainDb(
 /// - [ReplayGainMode.auto]: uses album gain/peak when [preferAlbum] is true,
 ///   otherwise track gain/peak.
 ///
-/// Applies [preAmpDb], enforces an anti-clipping peak guard (`<= 1.0 / peak`),
-/// and clamps the final multiplier to `[0.0, maxScale]`.
+/// When [info] is null or has no finite track/album gain tags, applies
+/// [fallbackPreAmpDb] (clamped to `[kReplayGainMinFallbackPreAmpDb,
+/// kReplayGainMaxFallbackPreAmpDb]`).
+///
+/// Otherwise applies [preAmpDb], enforces an anti-clipping peak guard
+/// (`<= 1.0 / peak`), and clamps the final multiplier to `[0.0, maxScale]`.
 double computeReplayGainScale(
   ReplayGainInfo? info,
   ReplayGainMode mode, {
   bool preferAlbum = false,
   double preAmpDb = 0.0,
+  double fallbackPreAmpDb = 0.0,
   double maxScale = 1.0,
 }) {
-  if (mode == ReplayGainMode.off || info == null) return 1.0;
+  if (mode == ReplayGainMode.off) return 1.0;
 
   final useAlbum =
       mode == ReplayGainMode.album ||
@@ -389,7 +418,10 @@ double computeReplayGainScale(
 
   final double? gainDb;
   final double? peak;
-  if (useAlbum) {
+  if (info == null) {
+    gainDb = null;
+    peak = null;
+  } else if (useAlbum) {
     gainDb = info.albumGain ?? info.trackGain;
     peak = info.albumGain != null
         ? (info.albumPeak ?? info.trackPeak)
@@ -401,7 +433,18 @@ double computeReplayGainScale(
         : (info.albumPeak ?? info.trackPeak);
   }
 
-  if (gainDb == null || !gainDb.isFinite) return 1.0;
+  final upper = maxScale.isFinite && maxScale > 0.0 ? maxScale : 1.0;
+
+  if (gainDb == null || !gainDb.isFinite) {
+    if (!fallbackPreAmpDb.isFinite || fallbackPreAmpDb == 0.0) return 1.0;
+    final clampedFallback = fallbackPreAmpDb.clamp(
+      kReplayGainMinFallbackPreAmpDb,
+      kReplayGainMaxFallbackPreAmpDb,
+    );
+    final fallbackScale = math.pow(10.0, clampedFallback / 20.0).toDouble();
+    if (!fallbackScale.isFinite || fallbackScale < 0.0) return 1.0;
+    return fallbackScale.clamp(0.0, upper);
+  }
 
   final effectivePreAmp = preAmpDb.isFinite
       ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
@@ -417,7 +460,6 @@ double computeReplayGainScale(
     }
   }
 
-  final upper = maxScale.isFinite && maxScale > 0.0 ? maxScale : 1.0;
   return scale.clamp(0.0, upper);
 }
 

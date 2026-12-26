@@ -7,6 +7,8 @@ import '../../app/providers.dart';
 import '../api/subsonic_client.dart';
 import '../api/subsonic_models.dart';
 
+export 'swr_reconnect_bus.dart' show SwrReconnectBus;
+
 /// Base [AsyncNotifier] implementing local-first Stale-While-Revalidate (SWR):
 ///
 /// 1. Checks L1 in-memory [ServerCache].
@@ -21,16 +23,22 @@ import '../api/subsonic_models.dart';
 abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
   StaleWhileRevalidateNotifier({
     this.minRevalidateInterval = const Duration(seconds: 60),
-  });
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   /// Minimum age of an L2 cached entry before a background revalidation is
-  /// triggered on `build()`. Explicit [refresh] always revalidates.
+  /// triggered on `build()` or reconnect. Explicit [refresh] always
+  /// revalidates.
   final Duration minRevalidateInterval;
+  final DateTime Function() _clock;
 
   int _epoch = 0;
   String? _lastJson;
   bool _needsRevalidation = false;
   String? _needsRevalidationServerId;
+  DateTime? _lastFreshAt;
+  String? _lastFreshServerId;
+  bool _revalidating = false;
 
   /// Unique cache key for this resource (e.g. `'homeFeed'`, `'playlists'`).
   String get cacheKey;
@@ -65,15 +73,25 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
 
   @override
   Future<T> build() async {
+    final reconnectBus = ref.watch(swrReconnectBusProvider);
+    final unsubscribeReconnect = reconnectBus.register(() {
+      if (!ref.mounted) return;
+      unawaited(revalidateIfStale());
+    });
+    ref.onDispose(unsubscribeReconnect);
+
     final srv = ref.watch(activeServerProvider);
     final client = ref.watch(subsonicClientProvider);
     watchDependencies();
     final epoch = ++_epoch;
+    _revalidating = false;
     _lastJson = null;
 
     if (srv == null || client == null) {
       _needsRevalidation = false;
       _needsRevalidationServerId = null;
+      _lastFreshAt = null;
+      _lastFreshServerId = null;
       return emptyValue;
     }
 
@@ -101,7 +119,9 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
         final decoded = decodePayload(jsonDecode(entry.payloadJson));
         cache.set(srv.id, cacheKey, decoded);
         _lastJson = entry.payloadJson;
-        final age = DateTime.now().difference(entry.updatedAt);
+        _lastFreshAt = entry.updatedAt;
+        _lastFreshServerId = srv.id;
+        final age = _clock().difference(entry.updatedAt);
         final isFreshEnough =
             minRevalidateInterval > Duration.zero &&
             age >= Duration.zero &&
@@ -129,6 +149,8 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
     }
     _needsRevalidation = false;
     _needsRevalidationServerId = null;
+    _lastFreshAt = _clock();
+    _lastFreshServerId = srv.id;
     cache.set(srv.id, cacheKey, fresh);
     _persistAsync(scopeKey, fresh);
     onFreshData(srv, fresh);
@@ -160,12 +182,15 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
     if (!ref.mounted || epoch != _epoch) return;
     if (!force && ref.read(isDeviceOfflineProvider)) return;
 
+    _revalidating = true;
     final scopeKey = _scopeKeyFor(srv);
     try {
       final fresh = await fetchRemote(srv, client);
       if (!ref.mounted || epoch != _epoch) return;
       _needsRevalidation = false;
       _needsRevalidationServerId = null;
+      _lastFreshAt = _clock();
+      _lastFreshServerId = srv.id;
 
       final cache = ref.read(serverCacheProvider);
       cache.set(srv.id, cacheKey, fresh);
@@ -197,11 +222,45 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
       onFreshData(srv, fresh);
     } catch (e, st) {
       if (!ref.mounted || epoch != _epoch) return;
+      _needsRevalidation = true;
+      _needsRevalidationServerId = srv.id;
       // Preserve stale AsyncData on network/transient errors so cached UI stays usable.
       if (!state.hasValue) {
         state = AsyncError(e, st);
       }
+    } finally {
+      if (epoch == _epoch) {
+        _revalidating = false;
+      }
     }
+  }
+
+  bool _isStaleFor(ServerConfig srv) {
+    if (state.hasError) return true;
+    if (_needsRevalidation && _needsRevalidationServerId == srv.id) return true;
+    if (!state.hasValue) return false;
+    if (_lastFreshServerId != srv.id || _lastFreshAt == null) return true;
+    if (minRevalidateInterval <= Duration.zero) return true;
+    final age = _clock().difference(_lastFreshAt!);
+    return age < Duration.zero || age >= minRevalidateInterval;
+  }
+
+  /// Silently revalidates in the background when this notifier's cached data is
+  /// stale, previously failed to revalidate, or is in an error state.
+  ///
+  /// Fresh data (fetched within [minRevalidateInterval]) is skipped to avoid
+  /// redundant network requests on reconnect. Currently displayed cached data
+  /// is never wiped while revalidating.
+  Future<void> revalidateIfStale() async {
+    if (!ref.mounted || _revalidating) return;
+    final srv = ref.read(activeServerProvider);
+    final client = ref.read(subsonicClientProvider);
+    if (srv == null || client == null) return;
+    if (ref.read(isDeviceOfflineProvider)) return;
+    if (!_isStaleFor(srv)) return;
+
+    final epoch = ++_epoch;
+    await _revalidate(srv, client, epoch, force: false);
   }
 
   /// Explicit pull-to-refresh (or retry from error) without flashing a loading
@@ -235,10 +294,13 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
     final active = ref.read(activeServerProvider);
     if (active == null || active.id != srv.id) return;
     _epoch++;
+    _revalidating = false;
     if (_needsRevalidationServerId == srv.id) {
       _needsRevalidation = false;
       _needsRevalidationServerId = null;
     }
+    _lastFreshAt = _clock();
+    _lastFreshServerId = srv.id;
     final scopeKey = _scopeKeyFor(srv);
     ref.read(serverCacheProvider).set(srv.id, cacheKey, value);
     String? freshJson;

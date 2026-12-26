@@ -19,6 +19,7 @@ import 'core/audio/playback_controller.dart';
 import 'core/desktop/desktop_shortcuts.dart';
 import 'core/desktop/linux_portal_plugins.dart';
 import 'core/desktop/window_controls.dart';
+import 'core/lifecycle/power_lifecycle.dart';
 import 'core/logging/global_error_hooks.dart';
 import 'core/persistence/app_database.dart';
 import 'core/persistence/theme_bootstrap_cache.dart';
@@ -177,8 +178,13 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final initialLifecycle = WidgetsBinding.instance.lifecycleState;
+    if (initialLifecycle != null) {
+      AppPowerLifecycle.instance.updateState(initialLifecycle);
+    }
     _lifecycle = AppLifecycleListener(
       onResume: () {
+        AppPowerLifecycle.instance.updateState(AppLifecycleState.resumed);
         if (!mounted) return;
         final currentSettings = ref.read(settingsProvider);
         final activeMode = currentSettings.effectiveThemeModeFor(
@@ -214,10 +220,22 @@ class _KikiteAppState extends ConsumerState<KikiteApp>
               .catchError((_) {}),
         );
       },
-      onPause: _flushQueueOnLifecycle,
-      onInactive: _flushQueueOnLifecycle,
-      onHide: _flushQueueOnLifecycle,
-      onDetach: _flushQueueOnLifecycle,
+      onPause: () {
+        AppPowerLifecycle.instance.updateState(AppLifecycleState.paused);
+        _flushQueueOnLifecycle();
+      },
+      onInactive: () {
+        AppPowerLifecycle.instance.updateState(AppLifecycleState.inactive);
+        _flushQueueOnLifecycle();
+      },
+      onHide: () {
+        AppPowerLifecycle.instance.updateState(AppLifecycleState.hidden);
+        _flushQueueOnLifecycle();
+      },
+      onDetach: () {
+        AppPowerLifecycle.instance.updateState(AppLifecycleState.detached);
+        _flushQueueOnLifecycle();
+      },
       onExitRequested: () async {
         await Future.wait([
           ref

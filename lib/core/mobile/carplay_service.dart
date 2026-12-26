@@ -21,6 +21,10 @@ enum CarPlayQuickActionKind {
   shuffleAll,
   downloads,
   shuffleDownloads,
+  upNext,
+  genres,
+  radio,
+  podcasts,
 }
 
 /// Pure data representation of a quick action row in the CarPlay "For You" tab.
@@ -49,6 +53,11 @@ class CarPlayRootTabData {
     required this.albums,
     required this.artists,
     required this.playlists,
+    this.queueTracks = const [],
+    this.currentQueueIndex = -1,
+    this.genres = const [],
+    this.radioStations = const [],
+    this.podcastChannels = const [],
   });
 
   final bool isOffline;
@@ -57,6 +66,11 @@ class CarPlayRootTabData {
   final List<Album> albums;
   final List<Artist> artists;
   final List<Playlist> playlists;
+  final List<Track> queueTracks;
+  final int currentQueueIndex;
+  final List<SubsonicGenre> genres;
+  final List<InternetRadioStation> radioStations;
+  final List<PodcastChannel> podcastChannels;
 }
 
 /// Pure data snapshot backing an album, playlist, or downloads drill-down list.
@@ -88,6 +102,10 @@ class CarPlayService {
     this.onToggleFavorite,
     this.onToggleShuffle,
     this.onStartSimilarMix,
+    this.getQueue,
+    this.getCurrentQueueIndex,
+    this.onJumpToQueueIndex,
+    this.onPlayRadioStation,
     required this.isOffline,
     this.playbackStateStream,
     this.localeCodeProvider,
@@ -111,6 +129,10 @@ class CarPlayService {
   final Future<void> Function(Track track)? onToggleFavorite;
   final Future<void> Function()? onToggleShuffle;
   final Future<void> Function(Track track)? onStartSimilarMix;
+  final List<Track> Function()? getQueue;
+  final int Function()? getCurrentQueueIndex;
+  final Future<void> Function(int index)? onJumpToQueueIndex;
+  final Future<void> Function(InternetRadioStation station)? onPlayRadioStation;
   final bool Function() isOffline;
   final Stream<PlaybackState>? playbackStateStream;
   final String? Function()? localeCodeProvider;
@@ -309,6 +331,11 @@ class CarPlayService {
     final offline = isOffline() || client == null;
     final downloads = getDownloads()?.state;
     final downloadedTracks = _completedTracksFrom(downloads);
+    final queueTracks = loadUpNextQueue();
+    final currentQueueIndex =
+        getCurrentQueueIndex?.call() ??
+        _latestPlaybackState?.queue.currentIndex ??
+        -1;
 
     if (offline) {
       final offlineAlbums = _buildOfflineAlbums(
@@ -318,6 +345,7 @@ class CarPlayService {
       );
       final offlineArtists = _buildOfflineArtists(downloadedTracks);
       final offlinePlaylists = _buildOfflinePlaylists(downloads);
+      final offlineGenres = _buildOfflineGenres(downloadedTracks);
 
       final quickActions = <CarPlayQuickAction>[
         CarPlayQuickAction(
@@ -336,6 +364,20 @@ class CarPlayService {
           ),
           systemIcon: 'arrow.down.circle.fill',
         ),
+        if (queueTracks.isNotEmpty)
+          CarPlayQuickAction(
+            kind: CarPlayQuickActionKind.upNext,
+            title: l10n.playerUpNext,
+            subtitle: l10n.trackCountLabel(queueTracks.length),
+            systemIcon: 'list.bullet',
+          ),
+        if (offlineGenres.isNotEmpty)
+          CarPlayQuickAction(
+            kind: CarPlayQuickActionKind.genres,
+            title: l10n.libraryGenres,
+            subtitle: '${offlineGenres.length}',
+            systemIcon: 'guitars',
+          ),
       ];
 
       return CarPlayRootTabData(
@@ -345,6 +387,9 @@ class CarPlayService {
         albums: offlineAlbums.take(maxItems).toList(growable: false),
         artists: offlineArtists.take(maxItems).toList(growable: false),
         playlists: offlinePlaylists.take(maxItems).toList(growable: false),
+        queueTracks: queueTracks,
+        currentQueueIndex: currentQueueIndex,
+        genres: offlineGenres.take(maxItems).toList(growable: false),
       );
     }
 
@@ -359,6 +404,15 @@ class CarPlayService {
       ),
       _safeFetch(() => client.getArtists(), const <Artist>[]),
       _safeFetch(() => client.getPlaylists(), const <Playlist>[]),
+      _safeFetch(() => client.getGenres(), const <SubsonicGenre>[]),
+      _safeFetch(
+        () => client.getInternetRadioStations(),
+        const <InternetRadioStation>[],
+      ),
+      _safeFetch(
+        () => client.getPodcasts(includeEpisodes: true),
+        const <PodcastChannel>[],
+      ),
     ]);
 
     final recentAlbums = (results[0] as List<Album>)
@@ -371,6 +425,17 @@ class CarPlayService {
         .take(maxItems)
         .toList(growable: false);
     final playlists = (results[3] as List<Playlist>)
+        .take(maxItems)
+        .toList(growable: false);
+    final genres = (results[4] as List<SubsonicGenre>)
+        .where((g) => g.value.trim().isNotEmpty)
+        .take(maxItems)
+        .toList(growable: false);
+    final radioStations = (results[5] as List<InternetRadioStation>)
+        .where((s) => s.streamUrl.trim().isNotEmpty)
+        .take(maxItems)
+        .toList(growable: false);
+    final podcastChannels = (results[6] as List<PodcastChannel>)
         .take(maxItems)
         .toList(growable: false);
 
@@ -404,6 +469,34 @@ class CarPlayService {
             : l10n.coreCCarPlayTracksReadyOffline(downloadedTracks.length),
         systemIcon: 'arrow.down.circle.fill',
       ),
+      if (queueTracks.isNotEmpty)
+        CarPlayQuickAction(
+          kind: CarPlayQuickActionKind.upNext,
+          title: l10n.playerUpNext,
+          subtitle: l10n.trackCountLabel(queueTracks.length),
+          systemIcon: 'list.bullet',
+        ),
+      if (genres.isNotEmpty)
+        CarPlayQuickAction(
+          kind: CarPlayQuickActionKind.genres,
+          title: l10n.libraryGenres,
+          subtitle: '${genres.length}',
+          systemIcon: 'guitars',
+        ),
+      if (radioStations.isNotEmpty)
+        CarPlayQuickAction(
+          kind: CarPlayQuickActionKind.radio,
+          title: l10n.radioTitle,
+          subtitle: l10n.radioLiveBadge,
+          systemIcon: 'dot.radiowaves.left.and.right',
+        ),
+      if (podcastChannels.isNotEmpty)
+        CarPlayQuickAction(
+          kind: CarPlayQuickActionKind.podcasts,
+          title: l10n.podcastsTitle,
+          subtitle: '${podcastChannels.length}',
+          systemIcon: 'mic.fill',
+        ),
     ];
 
     return CarPlayRootTabData(
@@ -413,6 +506,11 @@ class CarPlayService {
       albums: albums,
       artists: artists,
       playlists: playlists,
+      queueTracks: queueTracks,
+      currentQueueIndex: currentQueueIndex,
+      genres: genres,
+      radioStations: radioStations,
+      podcastChannels: podcastChannels,
     );
   }
 
@@ -504,6 +602,172 @@ class CarPlayService {
   /// Returns all completed offline-downloaded tracks.
   List<Track> loadDownloadedTracks() =>
       _completedTracksFrom(getDownloads()?.state);
+
+  /// Returns the current live "Up Next" queue tracks (capped at [maxItems]).
+  List<Track> loadUpNextQueue() {
+    final tracks =
+        getQueue?.call() ??
+        _latestPlaybackState?.queue.items
+            .map((item) => item.track)
+            .toList(growable: false) ??
+        const <Track>[];
+    return tracks.take(maxItems).toList(growable: false);
+  }
+
+  /// Jumps directly to [index] in the current queue. Returns `true` on success.
+  Future<bool> jumpToQueueIndex(int index) async {
+    final queue = loadUpNextQueue();
+    if (index < 0 || index >= queue.length) return false;
+    final jump = onJumpToQueueIndex;
+    if (jump != null) {
+      await jump(index);
+      return true;
+    }
+    await playTracks(queue, startIndex: index, shuffle: false);
+    return true;
+  }
+
+  /// Loads browsable genres (online via `getGenres`, or derived from downloads offline).
+  Future<List<SubsonicGenre>> loadGenres() async {
+    final client = getClient();
+    if (!isOffline() && client != null) {
+      final online = await _safeFetch(
+        () => client.getGenres(),
+        const <SubsonicGenre>[],
+      );
+      final valid = online
+          .where((g) => g.value.trim().isNotEmpty)
+          .take(maxItems)
+          .toList(growable: false);
+      if (valid.isNotEmpty) return valid;
+    }
+    return _buildOfflineGenres(loadDownloadedTracks())
+        .take(maxItems)
+        .toList(growable: false);
+  }
+
+  /// Builds track list data for a [genre] drill-down view.
+  Future<CarPlayTrackListData> buildGenreTrackItems(String genre) async {
+    final trimmed = genre.trim();
+    final client = getClient();
+    if (!isOffline() && client != null && trimmed.isNotEmpty) {
+      final songs = await _safeFetch(
+        () => client.getSongsByGenre(trimmed, count: 50),
+        const <Track>[],
+      );
+      if (songs.isNotEmpty) {
+        return CarPlayTrackListData(
+          title: trimmed,
+          tracks: songs.take(maxItems).toList(growable: false),
+        );
+      }
+    }
+    final needle = trimmed.toLowerCase();
+    final offlineTracks = loadDownloadedTracks()
+        .where((t) => t.genre.trim().toLowerCase() == needle)
+        .take(maxItems)
+        .toList(growable: false);
+    return CarPlayTrackListData(title: trimmed, tracks: offlineTracks);
+  }
+
+  /// Loads internet radio stations from the server (empty when offline or unsupported).
+  Future<List<InternetRadioStation>> loadRadioStations() async {
+    final client = getClient();
+    if (isOffline() || client == null) return const [];
+    final stations = await _safeFetch(
+      () => client.getInternetRadioStations(),
+      const <InternetRadioStation>[],
+    );
+    return stations
+        .where((s) => s.streamUrl.trim().isNotEmpty)
+        .take(maxItems)
+        .toList(growable: false);
+  }
+
+  /// Plays a live [InternetRadioStation]. Returns `true` if playback started.
+  Future<bool> playRadioStation(InternetRadioStation station) async {
+    if (isOffline()) return false;
+    final streamUrl = station.streamUrl.trim();
+    if (streamUrl.isEmpty) return false;
+    final handler = onPlayRadioStation;
+    if (handler != null) {
+      await handler(station);
+      return true;
+    }
+    final track = Track(
+      id: 'radio:${station.id.isNotEmpty ? station.id : streamUrl}',
+      title: station.name.trim().isNotEmpty ? station.name.trim() : streamUrl,
+      artist: _resolveL10n().radioTitle,
+      album: station.homePageUrl.trim(),
+      coverArt: station.coverArt.trim(),
+      duration: 0,
+      path: streamUrl,
+    );
+    await playTracks([track], startIndex: 0, shuffle: false);
+    return true;
+  }
+
+  /// Loads subscribed podcast channels from the server (empty when offline or unsupported).
+  Future<List<PodcastChannel>> loadPodcastChannels() async {
+    final client = getClient();
+    if (isOffline() || client == null) return const [];
+    final channels = await _safeFetch(
+      () => client.getPodcasts(includeEpisodes: true),
+      const <PodcastChannel>[],
+    );
+    return channels.take(maxItems).toList(growable: false);
+  }
+
+  /// Loads playable episodes for a [PodcastChannel] (empty when offline).
+  Future<List<PodcastEpisode>> loadPodcastEpisodes(
+    PodcastChannel channel,
+  ) async {
+    if (isOffline()) return const [];
+    var episodes = _playablePodcastEpisodes(channel.episodes);
+    if (episodes.isEmpty) {
+      final client = getClient();
+      if (client != null) {
+        final fetched = await _safeFetch(
+          () => client.getPodcasts(includeEpisodes: true, id: channel.id),
+          const <PodcastChannel>[],
+        );
+        if (fetched.isNotEmpty) {
+          episodes = _playablePodcastEpisodes(fetched.first.episodes);
+        }
+      }
+    }
+    return episodes.take(maxItems).toList(growable: false);
+  }
+
+  /// Plays a podcast episode at [index] in [channel]. Returns `true` if playback started.
+  Future<bool> playPodcastEpisode(PodcastChannel channel, int index) async {
+    if (isOffline()) return false;
+    final episodes = await loadPodcastEpisodes(channel);
+    if (episodes.isEmpty) return false;
+    final tracks = [
+      for (final ep in episodes)
+        Track(
+          id: ep.track.id,
+          title: ep.track.title,
+          artist: ep.track.artist,
+          album: ep.track.album.isNotEmpty ? ep.track.album : channel.title,
+          coverArt: ep.track.coverArt.isNotEmpty
+              ? ep.track.coverArt
+              : channel.coverArt,
+          duration: ep.track.duration,
+          year: ep.track.year,
+          genre: ep.track.genre,
+          bitRate: ep.track.bitRate,
+          suffix: ep.track.suffix,
+          contentType: ep.track.contentType,
+          size: ep.track.size,
+          path: ep.track.path,
+        ),
+    ];
+    final safeIndex = index.clamp(0, tracks.length - 1);
+    await playTracks(tracks, startIndex: safeIndex, shuffle: false);
+    return true;
+  }
 
   /// Starts an Instant Mix / Similar Radio seeded from [track].
   /// Uses [onStartSimilarMix] when provided; otherwise queries `getSimilarSongs2`.
@@ -758,7 +1022,12 @@ class CarPlayService {
           text: action.title,
           detailText: action.subtitle,
           image: 'sfsymbol:${action.systemIcon}',
-          accessoryType: action.kind == CarPlayQuickActionKind.downloads
+          accessoryType:
+              action.kind == CarPlayQuickActionKind.downloads ||
+                  action.kind == CarPlayQuickActionKind.upNext ||
+                  action.kind == CarPlayQuickActionKind.genres ||
+                  action.kind == CarPlayQuickActionKind.radio ||
+                  action.kind == CarPlayQuickActionKind.podcasts
               ? CPListItemAccessoryType.disclosureIndicator
               : CPListItemAccessoryType.none,
           onPress: (complete, _) async {
@@ -820,6 +1089,14 @@ class CarPlayService {
         }
       case CarPlayQuickActionKind.downloads:
         await _pushDownloadsTemplate();
+      case CarPlayQuickActionKind.upNext:
+        await _pushUpNextTemplate();
+      case CarPlayQuickActionKind.genres:
+        await _pushGenresTemplate();
+      case CarPlayQuickActionKind.radio:
+        await _pushRadioStationsTemplate();
+      case CarPlayQuickActionKind.podcasts:
+        await _pushPodcastChannelsTemplate();
     }
   }
 
@@ -944,6 +1221,203 @@ class CarPlayService {
     );
   }
 
+  Future<void> _pushUpNextTemplate() async {
+    final l10n = _resolveL10n();
+    final queue = loadUpNextQueue();
+    final currentIndex =
+        getCurrentQueueIndex?.call() ??
+        _latestPlaybackState?.queue.currentIndex ??
+        -1;
+    final template = CPListTemplate(
+      title: l10n.playerUpNext,
+      sections: [
+        CPListSection(
+          items: [
+            for (var i = 0; i < queue.length; i++)
+              CPListItem(
+                text: queue[i].title,
+                detailText: queue[i].formattedArtist.isNotEmpty
+                    ? queue[i].formattedArtist
+                    : queue[i].album,
+                image: _resolveCoverImage(queue[i].coverArt),
+                isPlaying: i == currentIndex,
+                onPress: (complete, _) async {
+                  try {
+                    if (await jumpToQueueIndex(i)) {
+                      await FlutterCarplay.showSharedNowPlaying(animated: true);
+                    }
+                  } catch (e) {
+                    logger?.warn('[carplay] Up Next jump failed: $e');
+                  } finally {
+                    complete();
+                  }
+                },
+              ),
+          ],
+        ),
+      ],
+      emptyViewTitleVariants: [l10n.coreCCarPlayNoTracks],
+      emptyViewSubtitleVariants: [l10n.coreCCarPlayNoTracksSubtitle],
+    );
+    await FlutterCarplay.push(template: template, animated: true);
+  }
+
+  Future<void> _pushGenresTemplate() async {
+    final l10n = _resolveL10n();
+    final genres = await loadGenres();
+    final template = CPListTemplate(
+      title: l10n.libraryGenres,
+      sections: [
+        CPListSection(
+          items: [
+            for (final genre in genres)
+              CPListItem(
+                text: genre.value,
+                detailText: genre.songCount > 0
+                    ? l10n.trackCountLabel(genre.songCount)
+                    : null,
+                image: 'sfsymbol:guitars',
+                accessoryType: CPListItemAccessoryType.disclosureIndicator,
+                onPress: (complete, _) async {
+                  try {
+                    final data = await buildGenreTrackItems(genre.value);
+                    await _pushTrackListTemplate(data);
+                  } catch (e) {
+                    logger?.warn('[carplay] Genre press failed: $e');
+                  } finally {
+                    complete();
+                  }
+                },
+              ),
+          ],
+        ),
+      ],
+      emptyViewTitleVariants: [l10n.libraryEmpty],
+      emptyViewSubtitleVariants: [l10n.coreCCarPlayNoTracksSubtitle],
+    );
+    await FlutterCarplay.push(template: template, animated: true);
+  }
+
+  Future<void> _pushRadioStationsTemplate() async {
+    final l10n = _resolveL10n();
+    final stations = await loadRadioStations();
+    final template = CPListTemplate(
+      title: l10n.radioTitle,
+      sections: [
+        CPListSection(
+          items: [
+            for (final station in stations)
+              CPListItem(
+                text: station.name.trim().isNotEmpty
+                    ? station.name.trim()
+                    : station.streamUrl,
+                detailText: station.homePageUrl.trim().isNotEmpty
+                    ? station.homePageUrl.trim()
+                    : l10n.radioLiveBadge,
+                image:
+                    _resolveCoverImage(station.coverArt) ??
+                    'sfsymbol:dot.radiowaves.left.and.right',
+                onPress: (complete, _) async {
+                  try {
+                    if (await playRadioStation(station)) {
+                      await FlutterCarplay.showSharedNowPlaying(animated: true);
+                    }
+                  } catch (e) {
+                    logger?.warn('[carplay] Radio station press failed: $e');
+                  } finally {
+                    complete();
+                  }
+                },
+              ),
+          ],
+        ),
+      ],
+      emptyViewTitleVariants: [l10n.radioNoStations],
+      emptyViewSubtitleVariants: [l10n.radioNoStationsHint],
+    );
+    await FlutterCarplay.push(template: template, animated: true);
+  }
+
+  Future<void> _pushPodcastChannelsTemplate() async {
+    final l10n = _resolveL10n();
+    final channels = await loadPodcastChannels();
+    final template = CPListTemplate(
+      title: l10n.podcastsTitle,
+      sections: [
+        CPListSection(
+          items: [
+            for (final channel in channels)
+              CPListItem(
+                text: channel.title.trim().isNotEmpty
+                    ? channel.title.trim()
+                    : channel.url,
+                detailText: channel.episodes.isNotEmpty
+                    ? l10n.miscPodcastEpisodeCount(
+                        _playablePodcastEpisodes(channel.episodes).length,
+                      )
+                    : null,
+                image:
+                    _resolveCoverImage(channel.coverArt) ?? 'sfsymbol:mic.fill',
+                accessoryType: CPListItemAccessoryType.disclosureIndicator,
+                onPress: (complete, _) async {
+                  try {
+                    await _pushPodcastEpisodesTemplate(channel);
+                  } catch (e) {
+                    logger?.warn('[carplay] Podcast channel press failed: $e');
+                  } finally {
+                    complete();
+                  }
+                },
+              ),
+          ],
+        ),
+      ],
+      emptyViewTitleVariants: [l10n.podcastsNoSubscriptions],
+      emptyViewSubtitleVariants: [l10n.miscPodcastNoSubscriptionsHint],
+    );
+    await FlutterCarplay.push(template: template, animated: true);
+  }
+
+  Future<void> _pushPodcastEpisodesTemplate(PodcastChannel channel) async {
+    final l10n = _resolveL10n();
+    final episodes = await loadPodcastEpisodes(channel);
+    final template = CPListTemplate(
+      title: channel.title.trim().isNotEmpty ? channel.title.trim() : channel.url,
+      sections: [
+        CPListSection(
+          items: [
+            for (var i = 0; i < episodes.length; i++)
+              CPListItem(
+                text: episodes[i].title,
+                detailText: episodes[i].artist.isNotEmpty
+                    ? episodes[i].artist
+                    : channel.title,
+                image: _resolveCoverImage(
+                  episodes[i].coverArt.isNotEmpty
+                      ? episodes[i].coverArt
+                      : channel.coverArt,
+                ),
+                onPress: (complete, _) async {
+                  try {
+                    if (await playPodcastEpisode(channel, i)) {
+                      await FlutterCarplay.showSharedNowPlaying(animated: true);
+                    }
+                  } catch (e) {
+                    logger?.warn('[carplay] Podcast episode press failed: $e');
+                  } finally {
+                    complete();
+                  }
+                },
+              ),
+          ],
+        ),
+      ],
+      emptyViewTitleVariants: [l10n.podcastsNoEpisodes],
+      emptyViewSubtitleVariants: [l10n.coreCCarPlayNoTracksSubtitle],
+    );
+    await FlutterCarplay.push(template: template, animated: true);
+  }
+
   Future<void> _pushArtistAlbumsTemplate(Artist artist) async {
     final l10n = _resolveL10n();
     final albums = await loadArtistAlbums(artist);
@@ -1048,6 +1522,39 @@ class CarPlayService {
   static List<Track> _completedTracksFrom(DownloadsState? state) {
     if (state == null) return const [];
     return [for (final entry in state.completedTracks) entry.track];
+  }
+
+  static List<SubsonicGenre> _buildOfflineGenres(List<Track> completedTracks) {
+    final counts = <String, int>{};
+    final displayNames = <String, String>{};
+    for (final track in completedTracks) {
+      final raw = track.genre.trim();
+      if (raw.isEmpty) continue;
+      final key = raw.toLowerCase();
+      displayNames.putIfAbsent(key, () => raw);
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    final genres = [
+      for (final entry in counts.entries)
+        SubsonicGenre(
+          value: displayNames[entry.key]!,
+          songCount: entry.value,
+        ),
+    ]..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
+    return genres;
+  }
+
+  static List<PodcastEpisode> _playablePodcastEpisodes(
+    List<PodcastEpisode> episodes,
+  ) {
+    return episodes
+        .where(
+          (e) =>
+              e.streamId.isNotEmpty ||
+              e.status == 'completed' ||
+              (e.status.isEmpty && e.id.isNotEmpty),
+        )
+        .toList(growable: false);
   }
 
   static List<Album> _buildOfflineAlbums(

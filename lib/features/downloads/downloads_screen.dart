@@ -56,6 +56,61 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     super.dispose();
   }
 
+  Future<void> _retryAllFailed(BuildContext context) async {
+    final dm = ref.read(downloadManagerProvider);
+    final count = await dm.retryAllFailed();
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          count > 0
+              ? 'Re-queued $count failed download${count == 1 ? '' : 's'}'
+              : 'No failed downloads to retry',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _verifyAndRepair(BuildContext context) async {
+    final dm = ref.read(downloadManagerProvider);
+    final result = await dm.verifyAndRepairDownloads();
+    if (!context.mounted) return;
+    final msg = !result.hasIssues
+        ? 'Verified ${result.checkedCount} offline track${result.checkedCount == 1 ? '' : 's'} — all healthy'
+        : 'Verified ${result.checkedCount} track${result.checkedCount == 1 ? '' : 's'}: '
+              '${result.requeuedCount} re-queued, ${result.removedOrphanCount} orphan${result.removedOrphanCount == 1 ? '' : 's'} cleaned';
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(msg)),
+    );
+  }
+
+  Future<void> _toggleKeepSynced(
+    BuildContext context,
+    OfflineContainerEntry container,
+    bool keepSynced,
+  ) async {
+    final dm = ref.read(downloadManagerProvider);
+    await dm.setCollectionKeepSynced(
+      type: container.type,
+      id: container.id,
+      keepSynced: keepSynced,
+      title: container.title,
+      subtitle: container.subtitle,
+      coverId: container.coverId,
+      trackIds: container.trackIds,
+    );
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          keepSynced
+              ? 'Keeping "${container.title}" synced offline'
+              : 'Stopped auto-syncing "${container.title}"',
+        ),
+      ),
+    );
+  }
+
   Future<void> _syncAllCollections(BuildContext context) async {
     final dm = ref.read(downloadManagerProvider);
     final added = await dm.syncAllDownloadedCollections();
@@ -230,6 +285,19 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                     );
                   },
                 ),
+                if (DownloadStorage.isSupported &&
+                    dl.failedTransfers.isNotEmpty)
+                  OutlinedButton.icon(
+                    key: const Key('downloads-retry-all-failed-btn'),
+                    onPressed: () {
+                      AppHaptics.light();
+                      unawaited(_retryAllFailed(context));
+                    },
+                    icon: const Icon(LucideIcons.rotateCw, size: 15),
+                    label: Text(
+                      'Retry All Failed (${dl.failedTransfers.length})',
+                    ),
+                  ),
                 if (DownloadStorage.isSupported && hasTransfersOrPaused)
                   OutlinedButton.icon(
                     key: const Key('downloads-pause-resume-all-btn'),
@@ -318,9 +386,18 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             backfillingLyrics: dl.backfillingLyrics,
             isPaused: dl.isPaused,
             hasAnyDownloads: dl.allList.isNotEmpty || dl.containers.isNotEmpty,
+            maxConcurrent: dl.maxConcurrent,
+            syncedCollectionCount: dl.syncedCollections.length,
+            syncingCollections: dl.syncingCollections,
+            offlineMode: settings.offlineMode,
             onCapChanged: (mb) => unawaited(
               ref.read(settingsProvider.notifier).setDownloadCapMb(mb),
             ),
+            onMaxConcurrentChanged: (concurrency) => unawaited(
+              ref.read(downloadManagerProvider).setMaxConcurrent(concurrency),
+            ),
+            onVerifyRepair: () => unawaited(_verifyAndRepair(context)),
+            onSyncNow: () => unawaited(_syncAllCollections(context)),
             onBackfillLyrics: () async {
               final updated = await ref
                   .read(downloadManagerProvider)
@@ -536,6 +613,10 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 .playTracks(tracks, shuffle: true, pickRandomStart: true),
             onSync: (container) =>
                 unawaited(_syncSingleContainer(context, container)),
+            isSynced: (container) =>
+                dl.isCollectionSynced(container.type, container.id),
+            onToggleKeepSynced: (container, keepSynced) =>
+                unawaited(_toggleKeepSynced(context, container, keepSynced)),
             onRedownload: (container) =>
                 unawaited(_redownloadContainer(context, container)),
             onDelete: (container) =>
@@ -559,6 +640,10 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 .playTracks(tracks, shuffle: true, pickRandomStart: true),
             onSync: (container) =>
                 unawaited(_syncSingleContainer(context, container)),
+            isSynced: (container) =>
+                dl.isCollectionSynced(container.type, container.id),
+            onToggleKeepSynced: (container, keepSynced) =>
+                unawaited(_toggleKeepSynced(context, container, keepSynced)),
             onRedownload: (container) =>
                 unawaited(_redownloadContainer(context, container)),
             onDelete: (container) =>
@@ -610,6 +695,10 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                   .playTracks(tracks, shuffle: true, pickRandomStart: true),
               onSync: (container) =>
                   unawaited(_syncSingleContainer(context, container)),
+              isSynced: (container) =>
+                  dl.isCollectionSynced(container.type, container.id),
+              onToggleKeepSynced: (container, keepSynced) =>
+                  unawaited(_toggleKeepSynced(context, container, keepSynced)),
               onRedownload: (container) =>
                   unawaited(_redownloadContainer(context, container)),
               onDelete: (container) =>
@@ -640,6 +729,10 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                   .playTracks(tracks, shuffle: true, pickRandomStart: true),
               onSync: (container) =>
                   unawaited(_syncSingleContainer(context, container)),
+              isSynced: (container) =>
+                  dl.isCollectionSynced(container.type, container.id),
+              onToggleKeepSynced: (container, keepSynced) =>
+                  unawaited(_toggleKeepSynced(context, container, keepSynced)),
               onRedownload: (container) =>
                   unawaited(_redownloadContainer(context, container)),
               onDelete: (container) =>
@@ -774,7 +867,14 @@ class _StorageSummaryCard extends StatelessWidget {
     required this.backfillingLyrics,
     required this.isPaused,
     required this.hasAnyDownloads,
+    required this.maxConcurrent,
+    required this.syncedCollectionCount,
+    required this.syncingCollections,
+    required this.offlineMode,
     required this.onCapChanged,
+    required this.onMaxConcurrentChanged,
+    required this.onVerifyRepair,
+    required this.onSyncNow,
     required this.onBackfillLyrics,
     required this.onClearAll,
   });
@@ -787,7 +887,14 @@ class _StorageSummaryCard extends StatelessWidget {
   final bool backfillingLyrics;
   final bool isPaused;
   final bool hasAnyDownloads;
+  final int maxConcurrent;
+  final int syncedCollectionCount;
+  final bool syncingCollections;
+  final bool offlineMode;
   final void Function(int mb) onCapChanged;
+  final void Function(int concurrency) onMaxConcurrentChanged;
+  final VoidCallback onVerifyRepair;
+  final VoidCallback onSyncNow;
   final VoidCallback onBackfillLyrics;
   final VoidCallback onClearAll;
 
@@ -863,7 +970,73 @@ class _StorageSummaryCard extends StatelessWidget {
           Wrap(
             spacing: 8,
             runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                decoration: BoxDecoration(
+                  color: c.elevated,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  border: Border.all(color: c.line),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.layers, size: 14, color: c.dim),
+                    const SizedBox(width: 6),
+                    DropdownButton<int>(
+                      key: const Key('downloads-concurrency-dropdown'),
+                      value: maxConcurrent.clamp(
+                        kMinDownloadConcurrency,
+                        kMaxDownloadConcurrency,
+                      ),
+                      underline: const SizedBox.shrink(),
+                      isDense: true,
+                      items: [
+                        for (
+                          var n = kMinDownloadConcurrency;
+                          n <= kMaxDownloadConcurrency;
+                          n++
+                        )
+                          DropdownMenuItem(
+                            value: n,
+                            child: Text(
+                              'Concurrency: ${n}x',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) onMaxConcurrentChanged(val);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              if (syncedCollectionCount > 0)
+                OutlinedButton.icon(
+                  key: const Key('downloads-synced-summary-btn'),
+                  onPressed: (offlineMode || syncingCollections)
+                      ? null
+                      : onSyncNow,
+                  icon: syncingCollections
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(LucideIcons.refreshCw, size: 14, color: c.accent),
+                  label: Text(
+                    '$syncedCollectionCount Synced · Sync Now',
+                  ),
+                ),
+              if (hasAnyDownloads)
+                OutlinedButton.icon(
+                  key: const Key('downloads-verify-repair-btn'),
+                  onPressed: onVerifyRepair,
+                  icon: const Icon(LucideIcons.shieldCheck, size: 15),
+                  label: const Text('Verify & Repair'),
+                ),
               if (missingLyricsCount > 0 || backfillingLyrics)
                 OutlinedButton.icon(
                   onPressed: backfillingLyrics ? null : onBackfillLyrics,
@@ -1004,6 +1177,8 @@ class _ContainerList extends StatelessWidget {
     required this.onPlay,
     required this.onShuffle,
     required this.onSync,
+    required this.isSynced,
+    required this.onToggleKeepSynced,
     required this.onRedownload,
     required this.onDelete,
   });
@@ -1016,6 +1191,9 @@ class _ContainerList extends StatelessWidget {
   final void Function(List<Track> tracks) onPlay;
   final void Function(List<Track> tracks) onShuffle;
   final void Function(OfflineContainerEntry container) onSync;
+  final bool Function(OfflineContainerEntry container) isSynced;
+  final void Function(OfflineContainerEntry container, bool keepSynced)
+  onToggleKeepSynced;
   final void Function(OfflineContainerEntry container) onRedownload;
   final void Function(OfflineContainerEntry container) onDelete;
 
@@ -1040,9 +1218,11 @@ class _ContainerList extends StatelessWidget {
             allTracks: allTracks,
             fallbackIcon: fallbackIcon,
             offlineMode: offlineMode,
+            isSynced: isSynced(item),
             onPlay: onPlay,
             onShuffle: onShuffle,
             onSync: () => onSync(item),
+            onToggleKeepSynced: (v) => onToggleKeepSynced(item, v),
             onRedownload: () => onRedownload(item),
             onDelete: () => onDelete(item),
           ),
@@ -1057,9 +1237,11 @@ class _ContainerCard extends StatelessWidget {
     required this.allTracks,
     required this.fallbackIcon,
     required this.offlineMode,
+    required this.isSynced,
     required this.onPlay,
     required this.onShuffle,
     required this.onSync,
+    required this.onToggleKeepSynced,
     required this.onRedownload,
     required this.onDelete,
   });
@@ -1068,9 +1250,11 @@ class _ContainerCard extends StatelessWidget {
   final Map<String, OfflineTrackEntry> allTracks;
   final IconData fallbackIcon;
   final bool offlineMode;
+  final bool isSynced;
   final void Function(List<Track> tracks) onPlay;
   final void Function(List<Track> tracks) onShuffle;
   final VoidCallback onSync;
+  final void Function(bool keepSynced) onToggleKeepSynced;
   final VoidCallback onRedownload;
   final VoidCallback onDelete;
 
@@ -1109,14 +1293,44 @@ class _ContainerCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  entry.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.5,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        entry.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    if (isSynced) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.accent.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: c.accent.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Text(
+                          'Synced',
+                          style: TextStyle(
+                            color: c.accent,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -1127,6 +1341,24 @@ class _ContainerCard extends StatelessWidget {
                   style: TextStyle(color: c.dim, fontSize: 12),
                 ),
               ],
+            ),
+          ),
+          IconButton(
+            key: Key('downloads-keep-synced-${entry.type}-${entry.id}'),
+            tooltip: isSynced
+                ? 'Keep Synced Offline (On)'
+                : 'Keep Synced Offline (Off)',
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            onPressed: () {
+              AppHaptics.selection();
+              onToggleKeepSynced(!isSynced);
+            },
+            icon: Icon(
+              isSynced ? LucideIcons.folderSync : LucideIcons.refreshCwOff,
+              size: 16,
+              color: isSynced ? c.accent : c.dim,
             ),
           ),
           IconButton(
@@ -1153,6 +1385,26 @@ class _ContainerCard extends StatelessWidget {
             tooltip: context.l10n.brwMoreActions,
             icon: Icon(LucideIcons.ellipsisVertical, size: 17, color: c.dim),
             itemBuilder: (menuCtx) => [
+              PopupMenuItem(
+                value: 'toggle_sync',
+                child: Row(
+                  children: [
+                    Icon(
+                      isSynced
+                          ? LucideIcons.folderSync
+                          : LucideIcons.refreshCwOff,
+                      size: 15,
+                      color: isSynced ? c.accent : null,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      isSynced
+                          ? 'Disable Keep Synced Offline'
+                          : 'Keep Synced Offline',
+                    ),
+                  ],
+                ),
+              ),
               if (!offlineMode)
                 PopupMenuItem(
                   value: 'sync',
@@ -1191,6 +1443,8 @@ class _ContainerCard extends StatelessWidget {
             ],
             onSelected: (value) {
               switch (value) {
+                case 'toggle_sync':
+                  onToggleKeepSynced(!isSynced);
                 case 'sync':
                   onSync();
                 case 'redownload':

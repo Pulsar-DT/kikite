@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 /// Active mode for the playback sleep timer.
-enum SleepTimerMode { off, timed, endOfTrack }
+enum SleepTimerMode { off, timed, endOfTrack, endOfAlbum }
 
 /// Immutable snapshot of the sleep timer state exposed to UI and controllers.
 @immutable
@@ -28,6 +28,12 @@ class SleepTimerState {
       totalDuration = null,
       fadeMultiplier = 1.0;
 
+  const SleepTimerState.endOfAlbum()
+    : mode = SleepTimerMode.endOfAlbum,
+      remaining = null,
+      totalDuration = null,
+      fadeMultiplier = 1.0;
+
   final SleepTimerMode mode;
   final Duration? remaining;
   final Duration? totalDuration;
@@ -35,17 +41,20 @@ class SleepTimerState {
 
   bool get isActive => mode != SleepTimerMode.off;
   bool get endOfTrack => mode == SleepTimerMode.endOfTrack;
+  bool get endOfAlbum => mode == SleepTimerMode.endOfAlbum;
   bool get isTimed => mode == SleepTimerMode.timed;
   bool get isFading => isTimed && fadeMultiplier < 1.0;
 
-  /// Human-readable countdown string, e.g. `"24:12"`, `"1:05:00"`, or
-  /// `"End of track"`. Returns `""` when inactive.
+  /// Human-readable countdown string, e.g. `"24:12"`, `"1:05:00"`,
+  /// `"End of track"`, or `"End of album"`. Returns `""` when inactive.
   String get formattedRemaining {
     switch (mode) {
       case SleepTimerMode.off:
         return '';
       case SleepTimerMode.endOfTrack:
         return 'End of track';
+      case SleepTimerMode.endOfAlbum:
+        return 'End of album';
       case SleepTimerMode.timed:
         final rem = remaining;
         if (rem == null) return '';
@@ -130,6 +139,12 @@ class SleepTimer {
     Duration(minutes: 60),
   ];
 
+  /// Quick extension increments offered in the Sleep Timer UI (`+5m`, `+15m`).
+  static const List<Duration> quickExtensions = [
+    Duration(minutes: 5),
+    Duration(minutes: 15),
+  ];
+
   final Duration fadeDuration;
   final Duration tickInterval;
   final DateTime Function() _clock;
@@ -204,6 +219,46 @@ class SleepTimer {
     _ticker = Timer.periodic(tickInterval, (_) => _onTick());
   }
 
+  /// Extends an active timed countdown by [delta] (e.g. `+5m` or `+15m`),
+  /// restoring fade multiplier if extending out of the fade window.
+  ///
+  /// When the timer is not currently in [SleepTimerMode.timed], starts a fresh
+  /// countdown for [delta]. Non-positive deltas are ignored.
+  void extend(Duration delta) {
+    if (_disposed || delta <= Duration.zero) return;
+    if (_state.mode != SleepTimerMode.timed || _endsAt == null) {
+      startDuration(delta);
+      return;
+    }
+
+    final now = _clock();
+    final currentRemaining = _endsAt!.difference(now);
+    final nextRemaining =
+        (currentRemaining > Duration.zero ? currentRemaining : Duration.zero) +
+        delta;
+    final nextTotal = (_totalDuration ?? Duration.zero) + delta;
+
+    _endsAt = now.add(nextRemaining);
+    _totalDuration = nextTotal;
+
+    final nextFade = computeFadeMultiplier(
+      remaining: nextRemaining,
+      fadeDuration: fadeDuration,
+      totalDuration: nextTotal,
+    );
+    final displaySecs = (nextRemaining.inMilliseconds + 999) ~/ 1000;
+    _lastEmittedDisplaySeconds = displaySecs;
+    _emitFade(nextFade);
+    _setState(
+      SleepTimerState(
+        mode: SleepTimerMode.timed,
+        remaining: Duration(seconds: displaySecs),
+        totalDuration: nextTotal,
+        fadeMultiplier: nextFade,
+      ),
+    );
+  }
+
   /// Switches to end-of-track mode (cancels any active countdown and restores
   /// fade multiplier to `1.0`).
   void setEndOfTrack() {
@@ -215,6 +270,19 @@ class SleepTimer {
     _lastEmittedDisplaySeconds = -1;
     _emitFade(1.0);
     _setState(const SleepTimerState.endOfTrack());
+  }
+
+  /// Switches to end-of-album mode (cancels any active countdown and restores
+  /// fade multiplier to `1.0`).
+  void setEndOfAlbum() {
+    if (_disposed) return;
+    _ticker?.cancel();
+    _ticker = null;
+    _endsAt = null;
+    _totalDuration = null;
+    _lastEmittedDisplaySeconds = -1;
+    _emitFade(1.0);
+    _setState(const SleepTimerState.endOfAlbum());
   }
 
   /// Cancels any active sleep timer and immediately restores fade multiplier
@@ -235,6 +303,14 @@ class SleepTimer {
   /// Returns `true` if end-of-track sleep was active and consumed.
   bool consumeEndOfTrack() {
     if (_state.mode != SleepTimerMode.endOfTrack) return false;
+    cancel();
+    return true;
+  }
+
+  /// Called by the owner when the active album finishes in [SleepTimerMode.endOfAlbum].
+  /// Returns `true` if end-of-album sleep was active and consumed.
+  bool consumeEndOfAlbum() {
+    if (_state.mode != SleepTimerMode.endOfAlbum) return false;
     cancel();
     return true;
   }

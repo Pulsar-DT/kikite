@@ -12,6 +12,7 @@ import '../api/subsonic_auth.dart';
 import '../api/subsonic_models.dart';
 import '../cache/cover_disk_cache.dart';
 import '../desktop/desktop_shortcuts.dart';
+import '../desktop/drag_payload.dart';
 import '../downloads/download_storage.dart';
 import '../theme/haptics.dart';
 import '../theme/tokens.dart';
@@ -494,6 +495,7 @@ class TrackRowTile extends StatefulWidget {
     this.showCover = false,
     this.isActive = false,
     this.isPlaying = false,
+    this.enableDesktopDrag = false,
     this.onTap,
     this.onPlayNext,
     this.onAddToQueue,
@@ -506,6 +508,7 @@ class TrackRowTile extends StatefulWidget {
   final bool showCover;
   final bool isActive;
   final bool isPlaying;
+  final bool enableDesktopDrag;
   final VoidCallback? onTap;
   final VoidCallback? onPlayNext;
   final VoidCallback? onAddToQueue;
@@ -801,11 +804,18 @@ class _TrackRowTileState extends State<TrackRowTile> {
       ),
     );
 
-    if (!supportsHover) return tile;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: tile,
+    final Widget result = supportsHover
+        ? MouseRegion(
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: tile,
+          )
+        : tile;
+
+    if (!widget.enableDesktopDrag) return result;
+    return DesktopMusicDraggable(
+      payload: MusicDragPayload.track(widget.track),
+      child: result,
     );
   }
 }
@@ -828,6 +838,7 @@ class AlbumCard extends StatefulWidget {
     this.onPlayNext,
     this.onContextMenu,
     this.coverSize = CoverSizes.homeCard,
+    this.enableDesktopDrag,
   });
 
   final Album album;
@@ -836,6 +847,7 @@ class AlbumCard extends StatefulWidget {
   final VoidCallback? onPlayNext;
   final ValueChanged<Offset>? onContextMenu;
   final double coverSize;
+  final bool? enableDesktopDrag;
 
   @override
   State<AlbumCard> createState() => _AlbumCardState();
@@ -1004,7 +1016,7 @@ class _AlbumCardState extends State<AlbumCard> {
       ),
     );
 
-    return SizedBox(
+    final card = SizedBox(
       width: widget.coverSize,
       child: supportsHover
           ? MouseRegion(
@@ -1013,6 +1025,12 @@ class _AlbumCardState extends State<AlbumCard> {
               child: interactive,
             )
           : interactive,
+    );
+
+    return DesktopMusicDraggable(
+      payload: MusicDragPayload.album(widget.album),
+      enabled: widget.enableDesktopDrag,
+      child: card,
     );
   }
 }

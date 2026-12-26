@@ -1248,7 +1248,9 @@ class _PlayerHeader extends ConsumerWidget {
                   ref,
                   track: track,
                   position: ref.read(playbackProvider).position,
-                ),
+                ).then((saved) {
+                  if (saved) ref.invalidate(playerBookmarksProvider);
+                }),
               );
             case 'sleep_speed':
               onOpenSleepTimer();
@@ -1675,7 +1677,11 @@ class _PlayerHeader extends ConsumerWidget {
                                 ref,
                                 track: track,
                                 position: ref.read(playbackProvider).position,
-                              ),
+                              ).then((saved) {
+                                if (saved) {
+                                  ref.invalidate(playerBookmarksProvider);
+                                }
+                              }),
                             ),
                             icon: Icon(
                               LucideIcons.bookmarkPlus,
@@ -1872,20 +1878,24 @@ class _WideSplitBody extends ConsumerWidget {
                                       child: SizedBox(
                                         width: coverDim,
                                         height: coverDim,
-                                        child: QueueTrackPager(
-                                          emptyBuilder: (_) => CoverArtView(
-                                            coverIdOrUrl: trackCoverId(track),
-                                            size: coverDim,
-                                            radius: AppTokens.radiusXl,
-                                          ),
-                                          itemBuilder: (_, item) =>
-                                              CoverArtView(
-                                                coverIdOrUrl: trackCoverId(
-                                                  item.track,
+                                        child: ExpandedArtworkGestures(
+                                          accentColor: dynamicAccent,
+                                          child: QueueTrackPager(
+                                            enableSwipe: false,
+                                            emptyBuilder: (_) => CoverArtView(
+                                              coverIdOrUrl: trackCoverId(track),
+                                              size: coverDim,
+                                              radius: AppTokens.radiusXl,
+                                            ),
+                                            itemBuilder: (_, item) =>
+                                                CoverArtView(
+                                                  coverIdOrUrl: trackCoverId(
+                                                    item.track,
+                                                  ),
+                                                  size: coverDim,
+                                                  radius: AppTokens.radiusXl,
                                                 ),
-                                                size: coverDim,
-                                                radius: AppTokens.radiusXl,
-                                              ),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -2143,16 +2153,20 @@ class _BookModeBody extends ConsumerWidget {
                     child: SizedBox(
                       width: coverDim,
                       height: coverDim,
-                      child: QueueTrackPager(
-                        emptyBuilder: (_) => CoverArtView(
-                          coverIdOrUrl: trackCoverId(track),
-                          size: coverDim,
-                          radius: AppTokens.radiusXl,
-                        ),
-                        itemBuilder: (_, item) => CoverArtView(
-                          coverIdOrUrl: trackCoverId(item.track),
-                          size: coverDim,
-                          radius: AppTokens.radiusXl,
+                      child: ExpandedArtworkGestures(
+                        accentColor: dynamicAccent,
+                        child: QueueTrackPager(
+                          enableSwipe: false,
+                          emptyBuilder: (_) => CoverArtView(
+                            coverIdOrUrl: trackCoverId(track),
+                            size: coverDim,
+                            radius: AppTokens.radiusXl,
+                          ),
+                          itemBuilder: (_, item) => CoverArtView(
+                            coverIdOrUrl: trackCoverId(item.track),
+                            size: coverDim,
+                            radius: AppTokens.radiusXl,
+                          ),
                         ),
                       ),
                     ),
@@ -2282,16 +2296,20 @@ class _TabletopSplitBody extends ConsumerWidget {
                   child: SizedBox(
                     width: coverDim,
                     height: coverDim,
-                    child: QueueTrackPager(
-                      emptyBuilder: (_) => CoverArtView(
-                        coverIdOrUrl: trackCoverId(track),
-                        size: coverDim,
-                        radius: AppTokens.radiusXl,
-                      ),
-                      itemBuilder: (_, item) => CoverArtView(
-                        coverIdOrUrl: trackCoverId(item.track),
-                        size: coverDim,
-                        radius: AppTokens.radiusXl,
+                    child: ExpandedArtworkGestures(
+                      accentColor: dynamicAccent,
+                      child: QueueTrackPager(
+                        enableSwipe: false,
+                        emptyBuilder: (_) => CoverArtView(
+                          coverIdOrUrl: trackCoverId(track),
+                          size: coverDim,
+                          radius: AppTokens.radiusXl,
+                        ),
+                        itemBuilder: (_, item) => CoverArtView(
+                          coverIdOrUrl: trackCoverId(item.track),
+                          size: coverDim,
+                          radius: AppTokens.radiusXl,
+                        ),
                       ),
                     ),
                   ),
@@ -2530,10 +2548,14 @@ class _CompactCoverBody extends ConsumerWidget {
             RepaintBoundary(
               child: SizedBox(
                 height: coverDim + 40,
-                child: QueueTrackPager(
-                  clipBehavior: Clip.none,
-                  emptyBuilder: (_) => buildFramedCover(track),
-                  itemBuilder: (_, item) => buildFramedCover(item.track),
+                child: ExpandedArtworkGestures(
+                  accentColor: dynamicAccent,
+                  child: QueueTrackPager(
+                    enableSwipe: false,
+                    clipBehavior: Clip.none,
+                    emptyBuilder: (_) => buildFramedCover(track),
+                    itemBuilder: (_, item) => buildFramedCover(item.track),
+                  ),
                 ),
               ),
             ),
@@ -3347,6 +3369,21 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
     final pos = ref.watch(playbackProvider.select((s) => s.position));
     final dur = ref.watch(playbackProvider.select((s) => s.duration));
     final buffer = ref.watch(playbackProvider.select((s) => s.buffer));
+    final (abLoopStart, abLoopEnd) = ref.watch(
+      playbackProvider.select((s) => (s.abLoopStart, s.abLoopEnd)),
+    );
+    final trackId = widget.track.id;
+    final bookmarks = ref.watch(
+      playerBookmarksProvider.select((async) {
+        final list = async.asData?.value;
+        if (list == null || list.isEmpty) {
+          return const <Bookmark>[];
+        }
+        return list
+            .where((b) => b.entry.id == trackId && b.position >= 0)
+            .toList(growable: false);
+      }),
+    );
     final retryAttempt = ref.watch(
       playbackProvider.select((s) => s.retryAttempt),
     );
@@ -3369,8 +3406,12 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SliderTheme(
-          data: SliderThemeData(
+        PlayerSeekBar(
+          valueSeconds: durSecs > 0 ? posSecs : 0,
+          bufferedSeconds: durSecs > 0 && bufSecs > posSecs ? bufSecs : null,
+          durationSeconds: durSecs,
+          accentColor: dynAccent,
+          sliderTheme: SliderThemeData(
             trackHeight: 4 * s,
             thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6 * s),
             overlayShape: RoundSliderOverlayShape(overlayRadius: 12 * s),
@@ -3379,32 +3420,23 @@ class _ExpandedSeekSectionState extends ConsumerState<_ExpandedSeekSection> {
             inactiveTrackColor: dynAccent.withValues(alpha: 0.20),
             thumbColor: dynAccent,
           ),
-          child: Semantics(
-            label: context.l10n.plrPlaybackPosition,
-            child: Slider(
-              padding: EdgeInsets.zero,
-              value: durSecs > 0 ? posSecs : 0,
-              secondaryTrackValue:
-                  durSecs > 0 && bufSecs > posSecs ? bufSecs : null,
-              max: maxSecs,
-              semanticFormatterCallback: (v) => formatPlayerDuration(
-                Duration(milliseconds: (v * 1000).round()),
-              ),
-              onChangeStart: durSecs > 0 ? (_) => AppHaptics.selection() : null,
-              onChanged: durSecs > 0
-                  ? (v) => setState(() => _dragSeconds = v)
-                  : null,
-              onChangeEnd: durSecs > 0
-                  ? (v) async {
-                      AppHaptics.light();
-                      setState(() => _dragSeconds = null);
-                      await ctrl.seek(
-                        Duration(milliseconds: (v * 1000).round()),
-                      );
-                    }
-                  : null,
-            ),
-          ),
+          abLoopStart: abLoopStart,
+          abLoopEnd: abLoopEnd,
+          bookmarks: bookmarks,
+          onChangeStart: durSecs > 0 ? (_) => AppHaptics.selection() : null,
+          onChanged: durSecs > 0
+              ? (v) => setState(() => _dragSeconds = v)
+              : null,
+          onChangeEnd: durSecs > 0
+              ? (v) async {
+                  AppHaptics.light();
+                  setState(() => _dragSeconds = null);
+                  await ctrl.seek(
+                    Duration(milliseconds: (v * 1000).round()),
+                  );
+                }
+              : null,
+          onSeekTo: durSecs > 0 ? (d) => unawaited(ctrl.seek(d)) : null,
         ),
         const SizedBox(height: 6),
         Row(
@@ -4610,16 +4642,20 @@ class _WideDockedSpecsBody extends ConsumerWidget {
                           child: SizedBox(
                             width: coverDim,
                             height: coverDim,
-                            child: QueueTrackPager(
-                              emptyBuilder: (_) => CoverArtView(
-                                coverIdOrUrl: trackCoverId(track),
-                                size: coverDim,
-                                radius: AppTokens.radiusXl,
-                              ),
-                              itemBuilder: (_, item) => CoverArtView(
-                                coverIdOrUrl: trackCoverId(item.track),
-                                size: coverDim,
-                                radius: AppTokens.radiusXl,
+                            child: ExpandedArtworkGestures(
+                              accentColor: dynamicAccent,
+                              child: QueueTrackPager(
+                                enableSwipe: false,
+                                emptyBuilder: (_) => CoverArtView(
+                                  coverIdOrUrl: trackCoverId(track),
+                                  size: coverDim,
+                                  radius: AppTokens.radiusXl,
+                                ),
+                                itemBuilder: (_, item) => CoverArtView(
+                                  coverIdOrUrl: trackCoverId(item.track),
+                                  size: coverDim,
+                                  radius: AppTokens.radiusXl,
+                                ),
                               ),
                             ),
                           ),
@@ -4892,16 +4928,22 @@ class _CompactDockedSpecsBody extends ConsumerWidget {
                         child: SizedBox(
                           width: 84,
                           height: 84,
-                          child: QueueTrackPager(
-                            emptyBuilder: (_) => CoverArtView(
-                              coverIdOrUrl: trackCoverId(track),
-                              size: 84,
-                              radius: AppTokens.radiusMd,
-                            ),
-                            itemBuilder: (_, item) => CoverArtView(
-                              coverIdOrUrl: trackCoverId(item.track),
-                              size: 84,
-                              radius: AppTokens.radiusMd,
+                          child: ExpandedArtworkGestures(
+                            enableDoubleTapSeek: false,
+                            borderRadius: AppTokens.radiusMd,
+                            accentColor: dynamicAccent,
+                            child: QueueTrackPager(
+                              enableSwipe: false,
+                              emptyBuilder: (_) => CoverArtView(
+                                coverIdOrUrl: trackCoverId(track),
+                                size: 84,
+                                radius: AppTokens.radiusMd,
+                              ),
+                              itemBuilder: (_, item) => CoverArtView(
+                                coverIdOrUrl: trackCoverId(item.track),
+                                size: 84,
+                                radius: AppTokens.radiusMd,
+                              ),
                             ),
                           ),
                         ),

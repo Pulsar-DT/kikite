@@ -101,6 +101,12 @@ abstract final class DesktopWindow {
     return _trayCommandController.stream;
   }
 
+  /// Default target logical size for compact desktop Mini-Player mode.
+  static const Size miniPlayerSize = Size(340, 480);
+
+  /// Minimum logical size supported cleanly by [MiniPlayerSurface].
+  static const Size miniPlayerMinSize = Size(300, 180);
+
   /// Whether compact always-on-top mini-player mode is currently active.
   static bool get isMiniPlayerMode => miniPlayerModeNotifier.value;
 
@@ -276,6 +282,13 @@ abstract final class DesktopWindow {
     } on PlatformException {
       // Ignore native errors gracefully.
     }
+  }
+
+  /// Toggles always-on-top pinning and returns the resulting active state.
+  static Future<bool> toggleAlwaysOnTop() async {
+    final next = !alwaysOnTopNotifier.value;
+    await setAlwaysOnTop(next);
+    return next;
   }
 
   /// Toggles compact always-on-top Mini-Player mode (~340x480), restoring

@@ -67,6 +67,38 @@ class CrossfadeEngine {
     incoming: fadeInCurve(progress01),
   );
 
+  /// Returns `true` when transitioning automatically between consecutive
+  /// tracks of the same album so smart album crossfade can keep gapless
+  /// playback intact.
+  ///
+  /// Requires:
+  /// - [shuffled] is `false`,
+  /// - [currentAlbumId] and [nextAlbumId] are non-empty and identical, and
+  /// - sequential disc/track order: either same disc with
+  ///   `currentTrackNumber > 0 && nextTrackNumber == currentTrackNumber + 1`,
+  ///   or next disc (`nextDisc == currentDisc + 1`) with `nextTrackNumber == 1`.
+  static bool isConsecutiveAlbumTransition({
+    required String currentAlbumId,
+    required String nextAlbumId,
+    required int currentDiscNumber,
+    required int nextDiscNumber,
+    required int currentTrackNumber,
+    required int nextTrackNumber,
+    bool shuffled = false,
+  }) {
+    if (shuffled) return false;
+    final curAlb = currentAlbumId.trim();
+    final nxtAlb = nextAlbumId.trim();
+    if (curAlb.isEmpty || curAlb != nxtAlb) return false;
+    final curDisc = currentDiscNumber > 0 ? currentDiscNumber : 1;
+    final nxtDisc = nextDiscNumber > 0 ? nextDiscNumber : 1;
+    if (curDisc == nxtDisc) {
+      return currentTrackNumber > 0 &&
+          nextTrackNumber == currentTrackNumber + 1;
+    }
+    return nxtDisc == curDisc + 1 && nextTrackNumber == 1;
+  }
+
   /// Updates the configured crossfade duration in seconds (`0..12`).
   ///
   /// Setting `0` immediately resets any active fade state and returns `1.0`.

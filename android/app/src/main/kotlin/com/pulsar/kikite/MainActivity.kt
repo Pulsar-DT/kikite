@@ -602,6 +602,7 @@ class MainActivity : AudioServiceActivity() {
         private const val MEDIA_ART_CHANNEL = "com.pulsar.kikite/media_art"
         private const val ANDROID_LIFECYCLE_CHANNEL = "com.pulsar.kikite/android_lifecycle"
         private const val MEDIA_WIDGET_CHANNEL = "com.pulsar.kikite/media_widget"
+        private const val AUDIO_DSP_CHANNEL = "kikite/audio_dsp"
 
         private var activeActivity: WeakReference<MainActivity>? = null
 
@@ -662,6 +663,25 @@ class MainActivity : AudioServiceActivity() {
                             detachedWhileIdle = false
                         }
                         result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+            MethodChannel(messenger, AUDIO_DSP_CHANNEL).setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "updateDsp" -> {
+                        val args = call.arguments as? Map<*, *>
+                        if (args != null) {
+                            KikiteDspStore.updateFromMap(args)
+                        }
+                        result.success(true)
+                    }
+                    "getDspState" -> {
+                        result.success(KikiteDspStore.current.toMap())
+                    }
+                    "resetDsp" -> {
+                        KikiteDspStore.reset()
+                        result.success(true)
                     }
                     else -> result.notImplemented()
                 }

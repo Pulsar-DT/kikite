@@ -63,6 +63,7 @@ class WebAudioVisualizer {
       VisualizerLatencyDelayQueue();
   bool _enabled = false;
   bool _playing = false;
+  bool _backgrounded = false;
   bool _attachFailed = false;
   bool _disposed = false;
   bool _gestureResumeHooked = false;
@@ -119,7 +120,7 @@ class WebAudioVisualizer {
     if (_disposed) return;
     _playing = playing;
     if (playing) {
-      if (_enabled) {
+      if (_enabled && !_backgrounded) {
         _ensureAttachedAndStart();
       } else if (_hasActiveDsp) {
         _ensureDspAttached();
@@ -129,6 +130,21 @@ class WebAudioVisualizer {
       if (_enabled) {
         _onBands(_zeroBands);
       }
+    }
+  }
+
+  /// Suspends visualizer frame polling while the app/tab is backgrounded
+  /// without detaching the Web Audio DSP graph (EQ/ReplayGain stay active).
+  void setBackgrounded(bool backgrounded) {
+    if (_disposed || _backgrounded == backgrounded) return;
+    _backgrounded = backgrounded;
+    if (backgrounded) {
+      _stopTimer();
+      if (_enabled) {
+        _onBands(_zeroBands);
+      }
+    } else if (_enabled && _playing) {
+      _ensureAttachedAndStart();
     }
   }
 
@@ -242,7 +258,7 @@ class WebAudioVisualizer {
   }
 
   void _ensureAttachedAndStart() {
-    if (_disposed || !_enabled || !_playing) return;
+    if (_disposed || !_enabled || !_playing || _backgrounded) return;
     _ensureDspAttached();
     if (!_clock.isRunning) {
       _clock
@@ -259,12 +275,12 @@ class WebAudioVisualizer {
   }
 
   void _scheduleNextRaf() {
-    if (_disposed || !_enabled || !_playing) return;
+    if (_disposed || !_enabled || !_playing || _backgrounded) return;
     final win = globalContext['window'] as JSObject?;
     if (win == null) return;
     _rafCallback ??= (JSAny? _) {
       _rafId = null;
-      if (_disposed || !_enabled || !_playing) return;
+      if (_disposed || !_enabled || !_playing || _backgrounded) return;
       _poll();
       _scheduleNextRaf();
     }.toJS;

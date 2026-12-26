@@ -9,9 +9,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api/subsonic_auth.dart';
+import '../core/api/subsonic_client.dart';
 import '../core/api/subsonic_models.dart';
 import '../core/audio/playback_controller.dart';
 import '../core/desktop/desktop_shortcuts.dart';
+import '../core/desktop/drag_payload.dart';
 import '../core/desktop/update_service.dart';
 import '../core/desktop/window_controls.dart';
 import '../core/theme/ambience.dart';
@@ -22,6 +24,7 @@ import '../core/web/web_media_session.dart';
 import '../features/player/cast_sheet.dart';
 import '../features/player/expanded_player_screen.dart';
 import '../features/player/lyrics_view.dart';
+import '../features/player/mini_player_surface.dart';
 import '../features/player/player_widgets.dart';
 import '../features/playlists/playlist_dialogs.dart';
 import '../features/search/command_palette.dart';
@@ -218,6 +221,7 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   bool _sidebarCollapsed = false;
   double? _draggingPanelWidth;
+  String? _dismissedAuthErrorKey;
   WebMediaSessionBridge? _webMediaSession;
 
   Uri get _uri => Uri.tryParse(widget.location) ?? Uri(path: widget.location);
@@ -230,6 +234,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     }
     HardwareKeyboard.instance.addHandler(_handleShellKeyEvent);
+    DesktopWindow.miniPlayerModeNotifier.addListener(_onMiniPlayerModeChanged);
     if (kIsWeb) {
       _webMediaSession = WebMediaSessionBridge(
         onPlay: () {
@@ -298,10 +303,23 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
+    DesktopWindow.miniPlayerModeNotifier.removeListener(
+      _onMiniPlayerModeChanged,
+    );
     _webMediaSession?.dispose();
     _webMediaSession = null;
     HardwareKeyboard.instance.removeHandler(_handleShellKeyEvent);
     super.dispose();
+  }
+
+  void _onMiniPlayerModeChanged() {
+    if (!mounted) return;
+    if (DesktopWindow.isSupported && DesktopWindow.isMiniPlayerMode) {
+      if (ref.read(playerSurfaceProvider) != PlayerSurfaceMode.mini) {
+        ref.read(playerSurfaceProvider.notifier).collapseToMini();
+      }
+    }
+    setState(() {});
   }
 
   bool _isTextInputFocused() {
@@ -338,6 +356,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   bool _handleShellKeyEvent(KeyEvent event) {
     if (!mounted) return false;
     if (!isDesktopOS && !kIsWeb) return false;
+    if (DesktopWindow.isSupported && DesktopWindow.isMiniPlayerMode) {
+      return false;
+    }
     if (event is! KeyDownEvent) return false;
     if (isCommandOverlayOpen || _isModalOverlayActive()) return false;
 
@@ -478,8 +499,18 @@ class _AppShellState extends ConsumerState<AppShell> {
         (s) => (
           activeServer: s.activeServer,
           reachable: s.reachable,
+          authError: s.authError,
         ),
       ),
+    );
+    ref.listen<String?>(
+      serversProvider.select((s) => s.authError),
+      (_, next) {
+        if ((next == null || next.trim().isEmpty) &&
+            _dismissedAuthErrorKey != null) {
+          setState(() => _dismissedAuthErrorKey = null);
+        }
+      },
     );
     final shellSettings = ref.watch(
       settingsProvider.select(
@@ -571,6 +602,16 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
 
     final isLocal = srvInfo.activeServer?.isLocal == true;
+    final serverLocked = ref.watch(
+      webSettingsProvider.select((w) => w.serverLock),
+    );
+    final authError = srvInfo.authError?.trim();
+    final hasAuthError = !isLocal && authError != null && authError.isNotEmpty;
+    final authErrorKey = hasAuthError
+        ? '${srvInfo.activeServer?.id ?? ''}::$authError'
+        : null;
+    final showAuthExpiredBanner =
+        hasAuthError && _dismissedAuthErrorKey != authErrorKey;
     final hasDownloadedTracks = ref.watch(
       downloadsProvider.select((d) => d.tracks.isNotEmpty),
     );
@@ -588,9 +629,29 @@ class _AppShellState extends ConsumerState<AppShell> {
         removeTop: mobileTopPad > 0,
         child: Column(
         children: [
+          if (showAuthExpiredBanner)
+            _AuthExpiredBanner(
+              errorMessage: authError,
+              onReauthenticate: () {
+                final active = srvInfo.activeServer;
+                if (active != null) {
+                  unawaited(context.push('/auth/add', extra: active));
+                } else {
+                  unawaited(context.push('/auth'));
+                }
+              },
+              onSwitchServer: serverLocked
+                  ? null
+                  : () => unawaited(context.push('/auth')),
+              onDismiss: () {
+                setState(() => _dismissedAuthErrorKey = authErrorKey);
+              },
+            ),
           if (!isLocal &&
               (isDeviceOffline ||
-                  (srvInfo.activeServer != null && !srvInfo.reachable)))
+                  (srvInfo.activeServer != null &&
+                      !srvInfo.reachable &&
+                      !hasAuthError)))
             _OfflineBanner(
               isDeviceOffline: isDeviceOffline,
               isManualOffline: isManualOffline,
@@ -641,11 +702,40 @@ class _AppShellState extends ConsumerState<AppShell> {
       ),
     );
 
+    final isMiniPlayerWindow =
+        DesktopWindow.isSupported && DesktopWindow.isMiniPlayerMode;
+    if (isMiniPlayerWindow) {
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: _systemOverlayStyle(c.isLight),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(
+              offstage: true,
+              child: TickerMode(
+                enabled: false,
+                child: OverflowBox(
+                  alignment: Alignment.topLeft,
+                  minWidth: 0,
+                  maxWidth: 1024,
+                  minHeight: 0,
+                  maxHeight: 768,
+                  child: SizedBox(
+                    width: 1024,
+                    height: 768,
+                    child: widget.child,
+                  ),
+                ),
+              ),
+            ),
+            const MiniPlayerSurface(),
+          ],
+        ),
+      );
+    }
+
     final isMiniSurface = ref.watch(
       playerSurfaceProvider.select((s) => s == PlayerSurfaceMode.mini),
-    );
-    final serverLocked = ref.watch(
-      webSettingsProvider.select((w) => w.serverLock),
     );
     final hasAccount = srvInfo.activeServer != null;
     late final Widget shellScaffold;
@@ -1541,6 +1631,104 @@ class _PanelResizeDividerState extends State<_PanelResizeDivider> {
   }
 }
 
+Future<List<Track>> _resolveDroppedTracks(
+  WidgetRef ref,
+  MusicDragPayload payload,
+) async {
+  if (payload.tracks.isNotEmpty) return payload.tracks;
+  final album = payload.album;
+  if (album == null) return const [];
+  final localTracks = ref
+      .read(downloadsProvider)
+      .completedTracksForContainer('album', album.id);
+  if (localTracks != null && localTracks.isNotEmpty) {
+    return localTracks;
+  }
+  final client = ref.read(subsonicClientProvider);
+  if (client == null) return const [];
+  final detail = await client.getAlbum(album.id);
+  return detail.songs;
+}
+
+Future<void> _handleQueueDrop(
+  BuildContext context,
+  WidgetRef ref,
+  MusicDragPayload payload,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final l10n = context.l10n;
+  try {
+    final tracks = await _resolveDroppedTracks(ref, payload);
+    if (tracks.isEmpty) return;
+    final playNext = HardwareKeyboard.instance.isShiftPressed;
+    final ctrl = ref.read(playbackControllerProvider);
+    if (playNext) {
+      await ctrl.playNext(tracks);
+    } else {
+      await ctrl.addToQueue(tracks);
+    }
+    if (!context.mounted || messenger == null) return;
+    final message = playNext
+        ? l10n.miscBulkPlayingNext(tracks.length)
+        : l10n.miscBulkAddedToQueue(tracks.length);
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  } on SubsonicException catch (e) {
+    if (context.mounted && messenger != null) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  } catch (e) {
+    if (context.mounted && messenger != null) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+}
+
+Future<void> _handlePlaylistDrop(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist playlist,
+  MusicDragPayload payload,
+) async {
+  if (playlist.id.startsWith('smart:')) return;
+  final client = ref.read(subsonicClientProvider);
+  if (client == null) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final l10n = context.l10n;
+  try {
+    final tracks = await _resolveDroppedTracks(ref, payload);
+    if (tracks.isEmpty) return;
+    final songIds = [for (final t in tracks) t.id];
+    await client.updatePlaylist(
+      playlistId: playlist.id,
+      songIdsToAdd: songIds,
+    );
+    if (!context.mounted) return;
+    invalidatePlaylistCaches(ref, playlistId: playlist.id);
+    final itemLabel = payload.isAlbum
+        ? payload.album!.name
+        : (tracks.length == 1
+              ? tracks.first.title
+              : l10n.miscTracksCountRaw(tracks.length));
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(l10n.brwAddedItemToPlaylist(itemLabel, playlist.name)),
+      ),
+    );
+  } on SubsonicException catch (e) {
+    if (context.mounted && messenger != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.brwFailedAddToPlaylist(e.message))),
+      );
+    }
+  } catch (e) {
+    if (context.mounted && messenger != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.brwFailedAddToPlaylist('$e'))),
+      );
+    }
+  }
+}
+
 class _DockedRightPanel extends ConsumerWidget {
   const _DockedRightPanel({
     required this.overAmbience,
@@ -1562,80 +1750,88 @@ class _DockedRightPanel extends ConsumerWidget {
         ? c.shellSurface.withValues(alpha: c.isLight ? 0.84 : 0.76)
         : c.shellSurface.withValues(alpha: 0.94);
 
-    return Container(
-      color: surfaceColor,
-      child: Column(
-        children: [
-          Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: c.line.withValues(alpha: 0.6)),
+    return QueueDropTarget(
+      enabled: isDesktopDragEnabled,
+      dropHintLabel: l10n.actionAddToQueue,
+      onDrop: (payload) => _handleQueueDrop(context, ref, payload),
+      child: Container(
+        color: surfaceColor,
+        child: Column(
+          children: [
+            Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: c.line.withValues(alpha: 0.6)),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: c.elevated.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: c.line.withValues(alpha: 0.7),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _PanelSegmentButton(
+                              icon: LucideIcons.listMusic,
+                              label: queueCount > 0
+                                  ? '${l10n.navQueue} ($queueCount)'
+                                  : l10n.navQueue,
+                              selected: activeTab == DesktopRightPanelTab.queue,
+                              onTap: () => ref
+                                  .read(desktopRightPanelTabProvider.notifier)
+                                  .select(DesktopRightPanelTab.queue),
+                            ),
+                          ),
+                          const SizedBox(width: 3),
+                          Expanded(
+                            child: _PanelSegmentButton(
+                              icon: LucideIcons.micVocal,
+                              label: l10n.navLyrics,
+                              selected:
+                                  activeTab == DesktopRightPanelTab.lyrics,
+                              onTap: () => ref
+                                  .read(desktopRightPanelTabProvider.notifier)
+                                  .select(DesktopRightPanelTab.lyrics),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    tooltip: l10n.miscClosePanel,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 28,
+                    ),
+                    onPressed: onClose,
+                    icon: Icon(LucideIcons.x, size: 15, color: c.dim),
+                  ),
+                ],
               ),
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      color: c.elevated.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(color: c.line.withValues(alpha: 0.7)),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _PanelSegmentButton(
-                            icon: LucideIcons.listMusic,
-                            label: queueCount > 0
-                                ? '${l10n.navQueue} ($queueCount)'
-                                : l10n.navQueue,
-                            selected: activeTab == DesktopRightPanelTab.queue,
-                            onTap: () => ref
-                                .read(desktopRightPanelTabProvider.notifier)
-                                .select(DesktopRightPanelTab.queue),
-                          ),
-                        ),
-                        const SizedBox(width: 3),
-                        Expanded(
-                          child: _PanelSegmentButton(
-                            icon: LucideIcons.micVocal,
-                            label: l10n.navLyrics,
-                            selected: activeTab == DesktopRightPanelTab.lyrics,
-                            onTap: () => ref
-                                .read(desktopRightPanelTabProvider.notifier)
-                                .select(DesktopRightPanelTab.lyrics),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                IconButton(
-                  tooltip: l10n.miscClosePanel,
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(
-                    minWidth: 28,
-                    minHeight: 28,
-                  ),
-                  onPressed: onClose,
-                  icon: Icon(LucideIcons.x, size: 15, color: c.dim),
-                ),
-              ],
+            Expanded(
+              child: RepaintBoundary(
+                child: activeTab == DesktopRightPanelTab.queue
+                    ? const QueuePanel()
+                    : const LyricsView(),
+              ),
             ),
-          ),
-          Expanded(
-            child: RepaintBoundary(
-              child: activeTab == DesktopRightPanelTab.queue
-                  ? const QueuePanel()
-                  : const LyricsView(),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1688,6 +1884,88 @@ class _PanelSegmentButton extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AuthExpiredBanner extends StatelessWidget {
+  const _AuthExpiredBanner({
+    required this.errorMessage,
+    required this.onReauthenticate,
+    this.onSwitchServer,
+    required this.onDismiss,
+  });
+
+  final String errorMessage;
+  final VoidCallback onReauthenticate;
+  final VoidCallback? onSwitchServer;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final l10n = context.l10n;
+    final isCompact = MediaQuery.sizeOf(context).width < 520;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        key: const Key('auth-expired-banner'),
+        margin: const EdgeInsets.fromLTRB(
+          AppTokens.spaceLg,
+          AppTokens.spaceSm,
+          AppTokens.spaceLg,
+          0,
+        ),
+        padding: EdgeInsets.symmetric(
+          horizontal: isCompact ? AppTokens.spaceSm + 2 : AppTokens.spaceMd,
+          vertical: AppTokens.spaceXs,
+        ),
+        decoration: BoxDecoration(
+          color: c.err.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          border: Border.all(color: c.err.withValues(alpha: 0.40)),
+        ),
+        child: Row(
+          children: [
+            Icon(LucideIcons.keyRound, size: 16, color: c.err),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                l10n.miscSignInFailed(errorMessage),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: c.text,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            TextButton(
+              style: isCompact
+                  ? TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 36),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    )
+                  : null,
+              onPressed: onReauthenticate,
+              child: Text(l10n.onboardingSignIn),
+            ),
+            if (onSwitchServer != null && !isCompact)
+              TextButton(
+                onPressed: onSwitchServer,
+                child: Text(l10n.miscSwitchServer),
+              ),
+            IconButton(
+              tooltip: l10n.miscDismiss,
+              visualDensity: VisualDensity.compact,
+              onPressed: onDismiss,
+              icon: Icon(LucideIcons.x, size: 15, color: c.dim),
+            ),
+          ],
         ),
       ),
     );
@@ -2316,7 +2594,7 @@ class _DesktopSidebar extends ConsumerWidget {
   }
 }
 
-class _SidebarPlaylistItem extends StatelessWidget {
+class _SidebarPlaylistItem extends ConsumerWidget {
   const _SidebarPlaylistItem({
     required this.playlist,
     required this.selected,
@@ -2330,98 +2608,122 @@ class _SidebarPlaylistItem extends StatelessWidget {
   final bool collapsed;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
-    if (collapsed) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Tooltip(
-          message: playlist.name,
-          child: Center(
-            child: Material(
-              color: selected ? c.elevated : Colors.transparent,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-                side: BorderSide(
-                  color: selected
-                      ? c.accent
-                      : Colors.transparent,
-                  width: 1.5,
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.all(3),
-                  child: PlaylistCoverArt(
-                    playlist: playlist,
-                    size: 40,
-                    borderRadius: 7,
+    final canDrop =
+        isDesktopDragEnabled && ref.watch(subsonicClientProvider) != null;
+
+    return PlaylistDropTarget(
+      playlist: playlist,
+      enabled: canDrop,
+      onDrop: (payload) => _handlePlaylistDrop(context, ref, playlist, payload),
+      builder: (context, isHovering) {
+        if (collapsed) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Tooltip(
+              message: playlist.name,
+              child: Center(
+                child: Material(
+                  color: isHovering
+                      ? c.accent.withValues(alpha: 0.18)
+                      : (selected ? c.elevated : Colors.transparent),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(
+                      color: isHovering
+                          ? c.accent
+                          : (selected ? c.accent : Colors.transparent),
+                      width: isHovering ? 2 : 1.5,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: onTap,
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: PlaylistCoverArt(
+                        playlist: playlist,
+                        size: 40,
+                        borderRadius: 7,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: Material(
-        color: selected ? c.elevated : Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(
-            color: selected
-                ? c.accentLine.withValues(alpha: 0.45)
-                : Colors.transparent,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              children: [
-                PlaylistCoverArt(
-                  playlist: playlist,
-                  size: 36,
-                  borderRadius: 6,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        playlist.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: selected ? c.accent : c.text,
-                          fontSize: 12.5,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w500,
-                        ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Material(
+            color: isHovering
+                ? c.accent.withValues(alpha: 0.16)
+                : (selected ? c.elevated : Colors.transparent),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: BorderSide(
+                color: isHovering
+                    ? c.accent
+                    : (selected
+                          ? c.accentLine.withValues(alpha: 0.45)
+                          : Colors.transparent),
+                width: isHovering ? 1.5 : 1,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  children: [
+                    PlaylistCoverArt(
+                      playlist: playlist,
+                      size: 36,
+                      borderRadius: 6,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            playlist.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: (selected || isHovering)
+                                  ? c.accent
+                                  : c.text,
+                              fontSize: 12.5,
+                              fontWeight: (selected || isHovering)
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            '${context.l10n.trackCountLabel(playlist.songCount)} · ${_formatPlaylistDuration(playlist.duration)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: c.dim, fontSize: 10.5),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 1),
-                      Text(
-                        '${context.l10n.trackCountLabel(playlist.songCount)} · ${_formatPlaylistDuration(playlist.duration)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: c.dim, fontSize: 10.5),
-                      ),
+                    ),
+                    if (isHovering) ...[
+                      const SizedBox(width: 6),
+                      Icon(LucideIcons.plus, size: 14, color: c.accent),
                     ],
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

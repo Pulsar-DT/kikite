@@ -411,7 +411,7 @@ void main() {
   });
 
   group('AndroidAutoBrowseDelegate browse tree', () {
-    test('root returns For You, Albums, Artists, Playlists', () async {
+    test('root returns For You, Albums, Artists, Playlists, Up Next, Genres, Radio, Podcasts', () async {
       final server = _makeServer();
       final client = _makeMockClient(server);
       final delegate = AndroidAutoBrowseDelegate(
@@ -428,6 +428,10 @@ void main() {
           AndroidAutoMediaIds.albums,
           AndroidAutoMediaIds.artists,
           AndroidAutoMediaIds.playlists,
+          AndroidAutoMediaIds.upNext,
+          AndroidAutoMediaIds.genres,
+          AndroidAutoMediaIds.radio,
+          AndroidAutoMediaIds.podcasts,
         ],
       );
       expect(rootItems.first.title, 'For You');
@@ -915,6 +919,10 @@ void main() {
           AndroidAutoMediaIds.albums,
           AndroidAutoMediaIds.artists,
           AndroidAutoMediaIds.playlists,
+          AndroidAutoMediaIds.upNext,
+          AndroidAutoMediaIds.genres,
+          AndroidAutoMediaIds.radio,
+          AndroidAutoMediaIds.podcasts,
         ]);
 
         // Verify repeat, shuffle, and queue item skip hooks fire properly.

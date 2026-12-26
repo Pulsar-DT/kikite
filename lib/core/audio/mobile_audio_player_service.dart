@@ -12,6 +12,7 @@ import 'package:just_audio/just_audio.dart' as ja;
 import '../../l10n/l10n.dart';
 import '../api/subsonic_auth.dart';
 import '../api/subsonic_models.dart';
+import '../lifecycle/power_lifecycle.dart';
 import '../logging/app_logger.dart';
 import '../mobile/android_auto_service.dart';
 import 'equalizer.dart';
@@ -1269,10 +1270,12 @@ class MobileAudioPlayerService implements PlayerService {
     KikiteMobileAudioHandler? handler,
     AppLogger? logger,
     String? localeCode,
+    AppPowerLifecycle? powerLifecycle,
     @visibleForTesting this._isAndroidOverride,
     @visibleForTesting this._isIosOverride,
     @visibleForTesting this._standbyPlayerFactory,
-  }) : _handler = handler ?? _sharedHandler ?? KikiteMobileAudioHandler() {
+  }) : _handler = handler ?? _sharedHandler ?? KikiteMobileAudioHandler(),
+       _powerLifecycle = powerLifecycle ?? AppPowerLifecycle.instance {
     if (logger != null) {
       _handler.logger = logger;
     }
@@ -1319,6 +1322,7 @@ class MobileAudioPlayerService implements PlayerService {
       );
     });
     _playingSub = _handler.playingStream.listen(_onPlayingChangedForVisualizer);
+    _powerLifecycle.addListener(_onPowerLifecycleChanged);
     if (_isAndroid) {
       _visualizerCtrlChannel.setMethodCallHandler(_handleNativeVisualizerCall);
     }
@@ -1545,6 +1549,7 @@ class MobileAudioPlayerService implements PlayerService {
       StreamController<List<double>>.broadcast();
   ReplayGainMode _replayGainMode = ReplayGainMode.auto;
   double _replayGainPreAmpDb = 0.0;
+  double _replayGainFallbackPreAmpDb = 0.0;
   bool _preferAlbumReplayGain = false;
   double _userVolume = 1.0;
   double _crossfadeMultiplier = 1.0;
@@ -1587,6 +1592,7 @@ class MobileAudioPlayerService implements PlayerService {
   int _visualizerGeneration = 0;
   final bool? _isAndroidOverride;
   final bool? _isIosOverride;
+  final AppPowerLifecycle _powerLifecycle;
   EqualizerConfig _equalizerConfig = const EqualizerConfig.flat();
   int _equalizerGeneration = 0;
   ja.AndroidEqualizer? _boundEqualizer;
@@ -1646,6 +1652,7 @@ class MobileAudioPlayerService implements PlayerService {
       _replayGainMode,
       preferAlbum: _preferAlbumReplayGain,
       preAmpDb: _replayGainPreAmpDb,
+      fallbackPreAmpDb: _replayGainFallbackPreAmpDb,
       maxScale: (_isAndroid || _isIos) ? kMaxPositiveReplayGainScale : 1.0,
     );
   }
@@ -3411,18 +3418,27 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> setReplayGain(
     ReplayGainMode mode, {
     double preAmpDb = 0.0,
+    double fallbackPreAmpDb = 0.0,
     bool preferAlbum = false,
     bool deferApply = false,
   }) {
     final clampedPreAmp = preAmpDb.isFinite
         ? preAmpDb.clamp(kReplayGainMinPreAmpDb, kReplayGainMaxPreAmpDb)
         : 0.0;
+    final clampedFallback = fallbackPreAmpDb.isFinite
+        ? fallbackPreAmpDb.clamp(
+            kReplayGainMinFallbackPreAmpDb,
+            kReplayGainMaxFallbackPreAmpDb,
+          )
+        : 0.0;
     final unchanged =
         _replayGainMode == mode &&
         (_replayGainPreAmpDb - clampedPreAmp).abs() < 1e-6 &&
+        (_replayGainFallbackPreAmpDb - clampedFallback).abs() < 1e-6 &&
         _preferAlbumReplayGain == preferAlbum;
     _replayGainMode = mode;
     _replayGainPreAmpDb = clampedPreAmp;
+    _replayGainFallbackPreAmpDb = clampedFallback;
     _preferAlbumReplayGain = preferAlbum;
     if (deferApply || _sources.isEmpty) {
       return Future<void>.value();
@@ -3433,6 +3449,7 @@ class MobileAudioPlayerService implements PlayerService {
     _handler._logInfo(
       '[mobile-audio] ReplayGain -> mode=${mode.id}, '
       'preAmp=${_replayGainPreAmpDb.toStringAsFixed(1)}dB, '
+      'fallback=${_replayGainFallbackPreAmpDb.toStringAsFixed(1)}dB, '
       'preferAlbum=$_preferAlbumReplayGain',
     );
     return _applyEffectiveVolume();
@@ -3517,6 +3534,12 @@ class MobileAudioPlayerService implements PlayerService {
       if (enabled) {
         _visualizerUnavailable = false;
         _startNativeVisualizerEventStream();
+        if (_powerLifecycle.isBackgrounded) {
+          if (gen == _visualizerGeneration && !_visualizerController.isClosed) {
+            _visualizerController.add(_zeroVisualizerBands);
+          }
+          return;
+        }
         if (_isAndroid) {
           await _bindAndroidSessionForVisualizerLocked(gen);
         } else if (_isIos && _player.playing) {
@@ -3536,6 +3559,25 @@ class MobileAudioPlayerService implements PlayerService {
     });
   }
 
+  void _onPowerLifecycleChanged() {
+    if (_disposed || !_visualizerEnabled || _visualizerController.isClosed) {
+      return;
+    }
+    final gen = _visualizerGeneration;
+    if (_powerLifecycle.isBackgrounded) {
+      _visualizerController.add(_zeroVisualizerBands);
+      if (_nativeVisualizerStarted && !_visualizerPaused) {
+        unawaited(
+          _enqueueVisualizerOp(
+            () => _pauseNativeVisualizerLocked(generation: gen),
+          ),
+        );
+      }
+    } else if (_player.playing) {
+      _onPlayingChangedForVisualizer(true);
+    }
+  }
+
   void _onPlayingChangedForVisualizer(bool playing) {
     if (_isAndroid) {
       unawaited(
@@ -3548,7 +3590,7 @@ class MobileAudioPlayerService implements PlayerService {
     }
     if (!_visualizerEnabled || _visualizerController.isClosed) return;
     final gen = _visualizerGeneration;
-    if (!playing) {
+    if (!playing || _powerLifecycle.isBackgrounded) {
       _visualizerController.add(_zeroVisualizerBands);
       if (_nativeVisualizerStarted && !_visualizerPaused) {
         unawaited(
@@ -4000,6 +4042,7 @@ class MobileAudioPlayerService implements PlayerService {
   @override
   Future<void> dispose() async {
     _disposed = true;
+    _powerLifecycle.removeListener(_onPowerLifecycleChanged);
     ++_playlistGen;
     ++_jumpGen;
     ++_playIntentGen;

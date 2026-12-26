@@ -51,6 +51,7 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
   RepeatMode repeatMode = RepeatMode.off;
   ReplayGainMode replayGainMode = ReplayGainMode.auto;
   double replayGainPreAmpDb = 0.0;
+  double replayGainFallbackPreAmpDb = 0.0;
   bool preferAlbumReplayGain = false;
   bool gaplessEnabled = true;
   bool supportsRealVisualizerValue = false;
@@ -394,11 +395,13 @@ class FakePlayerService with NoOpDualDeckCrossfadeMixin implements PlayerService
   Future<void> setReplayGain(
     ReplayGainMode mode, {
     double preAmpDb = 0.0,
+    double fallbackPreAmpDb = 0.0,
     bool preferAlbum = false,
     bool deferApply = false,
   }) async {
     replayGainMode = mode;
     replayGainPreAmpDb = preAmpDb;
+    replayGainFallbackPreAmpDb = fallbackPreAmpDb;
     preferAlbumReplayGain = preferAlbum;
     opsLog.add('setReplayGain(${mode.id}, album=$preferAlbum)');
   }

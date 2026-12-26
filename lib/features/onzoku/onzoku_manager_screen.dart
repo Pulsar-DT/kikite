@@ -515,6 +515,12 @@ class _OnzokuUploadIngestView extends ConsumerWidget {
     final uploadSupported =
         ref.watch(uploadSupportedProvider).asData?.value ?? false;
     final uploadLib = ref.watch(onzokuUploadLibraryProvider).asData?.value;
+    final folders = ref.watch(musicFoldersProvider).asData?.value ?? const [];
+    final targetLibName = (uploadLib != null && uploadLib.name.isNotEmpty)
+        ? uploadLib.name
+        : (folders.length == 1 && folders.first.name.isNotEmpty
+              ? folders.first.name
+              : null);
 
     return SettingsEditorialList(
       children: [
@@ -523,8 +529,8 @@ class _OnzokuUploadIngestView extends ConsumerWidget {
           iconColor: c.accent,
           title: l10n.admUploadMusicFilesOrArchives,
           subtitle: uploadSupported
-              ? (uploadLib != null && uploadLib.name.isNotEmpty
-                    ? l10n.admTargetLibrary(uploadLib.name)
+              ? (targetLibName != null
+                    ? l10n.admTargetLibrary(targetLibName)
                     : l10n.admUploadMusicSubtitle)
               : l10n.admUploadNotEnabled,
           onTap: uploadSupported ? () => showUploadDialog(context, ref) : null,

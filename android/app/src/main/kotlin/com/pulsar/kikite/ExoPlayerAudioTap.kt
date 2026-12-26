@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import com.ryanheise.just_audio.KikiteAudioSinkHook
@@ -30,6 +31,9 @@ internal class VisualizerAudioSink(
 ) : ForwardingAudioSink(delegate) {
 
     private val pcmBuffer = VisualizerPcmBuffer()
+    private val dspProcessor = KikiteDspAudioProcessor()
+    private var isDspConfigured: Boolean = false
+    private var pendingDspOutput: ByteBuffer? = null
 
     @Volatile
     var audioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
@@ -89,12 +93,24 @@ internal class VisualizerAudioSink(
             pcmEncoding = enc
             bytesPerFrame = bps * ch
             isPcmConfigured = true
+            isDspConfigured = try {
+                val configured = dspProcessor.configure(
+                    AudioProcessor.AudioFormat(sr, ch, enc),
+                )
+                dspProcessor.flush()
+                configured != AudioProcessor.AudioFormat.NOT_SET
+            } catch (_: AudioProcessor.UnhandledAudioFormatException) {
+                false
+            }
         } else {
             pcmEncoding = Format.NO_VALUE
             bytesPerFrame = 0
             isPcmConfigured = false
+            isDspConfigured = false
+            dspProcessor.reset()
         }
         pendingBuffer = null
+        pendingDspOutput = null
         pcmBuffer.clear()
         speakerClock = UNSET_SPEAKER_CLOCK
     }
@@ -112,12 +128,27 @@ internal class VisualizerAudioSink(
             pendingBuffer = buffer
             pendingRawPtsUs = presentationTimeUs
             pendingStartPos = posBefore
+            pendingDspOutput = if (isDspConfigured && !dspProcessor.isBypassed() && buffer.hasRemaining()) {
+                val slice = buffer.duplicate().order(buffer.order())
+                dspProcessor.queueInput(slice)
+                dspProcessor.getOutput()
+            } else {
+                null
+            }
         }
 
-        val accepted = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
-        val posAfter = buffer.position()
+        val activeBuffer = pendingDspOutput ?: buffer
+        val activePosBefore = activeBuffer.position()
+        val accepted = super.handleBuffer(activeBuffer, presentationTimeUs, encodedAccessUnitCount)
+        val activePosAfter = activeBuffer.position()
+        val consumedBytes = (activePosAfter - activePosBefore).coerceAtLeast(0)
 
-        if (posAfter > posBefore && isPcmConfigured && bytesPerFrame > 0) {
+        if (activeBuffer !== buffer && consumedBytes > 0) {
+            val nextRawPos = (posBefore + consumedBytes).coerceAtMost(buffer.limit())
+            buffer.position(nextRawPos)
+        }
+
+        if (consumedBytes > 0 && isPcmConfigured && bytesPerFrame > 0) {
             val offsetBytes = (posBefore - pendingStartPos).coerceAtLeast(0)
             val offsetFrames = offsetBytes / bytesPerFrame
             val slicePtsUs = if (pendingRawPtsUs != C.TIME_UNSET && pendingRawPtsUs >= 0L) {
@@ -126,9 +157,9 @@ internal class VisualizerAudioSink(
                 -1L
             }
             pcmBuffer.writePcmSlice(
-                buffer = buffer,
-                startPos = posBefore,
-                endPos = posAfter,
+                buffer = activeBuffer,
+                startPos = activePosBefore,
+                endPos = activePosAfter,
                 presentationTimeUs = slicePtsUs,
                 sampleRateHz = sampleRateHz,
                 channelCount = channelCount,
@@ -139,6 +170,7 @@ internal class VisualizerAudioSink(
 
         if (accepted) {
             pendingBuffer = null
+            pendingDspOutput = null
         }
         return accepted
     }
@@ -167,6 +199,10 @@ internal class VisualizerAudioSink(
 
     override fun handleDiscontinuity() {
         pendingBuffer = null
+        pendingDspOutput = null
+        if (isDspConfigured) {
+            dspProcessor.flush()
+        }
         super.handleDiscontinuity()
     }
 
@@ -187,6 +223,10 @@ internal class VisualizerAudioSink(
 
     override fun flush() {
         pendingBuffer = null
+        pendingDspOutput = null
+        if (isDspConfigured) {
+            dspProcessor.flush()
+        }
         pcmBuffer.clear()
         speakerClock = UNSET_SPEAKER_CLOCK
         super.flush()
@@ -195,6 +235,9 @@ internal class VisualizerAudioSink(
     override fun reset() {
         isPlaying = false
         pendingBuffer = null
+        pendingDspOutput = null
+        isDspConfigured = false
+        dspProcessor.reset()
         pcmBuffer.clear()
         speakerClock = UNSET_SPEAKER_CLOCK
         super.reset()
@@ -203,6 +246,9 @@ internal class VisualizerAudioSink(
     override fun release() {
         isPlaying = false
         pendingBuffer = null
+        pendingDspOutput = null
+        isDspConfigured = false
+        dspProcessor.reset()
         pcmBuffer.clear()
         speakerClock = UNSET_SPEAKER_CLOCK
         KikiteAudioTap.unregister(this)

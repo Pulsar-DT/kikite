@@ -22,6 +22,8 @@ class WebAudioVisualizer {
 
   void setPlaying(bool playing) {}
 
+  void setBackgrounded(bool backgrounded) {}
+
   void setEqualizer(EqualizerConfig config) {}
 
   void setDspConfig(AudioDspConfig config) {}

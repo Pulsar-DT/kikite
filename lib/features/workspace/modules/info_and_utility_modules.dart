@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/api/subsonic_models.dart';
 import '../../../core/audio/playback_quality.dart';
+import '../../../core/lifecycle/power_lifecycle.dart';
 import '../../../core/theme/haptics.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets.dart';
@@ -773,19 +774,23 @@ class WorkspaceClockModule extends StatefulWidget {
 
 class _WorkspaceClockModuleState extends State<WorkspaceClockModule> {
   late DateTime _now;
-  Timer? _timer;
+  LifecycleAwarePeriodicTimer? _timer;
 
   @override
   void initState() {
     super.initState();
     _now = DateTime.now();
-    _timer = Timer.periodic(const Duration(seconds: 20), (_) {
-      final next = DateTime.now();
-      if (mounted &&
-          (next.minute != _now.minute || next.hour != _now.hour)) {
-        setState(() => _now = next);
-      }
-    });
+    _timer = LifecycleAwarePeriodicTimer(
+      foregroundInterval: const Duration(seconds: 20),
+      fireOnResume: true,
+      onTick: () {
+        final next = DateTime.now();
+        if (mounted &&
+            (next.minute != _now.minute || next.hour != _now.hour)) {
+          setState(() => _now = next);
+        }
+      },
+    )..start();
   }
 
   @override

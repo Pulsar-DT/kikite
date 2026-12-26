@@ -10,13 +10,16 @@ import '../api/subsonic_models.dart';
 import '../cache/audio_stream_cache.dart';
 import '../cast/cast_bridge.dart';
 import '../cast/cast_controller.dart';
+import '../lifecycle/power_lifecycle.dart';
 import '../logging/app_logger.dart';
 import '../mix/mix_engine.dart';
 import '../sessions/shared_session_controller.dart';
 import '../sessions/shared_session_models.dart';
 import '../web/web_audio_preload.dart';
+import 'adaptive_quality.dart';
 import 'crossfade_engine.dart';
 import 'equalizer.dart';
+import 'longform_engine.dart';
 import 'media_kit_player_service.dart';
 import 'mobile_audio_player_service.dart';
 import 'playback_quality.dart';
@@ -25,6 +28,8 @@ import 'queue_engine.dart';
 import 'scrobble_tracker.dart';
 import 'sleep_timer.dart';
 
+export 'adaptive_quality.dart';
+export 'longform_engine.dart';
 export 'sleep_timer.dart';
 
 /// Persisted failed or offline scrobble awaiting upload on connectivity restore.
@@ -159,7 +164,9 @@ class PlaybackController {
     this._getMobileServerTranscodeProfile,
     required this._getReplayGainMode,
     double Function()? getReplayGainPreAmpDb,
+    double Function()? getReplayGainFallbackPreAmpDb,
     required this._getGaplessEnabled,
+    bool Function()? getSmartAlbumCrossfadeEnabled,
     bool Function()? getAdaptiveQuality,
     NetworkCondition Function()? getNetworkCondition,
     bool Function()? getAutoExtendEnabled,
@@ -197,8 +204,23 @@ class PlaybackController {
     ],
     this.stallWatchdogTimeout = const Duration(seconds: 14),
     this._onStateChanged,
+    this.onQueueUndoAvailable,
+    int queueUndoMaxEntries = QueueUndoBuffer.defaultMaxEntries,
+    AdaptiveQualityMonitor? adaptiveQualityMonitor,
+    LongFormEngine? longFormEngine,
+    AppPowerLifecycle? powerLifecycle,
   }) : _getMobileQualityPreset = getMobileQualityPreset ?? _defaultMobileQuality,
        _getReplayGainPreAmpDb = getReplayGainPreAmpDb ?? _defaultZero,
+       _getReplayGainFallbackPreAmpDb =
+           getReplayGainFallbackPreAmpDb ?? _defaultReplayGainFallbackPreAmpDb,
+       _getSmartAlbumCrossfadeEnabled =
+           getSmartAlbumCrossfadeEnabled ?? _defaultTrue,
+       _queueUndoBuffer = QueueUndoBuffer(maxEntries: queueUndoMaxEntries),
+       _adaptiveQuality =
+           adaptiveQualityMonitor ??
+           AdaptiveQualityMonitor(targetPreset: _getQualityPreset()),
+       _longFormEngine = longFormEngine ?? LongFormEngine(),
+       _powerLifecycle = powerLifecycle ?? AppPowerLifecycle.instance,
        _getAdaptiveQuality = getAdaptiveQuality ?? _defaultFalse,
        _getNetworkCondition = getNetworkCondition ?? _defaultWifi,
        _getAutoExtendEnabled = getAutoExtendEnabled ?? _defaultFalse,
@@ -247,6 +269,8 @@ class PlaybackController {
   static bool _defaultFalse() => false;
   static bool _defaultTrue() => true;
   static double _defaultZero() => 0.0;
+  static double _defaultReplayGainFallbackPreAmpDb() =>
+      kReplayGainDefaultFallbackPreAmpDb;
   static AudioQualityPreset _defaultMobileQuality() => AudioQualityPreset.opus192;
   static NetworkCondition _defaultWifi() => NetworkCondition.wifi;
 
@@ -261,7 +285,37 @@ class PlaybackController {
   final TranscodeProfileSelection? Function()? _getMobileServerTranscodeProfile;
   final ReplayGainMode Function() _getReplayGainMode;
   final double Function() _getReplayGainPreAmpDb;
+  final double Function() _getReplayGainFallbackPreAmpDb;
   final bool Function() _getGaplessEnabled;
+  final bool Function() _getSmartAlbumCrossfadeEnabled;
+  final void Function(QueueUndoEvent event)? onQueueUndoAvailable;
+  final QueueUndoBuffer _queueUndoBuffer;
+  final AdaptiveQualityMonitor _adaptiveQuality;
+  final LongFormEngine _longFormEngine;
+  final AppPowerLifecycle _powerLifecycle;
+  DateTime? _lastCleanPlaybackSampleAt;
+
+  /// Throughput & stall-aware adaptive quality monitor (`#K-12`).
+  AdaptiveQualityMonitor get adaptiveQualityMonitor => _adaptiveQuality;
+
+  /// Long-form / audiobook auto-bookmarking & smart-rewind engine (`#K-11`).
+  LongFormEngine get longFormEngine => _longFormEngine;
+
+  final StreamController<QueueUndoEvent> _queueUndoCtrl =
+      StreamController<QueueUndoEvent>.broadcast();
+
+  /// Broadcast stream of [QueueUndoEvent]s fired whenever a destructive queue
+  /// change pushes a snapshot onto the undo ring buffer.
+  Stream<QueueUndoEvent> get queueUndoStream => _queueUndoCtrl.stream;
+
+  /// Whether at least one previous queue snapshot is available to restore.
+  bool get canUndoQueueChange => _queueUndoBuffer.canUndo;
+
+  /// Number of snapshots currently stored in the bounded queue undo buffer.
+  int get queueUndoDepth => _queueUndoBuffer.length;
+
+  /// Read-only view of stored undo snapshots (oldest first, newest last).
+  List<QueueSnapshot> get queueUndoHistory => _queueUndoBuffer.entries;
   final bool Function() _getAdaptiveQuality;
   final NetworkCondition Function() _getNetworkCondition;
   final bool Function() _getAutoExtendEnabled;
@@ -489,6 +543,27 @@ class PlaybackController {
   int _jumpOpSeq = 0;
   bool _resumingServerQueueSync = false;
   int get crossfadeSeconds => _crossfadeEngine.crossfadeSeconds;
+  bool? _smartAlbumCrossfadeOverride;
+  bool get smartAlbumCrossfadeEnabled =>
+      _smartAlbumCrossfadeOverride ?? _getSmartAlbumCrossfadeEnabled();
+
+  /// Enables or disables album-aware smart crossfade (auto-bypassing
+  /// crossfade between consecutive tracks of the same album).
+  Future<void> setSmartAlbumCrossfadeEnabled(bool enabled) async {
+    _smartAlbumCrossfadeOverride = enabled;
+    if (_crossfadeEngine.isEnabled) {
+      if (!_hasNextTrackForCrossfade()) {
+        _cancelDualDeckCrossfade(resetActiveMultiplier: false);
+        if (_crossfadeEngine.isFadingOut) {
+          _stopCrossfadeRampTimer();
+          _crossfadeMultiplier = _crossfadeEngine.reset();
+        }
+      } else if (_state.playing && !_isCasting) {
+        _updateCrossfadeForPosition(_state.position);
+      }
+      await _syncEffectiveVolumeMultiplierAsync();
+    }
+  }
   Future<void> setCrossfadeSeconds(int seconds) async {
     _crossfadeMultiplier = _crossfadeEngine.setCrossfadeSeconds(seconds);
     if (seconds <= 0) {
@@ -645,7 +720,7 @@ class PlaybackController {
   bool _queueDirtyForServerSync = false;
   Duration? _pendingResumePos;
   Timer? _queueSyncTimer;
-  Timer? _periodicSyncTimer;
+  LifecycleAwarePeriodicTimer? _periodicSyncTimer;
   Timer? _stallWatchdogTimer;
   Duration _stallLastPos = Duration.zero;
   SharedSessionController? _sharedSession;
@@ -1359,6 +1434,17 @@ class PlaybackController {
         _maybeTriggerAbLoop(pos);
         _updateCrossfadeForPosition(pos);
         _handleProgressTick(playing: _state.playing, position: pos);
+        _recordAdaptiveCleanPlaybackTick();
+        final activeLongFormTrack = _state.currentTrack;
+        if (activeLongFormTrack != null && _state.playing) {
+          unawaited(
+            _longFormEngine.onTrackPositionUpdated(
+              activeLongFormTrack,
+              pos,
+              knownDuration: _state.duration,
+            ),
+          );
+        }
         final inSyncedSession =
             _sharedSession?.state.shouldShowStatusStrip == true;
         if (kIsWeb &&
@@ -1376,6 +1462,17 @@ class PlaybackController {
     _subs.add(
       _player.audioBitrateStream.listen((kbps) {
         _emit(_state.copyWith(measuredAudioBitrate: kbps));
+        if (kbps != null && kbps > 0 && _canApplyAdaptiveQuality()) {
+          final transition = _adaptiveQuality.recordThroughputSample(kbps);
+          if (transition.changed) {
+            _logger?.warn(
+              '[adaptive-quality] Throughput downgrade '
+              '${transition.previousPreset.id} -> ${transition.nextPreset.id} '
+              '(measured=${kbps.toStringAsFixed(0)}kbps)',
+            );
+            unawaited(applyPlaybackPreferences(qualityChanged: true));
+          }
+        }
       }),
     );
 
@@ -1388,10 +1485,26 @@ class PlaybackController {
 
     _subs.add(
       _player.completedStream.listen((completed) {
+        if (completed && _state.currentTrack != null) {
+          unawaited(
+            _longFormEngine.onTrackCompleted(
+              _state.currentTrack!,
+              knownDuration: _state.duration,
+            ),
+          );
+        }
         if (completed &&
             _state.sleepTimerMode == SleepTimerMode.endOfTrack) {
           unawaited(_triggerEndOfTrackSleep());
           return;
+        }
+        if (completed &&
+            _state.sleepTimerMode == SleepTimerMode.endOfAlbum) {
+          final nextTrack = _nextTrackForAlbumCheck();
+          if (_isEndOfAlbumTransition(_state.currentTrack, nextTrack)) {
+            unawaited(_triggerEndOfAlbumSleep());
+            return;
+          }
         }
         if (completed && _dualDeckOverlapActive && !_dualDeckCommitting) {
           final target = _nextCrossfadeTarget();
@@ -1782,6 +1895,7 @@ class PlaybackController {
     if (cancelActiveMix) {
       ++_mixRequestId;
     }
+    _recordQueueUndoSnapshot(reason: 'replaceQueue');
     final hydratedInput = [
       for (final t in tracks) _applyCachedReplayGainSync(t),
     ];
@@ -2276,6 +2390,17 @@ class PlaybackController {
         _lastLocalSessionPlayingAt = DateTime.now();
         _lastSentSessionPlaying = false;
       }
+      _lastCleanPlaybackSampleAt = null;
+      final pausingTrack = _state.currentTrack;
+      if (pausingTrack != null) {
+        unawaited(
+          _longFormEngine.onTrackPaused(
+            pausingTrack,
+            _state.position,
+            knownDuration: _state.duration,
+          ),
+        );
+      }
       await _player.pause();
       _stopCrossfadeRampTimer();
       _cancelDualDeckCrossfade();
@@ -2291,14 +2416,23 @@ class PlaybackController {
         _lastLocalSessionPlayingAt = DateTime.now();
         _lastSentSessionPlaying = true;
       }
+      Duration? smartRewindPos;
       if (restartFromBeginning) {
         _pendingResumePos = null;
+      } else if (_state.currentTrack != null && !_applyingSharedSession) {
+        smartRewindPos = _longFormEngine.onTrackResumed(
+          _state.currentTrack!,
+          _state.position,
+          knownDuration: _state.duration,
+        );
       }
       final coordinateStart = _shouldCoordinateMultiDeviceStart;
       if (!_localPlayerHasQueue && _state.queue.items.isNotEmpty) {
         final loaded = await _ensureLocalPlayerLoadedFromState(
           play: !coordinateStart,
-          overridePosition: restartFromBeginning ? Duration.zero : null,
+          overridePosition: restartFromBeginning
+              ? Duration.zero
+              : smartRewindPos,
         );
         if (!loaded ||
             _disposed ||
@@ -2324,6 +2458,22 @@ class PlaybackController {
             await _handleSeekBeforeOffset(Duration.zero, playOverride: false);
           } else {
             await _player.seek(Duration.zero);
+          }
+          if (_disposed ||
+              !_state.hasTrack ||
+              _isCasting ||
+              _isRemoteSessionControlling ||
+              (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+            return;
+          }
+        } else if (smartRewindPos != null && smartRewindPos < _state.position) {
+          _lastObservedPosition = smartRewindPos;
+          _emit(_state.copyWith(position: smartRewindPos));
+          if (_usesTranscodeOffsetSeeking &&
+              smartRewindPos < _activeStartOffset) {
+            await _handleSeekBeforeOffset(smartRewindPos, playOverride: false);
+          } else {
+            await _player.seek(smartRewindPos - _activeStartOffset);
           }
           if (_disposed ||
               !_state.hasTrack ||
@@ -2433,6 +2583,17 @@ class PlaybackController {
       _lastLocalSessionPlaying = false;
       _lastLocalSessionPlayingAt = DateTime.now();
       _lastSentSessionPlaying = false;
+    }
+    _lastCleanPlaybackSampleAt = null;
+    final pausingTrack = _state.currentTrack;
+    if (pausingTrack != null) {
+      unawaited(
+        _longFormEngine.onTrackPaused(
+          pausingTrack,
+          _state.position,
+          knownDuration: _state.duration,
+        ),
+      );
     }
     await _player.pause();
     _stopCrossfadeRampTimer();
@@ -3234,6 +3395,10 @@ class PlaybackController {
     final curIdx = _state.queue.currentIndex;
     final res = _queueEngine.clearUpNext(_state.queue);
     if (res.state == _state.queue) return;
+    _recordQueueUndoSnapshot(
+      reason: 'clearUpNext',
+      removedCount: _state.queue.items.length - res.state.items.length,
+    );
     ++_queueMutationSeq;
     _lastPreloadedWebUid = null;
     _emit(_state.copyWith(queue: res.state));
@@ -3276,6 +3441,7 @@ class PlaybackController {
     await _awaitPendingHydration();
     if (_disposed) return;
     if (_state.queue.items.isEmpty && !_state.playing) return;
+    _recordQueueUndoSnapshot(reason: 'clearQueue');
     ++_mixRequestId;
     ++_queueMutationSeq;
     ++_qualityHandoffGen;
@@ -3327,6 +3493,182 @@ class PlaybackController {
       );
       unawaited(_sharedSession!.sendCommand('pause'));
     }
+  }
+
+  void _recordQueueUndoSnapshot({
+    required String reason,
+    int? removedCount,
+  }) {
+    if (_state.queue.items.isEmpty) return;
+    final snapshot = QueueSnapshot(
+      queue: _state.queue,
+      position: _state.position,
+      wasPlaying: _state.playing,
+      reason: reason,
+      timestamp: DateTime.now(),
+    );
+    _queueUndoBuffer.push(snapshot);
+    final count = removedCount ?? snapshot.trackCount;
+    final event = QueueUndoEvent(
+      replacedTrackCount: count,
+      reason: reason,
+      snapshot: snapshot,
+      shouldPromptUser: reason == 'clearQueue' || count >= 2,
+    );
+    if (!_queueUndoCtrl.isClosed) {
+      _queueUndoCtrl.add(event);
+    }
+    onQueueUndoAvailable?.call(event);
+  }
+
+  /// Restores the most recent queue snapshot (tracks, current index, shuffle,
+  /// repeat mode, and playback position) from the bounded undo ring buffer.
+  ///
+  /// Returns `true` if a snapshot was restored, or `false` if the undo buffer
+  /// is empty or queue editing is disallowed.
+  Future<bool> undoQueueChange() async {
+    if (_disposed || !_canEditSharedQueue) return false;
+    final snapshot = _queueUndoBuffer.pop();
+    if (snapshot == null || snapshot.queue.isEmpty) return false;
+
+    if (_isRemoteSessionControlling && !_applyingSharedSession) {
+      await _sharedSession!.sendCommand(
+        'setQueue',
+        trackIds: [for (final item in snapshot.queue.items) item.track.id],
+        currentIndex: snapshot.queue.currentIndex,
+        playing: snapshot.wasPlaying,
+        positionMs: snapshot.position.inMilliseconds,
+        applyResponse: true,
+      );
+      return true;
+    }
+
+    ++_mixRequestId;
+    final myMutationSeq = ++_queueMutationSeq;
+    ++_qualityHandoffGen;
+    _resolvedQualityByUid.clear();
+    _preResolvedNextUids.clear();
+    _offsetSourceUids.clear();
+    _cachedAudioUids.clear();
+    _prefetchedLyricsTrackIds.clear();
+    _pendingHydration = null;
+    _cancelAudioPrefetch();
+    _activeStartOffset = Duration.zero;
+    _lastObservedPosition = snapshot.position;
+    _autoAdvanceAt = null;
+    _lastPreloadedWebUid = null;
+    _resetCrossfade();
+    _cancelStallWatchdog();
+    _retryCount = 0;
+    _retryTrackUid = null;
+    _pendingResumePos = null;
+    _lastLocalSessionPlaying = null;
+    _lastLocalSessionPlayingAt = null;
+    _lastSentSessionPlaying = null;
+    _userPausedDuringSessionStart = false;
+
+    final built = _buildSourcesForQueue(snapshot.queue);
+    final restoredQueue = built.queue;
+    final sources = built.sources;
+    if (sources.isEmpty) return false;
+
+    final currentItem = restoredQueue.currentItem;
+    if (currentItem != null) {
+      _scrobbleTracker.startTrack(
+        currentItem.track.id,
+        _trackDuration(currentItem.track),
+      );
+      if (snapshot.position > Duration.zero) {
+        _scrobbleTracker.onSeek(snapshot.position);
+      }
+    }
+
+    final currentQuality =
+        currentItem == null ? null : _resolvedQualityByUid[currentItem.uid];
+    _emit(
+      _state.copyWith(
+        queue: restoredQueue,
+        playing: snapshot.wasPlaying,
+        position: snapshot.position,
+        buffer: Duration.zero,
+        duration: currentItem == null
+            ? Duration.zero
+            : _trackDuration(currentItem.track),
+        effectiveQuality: currentQuality,
+        clearError: true,
+        retryAttempt: 0,
+        buildingMix: false,
+      ),
+    );
+    _markQueueDirtyAndScheduleSync();
+    _logger?.info(
+      '[queue] Undid ${snapshot.reason} '
+      '(restored=${restoredQueue.items.length} tracks, '
+      'index=${restoredQueue.currentIndex}, '
+      'pos=${snapshot.position.inMilliseconds}ms)',
+    );
+
+    if (_isCasting) {
+      _castQueueDirtyForLocal = true;
+      _prefetchUpcomingCovers(restoredQueue);
+      final cast = _cast!;
+      final entries = await cast.buildQueueEntries(
+        sources: sources,
+        server: _getServer(),
+      );
+      await cast.loadQueue(
+        entries,
+        startIndex: restoredQueue.currentIndex,
+        repeatMode: restoredQueue.repeatMode,
+      );
+      if (snapshot.position > Duration.zero) {
+        await cast.seek(snapshot.position);
+      }
+      if (!snapshot.wasPlaying) {
+        await cast.pause();
+      }
+      return true;
+    }
+
+    _player.setShuffleModeEnabled(restoredQueue.shuffled);
+    _player.setCurrentTrackStarred(
+      currentItem?.track.starred.isNotEmpty ?? false,
+    );
+    await _syncReplayGainForOpen(restoredQueue);
+    final effectiveSpeed =
+        _shouldLockPlaybackSpeed ? 1.0 : _userPlaybackSpeed;
+    if ((effectiveSpeed - 1.0).abs() > 0.001 || _shouldLockPlaybackSpeed) {
+      await _player.setPlaybackSpeed(effectiveSpeed);
+    }
+    if (_disposed || myMutationSeq != _queueMutationSeq) return false;
+
+    await _runSuppressedIndexSync(
+      () => _player.openPlaylist(
+        sources,
+        initialIndex: restoredQueue.currentIndex,
+        initialPosition: snapshot.position,
+        play: snapshot.wasPlaying,
+      ),
+    );
+    if (_disposed || myMutationSeq != _queueMutationSeq) return false;
+    _localPlayerHasQueue = true;
+    _castQueueDirtyForLocal = false;
+    await _player.setRepeatMode(restoredQueue.repeatMode);
+    await _player.setGapless(_getGaplessEnabled());
+    _prefetchUpcomingCovers(restoredQueue);
+    _scheduleAudioPrefetch(restoredQueue);
+    if (_inSharedSession && !_applyingSharedSession) {
+      unawaited(
+        _sharedSession!.sendCommand(
+          'setQueue',
+          trackIds: [for (final item in restoredQueue.items) item.track.id],
+          currentIndex: restoredQueue.currentIndex,
+          playing: snapshot.wasPlaying,
+          positionMs: snapshot.position.inMilliseconds,
+        ),
+      );
+    }
+    return true;
   }
 
   /// Toggles shuffle while keeping the currently playing track uninterrupted.
@@ -3525,12 +3867,15 @@ class PlaybackController {
   }
 
   Future<void> applyPlaybackPreferences({bool qualityChanged = false}) async {
+    _smartAlbumCrossfadeOverride = null;
     await _applyEngineSettings();
     _logger?.info(
       '[player] Applied preferences '
       '(replayGain=${_getReplayGainMode().id}, '
       'preAmp=${_getReplayGainPreAmpDb().toStringAsFixed(1)}dB, '
+      'fallback=${_getReplayGainFallbackPreAmpDb().toStringAsFixed(1)}dB, '
       'gapless=${_getGaplessEnabled()}, '
+      'smartAlbumCrossfade=$smartAlbumCrossfadeEnabled, '
       'qualityChanged=$qualityChanged)',
     );
     if (qualityChanged && _state.queue.items.isNotEmpty) {
@@ -4215,7 +4560,15 @@ class PlaybackController {
   }
 
   void _applyEngineTrackSwitch(int nextIndex) {
-    final prevUid = _state.queue.currentItem?.uid;
+    final prevItem = _state.queue.currentItem;
+    final prevUid = prevItem?.uid;
+    final nextItem =
+        nextIndex >= 0 && nextIndex < _state.queue.items.length
+            ? _state.queue.items[nextIndex]
+            : null;
+    final bypassCrossfade = prevItem != null &&
+        nextItem != null &&
+        _shouldBypassCrossfadeForTransition(prevItem.track, nextItem.track);
     ++_qualityHandoffGen;
     _queuedReanchorTarget = null;
     _queuedReanchorUid = null;
@@ -4229,8 +4582,14 @@ class PlaybackController {
     if (_state.sleepTimerMode == SleepTimerMode.endOfTrack) {
       _resetCrossfade();
       unawaited(_triggerEndOfTrackSleep());
+    } else if (_state.sleepTimerMode == SleepTimerMode.endOfAlbum &&
+        _isEndOfAlbumTransition(prevItem?.track, nextItem?.track)) {
+      _resetCrossfade();
+      unawaited(_triggerEndOfAlbumSleep());
     } else {
-      _applyCrossfadeMultiplier(_crossfadeEngine.onTrackAutoAdvanced());
+      _applyCrossfadeMultiplier(
+        _crossfadeEngine.onTrackAutoAdvanced(allowFadeIn: !bypassCrossfade),
+      );
     }
     final nextQueue = _state.queue.copyWith(currentIndex: nextIndex);
     final item = nextQueue.currentItem;
@@ -5117,6 +5476,7 @@ class PlaybackController {
     return _player.setReplayGain(
       _getReplayGainMode(),
       preAmpDb: _getReplayGainPreAmpDb(),
+      fallbackPreAmpDb: _getReplayGainFallbackPreAmpDb(),
       preferAlbum: _shouldPreferAlbumReplayGain(queue),
       deferApply: deferApply,
     );
@@ -5452,6 +5812,57 @@ class PlaybackController {
     ]);
   }
 
+  AudioQualityPreset _effectiveStreamingPreset([
+    AudioQualityPreset? basePreset,
+  ]) {
+    final target = basePreset ?? _getQualityPreset();
+    if (!_getAdaptiveQuality()) return target;
+    if (_adaptiveQuality.targetPreset != target) {
+      _adaptiveQuality.setTargetPreset(target, resetDowngrade: true);
+    }
+    return _adaptiveQuality.effectivePreset;
+  }
+
+  bool _canApplyAdaptiveQuality() {
+    if (_disposed || _isCasting || _isRemoteSessionControlling) return false;
+    if (!_getAdaptiveQuality()) return false;
+    final item = _state.queue.currentItem;
+    if (item == null) return false;
+    final resolved = _resolvedQualityByUid[item.uid];
+    if (resolved != null && resolved.source == PlaybackSource.download) {
+      return false;
+    }
+    final localPath = _getLocalAudioPath?.call(item.track.id);
+    if (localPath != null && localPath.isNotEmpty) return false;
+    return true;
+  }
+
+  void _recordAdaptiveCleanPlaybackTick() {
+    if (!_canApplyAdaptiveQuality() || !_state.playing || _state.buffering) {
+      _lastCleanPlaybackSampleAt = null;
+      return;
+    }
+    final now = DateTime.now();
+    final prev = _lastCleanPlaybackSampleAt;
+    _lastCleanPlaybackSampleAt = now;
+    if (prev == null) return;
+    final rawDelta = now.difference(prev);
+    if (rawDelta <= Duration.zero) return;
+    // Clamp individual tick deltas so system clock jumps never bypass recovery
+    // hysteresis.
+    final delta = rawDelta > const Duration(seconds: 5)
+        ? const Duration(seconds: 5)
+        : rawDelta;
+    final transition = _adaptiveQuality.recordCleanPlayback(delta);
+    if (transition.changed) {
+      _logger?.info(
+        '[adaptive-quality] Clean playback recovery '
+        '${transition.previousPreset.id} -> ${transition.nextPreset.id}',
+      );
+      unawaited(applyPlaybackPreferences(qualityChanged: true));
+    }
+  }
+
   ResolvedQuality? _expectedQualityFor(Track track) {
     if (_isGuestSharedSession) {
       final guestUrl = _resolveExternalStreamUrl(track);
@@ -5478,11 +5889,15 @@ class PlaybackController {
     }
     if (_getServer() == null) return null;
     return resolveEffectiveQuality(
-      _getQualityPreset(),
+      _effectiveStreamingPreset(),
       track,
       mobilePreset: _getMobileQualityPreset(),
-      serverProfile: _getServerTranscodeProfile?.call(),
-      mobileServerProfile: _getMobileServerTranscodeProfile?.call(),
+      serverProfile: _adaptiveQuality.isDowngraded
+          ? null
+          : _getServerTranscodeProfile?.call(),
+      mobileServerProfile: _adaptiveQuality.isDowngraded
+          ? null
+          : _getMobileServerTranscodeProfile?.call(),
       adaptiveQuality: _getAdaptiveQuality(),
       network: _getNetworkCondition(),
     );
@@ -5663,16 +6078,23 @@ class PlaybackController {
     }
     final server = snapshot != null ? snapshot.server : _getServer();
     if (server == null) return null;
+    final adaptiveDowngraded =
+        (snapshot?.adaptiveQuality ?? _getAdaptiveQuality()) &&
+        _adaptiveQuality.isDowngraded;
     final quality = resolveEffectiveQuality(
-      snapshot?.qualityPreset ?? _getQualityPreset(),
+      _effectiveStreamingPreset(snapshot?.qualityPreset),
       item.track,
       mobilePreset: snapshot?.mobileQualityPreset ?? _getMobileQualityPreset(),
-      serverProfile: snapshot != null
-          ? snapshot.serverProfile
-          : _getServerTranscodeProfile?.call(),
-      mobileServerProfile: snapshot != null
-          ? snapshot.mobileServerProfile
-          : _getMobileServerTranscodeProfile?.call(),
+      serverProfile: adaptiveDowngraded
+          ? null
+          : (snapshot != null
+                ? snapshot.serverProfile
+                : _getServerTranscodeProfile?.call()),
+      mobileServerProfile: adaptiveDowngraded
+          ? null
+          : (snapshot != null
+                ? snapshot.mobileServerProfile
+                : _getMobileServerTranscodeProfile?.call()),
       adaptiveQuality: snapshot?.adaptiveQuality ?? _getAdaptiveQuality(),
       network: snapshot?.network ?? _getNetworkCondition(),
     );
@@ -5909,6 +6331,7 @@ class PlaybackController {
     _replayGainCache.clear();
     _replayGainCheckedIds.clear();
     _replayGainInFlight.clear();
+    _queueUndoBuffer.clear();
     _pendingHydration = null;
     _cancelAudioPrefetch();
     ++_mixRequestId;
@@ -6650,12 +7073,20 @@ class PlaybackController {
 
   void _ensurePeriodicQueueSync() {
     if (_disposed) return;
-    _periodicSyncTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
-      if (!_disposed && _state.playing && !_state.queue.isEmpty) {
-        _queueDirtyForServerSync = true;
-        unawaited(syncQueueToServer());
-      }
-    });
+    if (_periodicSyncTimer != null) return;
+    final timer = LifecycleAwarePeriodicTimer(
+      foregroundInterval: const Duration(seconds: 30),
+      backgroundInterval: const Duration(minutes: 4),
+      lifecycle: _powerLifecycle,
+      onTick: () {
+        if (!_disposed && _state.playing && !_state.queue.isEmpty) {
+          _queueDirtyForServerSync = true;
+          unawaited(syncQueueToServer());
+        }
+      },
+    );
+    timer.start();
+    _periodicSyncTimer = timer;
   }
 
   void _cancelPeriodicQueueSync() {
@@ -6673,10 +7104,29 @@ class PlaybackController {
     _sleepTimer.startDuration(duration);
   }
 
+  /// Extends an active timed sleep timer by [delta] (e.g. `+5m` or `+15m`),
+  /// or starts a fresh timer for [delta] if inactive/non-timed.
+  void extendSleepTimer(Duration delta) {
+    if (delta <= Duration.zero) return;
+    _logger?.info('[sleep] Timer extended by +${_formatDuration(delta)}');
+    _sleepTimer.extend(delta);
+  }
+
   void setSleepEndOfTrack() {
     _logger?.info('[sleep] Timer set to end of current track');
     _cancelDualDeckCrossfade();
     _sleepTimer.setEndOfTrack();
+  }
+
+  /// Pauses playback when the current album finishes (at the boundary to a
+  /// different album or at the end of the queue).
+  void setSleepEndOfAlbum() {
+    _logger?.info('[sleep] Timer set to end of current album');
+    final nextTrack = _nextTrackForAlbumCheck();
+    if (_isEndOfAlbumTransition(_state.currentTrack, nextTrack)) {
+      _cancelDualDeckCrossfade();
+    }
+    _sleepTimer.setEndOfAlbum();
   }
 
   void cancelSleepTimer() {
@@ -6701,6 +7151,44 @@ class PlaybackController {
     await pause();
     _sleepFadeMultiplier = 1.0;
     await _syncEffectiveVolumeMultiplierAsync();
+  }
+
+  Future<void> _triggerEndOfAlbumSleep() async {
+    _sleepTimer.consumeEndOfAlbum();
+    _resetCrossfade();
+    _logger?.info('[sleep] End-of-album sleep triggered -> pausing playback');
+    await pause();
+    _sleepFadeMultiplier = 1.0;
+    await _syncEffectiveVolumeMultiplierAsync();
+  }
+
+  Track? _nextTrackForAlbumCheck([QueueState? queue]) {
+    final q = queue ?? _state.queue;
+    if (q.items.isEmpty) return null;
+    final cur = q.currentIndex;
+    if (cur < 0 || cur >= q.items.length) return null;
+    if (cur + 1 < q.items.length) {
+      return q.items[cur + 1].track;
+    }
+    if (q.repeatMode == RepeatMode.all && q.items.length > 1) {
+      return q.items[0].track;
+    }
+    return null;
+  }
+
+  static bool _isEndOfAlbumTransition(Track? current, Track? next) {
+    if (current == null || next == null) return true;
+    final curId = current.albumId.trim();
+    final nextId = next.albumId.trim();
+    if (curId.isNotEmpty && nextId.isNotEmpty) {
+      return curId != nextId;
+    }
+    final curName = current.album.trim().toLowerCase();
+    final nextName = next.album.trim().toLowerCase();
+    if (curName.isEmpty && nextName.isEmpty) {
+      return current.id != next.id;
+    }
+    return curName != nextName;
   }
 
   String _formatTrackMeta(
@@ -6753,6 +7241,25 @@ class PlaybackController {
       _dualDeckPreparedUid != null ||
       _dualDeckOverlapActive;
 
+  bool _shouldBypassCrossfadeForTransition(
+    Track current,
+    Track next, {
+    QueueState? queue,
+  }) {
+    if (!smartAlbumCrossfadeEnabled) return false;
+    final q = queue ?? _state.queue;
+    if (q.repeatMode == RepeatMode.one) return false;
+    return CrossfadeEngine.isConsecutiveAlbumTransition(
+      currentAlbumId: current.albumId,
+      nextAlbumId: next.albumId,
+      currentDiscNumber: current.discNumber,
+      nextDiscNumber: next.discNumber,
+      currentTrackNumber: current.track,
+      nextTrackNumber: next.track,
+      shuffled: q.shuffled,
+    );
+  }
+
   ({int index, QueueItem item})? _nextCrossfadeTarget([QueueState? queue]) {
     final q = queue ?? _state.queue;
     if (q.items.isEmpty) return null;
@@ -6760,13 +7267,28 @@ class PlaybackController {
     if (q.repeatMode == RepeatMode.one) return null;
     final cur = q.currentIndex;
     if (cur < 0 || cur >= q.items.length) return null;
+    final curItem = q.items[cur];
+    final ({int index, QueueItem item})? candidate;
     if (cur + 1 < q.items.length) {
-      return (index: cur + 1, item: q.items[cur + 1]);
+      candidate = (index: cur + 1, item: q.items[cur + 1]);
+    } else if (q.repeatMode == RepeatMode.all) {
+      candidate = (index: 0, item: q.items[0]);
+    } else {
+      candidate = null;
     }
-    if (q.repeatMode == RepeatMode.all) {
-      return (index: 0, item: q.items[0]);
+    if (candidate == null) return null;
+    if (_state.sleepTimerMode == SleepTimerMode.endOfAlbum &&
+        _isEndOfAlbumTransition(curItem.track, candidate.item.track)) {
+      return null;
     }
-    return null;
+    if (_shouldBypassCrossfadeForTransition(
+      curItem.track,
+      candidate.item.track,
+      queue: q,
+    )) {
+      return null;
+    }
+    return candidate;
   }
 
   void _cancelDualDeckCrossfade({bool resetActiveMultiplier = true}) {
@@ -6987,13 +7509,34 @@ class PlaybackController {
   }
 
   bool _hasNextTrackForCrossfade() {
-    if (_state.queue.items.isEmpty) return false;
+    final q = _state.queue;
+    if (q.items.isEmpty) return false;
     if (_state.sleepTimerMode == SleepTimerMode.endOfTrack) return false;
-    if (_state.queue.repeatMode == RepeatMode.all ||
-        _state.queue.repeatMode == RepeatMode.one) {
+    if (q.repeatMode == RepeatMode.one) {
       return true;
     }
-    return _state.queue.currentIndex + 1 < _state.queue.items.length;
+    final cur = q.currentIndex;
+    if (cur < 0 || cur >= q.items.length) return false;
+    final Track? nextTrack;
+    if (cur + 1 < q.items.length) {
+      nextTrack = q.items[cur + 1].track;
+    } else if (q.repeatMode == RepeatMode.all) {
+      nextTrack = q.items[0].track;
+    } else {
+      return false;
+    }
+    if (_state.sleepTimerMode == SleepTimerMode.endOfAlbum &&
+        _isEndOfAlbumTransition(q.items[cur].track, nextTrack)) {
+      return false;
+    }
+    if (_shouldBypassCrossfadeForTransition(
+      q.items[cur].track,
+      nextTrack,
+      queue: q,
+    )) {
+      return false;
+    }
+    return true;
   }
 
   void _applyCrossfadeMultiplier(double multiplier) {
@@ -7256,6 +7799,19 @@ class PlaybackController {
     if (_state.position != _stallLastPos) {
       _syncStallWatchdog();
       return;
+    }
+    if (_canApplyAdaptiveQuality()) {
+      final transition = _adaptiveQuality.recordStall(
+        stallDuration: stallWatchdogTimeout,
+      );
+      if (transition.changed) {
+        _logger?.warn(
+          '[adaptive-quality] Stall watchdog triggered downgrade '
+          '${transition.previousPreset.id} -> ${transition.nextPreset.id}',
+        );
+        unawaited(applyPlaybackPreferences(qualityChanged: true));
+        return;
+      }
     }
     if (_retryCount >= _maxRetries) {
       unawaited(_handlePlaybackError('Stream stalled while buffering'));
@@ -8857,6 +9413,7 @@ class PlaybackController {
       await s.cancel();
     }
     _subs.clear();
+    await _queueUndoCtrl.close();
     await _stateCtrl.close();
   }
 }

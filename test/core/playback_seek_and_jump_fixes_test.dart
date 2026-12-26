@@ -239,6 +239,7 @@ class _FakePlayerService
   Future<void> setReplayGain(
     ReplayGainMode mode, {
     double preAmpDb = 0.0,
+    double fallbackPreAmpDb = 0.0,
     bool preferAlbum = false,
     bool deferApply = false,
   }) async {}

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart' show Clipboard;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -13,6 +14,8 @@ import '../../app/providers.dart';
 import '../../core/api/server_http_client.dart';
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
+import '../../core/discovery/lan_discovery_service.dart';
+import '../../core/discovery/qr_login_payload.dart';
 import '../../core/downloads/download_folder_service.dart';
 import '../../core/routing/deep_link.dart';
 import '../../core/theme/tokens.dart';
@@ -845,6 +848,11 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
   bool _showAdvancedNetworking = false;
   bool _submitting = false;
   String? _errorText;
+  bool _scanningLan = false;
+  String? _lanScanNotice;
+  final List<DiscoveredLanServer> _discoveredServers = [];
+  StreamSubscription<DiscoveredLanServer>? _lanScanSub;
+  String? _autoFilledName;
 
   AuthMode get _effectiveAuthMode => _useApiToken
       ? AuthMode.apiKey
@@ -893,6 +901,7 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
 
   @override
   void dispose() {
+    unawaited(_lanScanSub?.cancel());
     _nameCtrl.dispose();
     _urlCtrl.dispose();
     _localUrlCtrl.dispose();
@@ -977,6 +986,106 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
       12,
       (_) => rng.nextInt(36).toRadixString(36),
     ).join();
+  }
+
+  Future<void> _startLanScan() async {
+    if (!LanDiscoveryService.isSupported) return;
+    await _lanScanSub?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _scanningLan = true;
+      _lanScanNotice = null;
+      _discoveredServers.clear();
+    });
+
+    const service = LanDiscoveryService();
+    _lanScanSub = service.discover().listen(
+      (server) {
+        if (!mounted) return;
+        setState(() {
+          final idx = _discoveredServers.indexWhere(
+            (s) => s.dedupeKey == server.dedupeKey,
+          );
+          if (idx >= 0) {
+            _discoveredServers[idx] = server;
+          } else {
+            _discoveredServers.add(server);
+          }
+        });
+      },
+      onError: (_) {
+        if (!mounted) return;
+        setState(() {
+          _scanningLan = false;
+          _lanScanNotice = 'LAN scan failed. Enter the server URL manually.';
+        });
+      },
+      onDone: () {
+        if (!mounted) return;
+        setState(() {
+          _scanningLan = false;
+          if (_discoveredServers.isEmpty) {
+            _lanScanNotice =
+                'No LAN servers found via mDNS or local probe.';
+          }
+        });
+      },
+    );
+  }
+
+  void _selectDiscoveredServer(DiscoveredLanServer server) {
+    setState(() {
+      _urlCtrl.text = server.baseUrl;
+      final currentName = _nameCtrl.text.trim();
+      if (currentName.isEmpty || currentName == _autoFilledName) {
+        _nameCtrl.text = server.name;
+        _autoFilledName = server.name;
+      }
+      _errorText = null;
+    });
+  }
+
+  Future<void> _openQrLoginDialog() async {
+    final payload = await showDialog<QrLoginPayload>(
+      context: context,
+      builder: (ctx) => const _QrLoginImportDialog(),
+    );
+    if (payload == null || !mounted) return;
+
+    switch (payload) {
+      case QrServerCredentialsPayload():
+        setState(() {
+          _urlCtrl.text = payload.url;
+          if (payload.name != null && payload.name!.isNotEmpty) {
+            _nameCtrl.text = payload.name!;
+            _autoFilledName = payload.name!;
+          }
+          if (payload.localUrl != null && payload.localUrl!.isNotEmpty) {
+            _localUrlCtrl.text = payload.localUrl!;
+            _showAdvancedNetworking = true;
+          }
+          if (payload.username != null && payload.username!.isNotEmpty) {
+            _userCtrl.text = payload.username!;
+          }
+          if (payload.hasApiKey) {
+            _useApiToken = true;
+            _credCtrl.text = payload.apiKey!;
+          } else if (payload.hasPassword) {
+            _useApiToken = false;
+            _credCtrl.text = payload.password!;
+          }
+          _errorText = null;
+        });
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text('Loaded server details from QR login payload.'),
+          ),
+        );
+      case QrPairingPayload():
+        unawaited(context.push(payload.route));
+      case QrInvitePayload():
+        unawaited(context.push(payload.route));
+    }
   }
 
   @override
@@ -1174,6 +1283,92 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
               : Text(l10n.commonConnect),
         ),
         if (!serverLocked) ...[
+          SizedBox(height: compact ? 8 : AppTokens.spaceMd),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (LanDiscoveryService.isSupported)
+                OutlinedButton.icon(
+                  key: const Key('server-scan-lan-button'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                  ),
+                  onPressed: _scanningLan ? null : () => unawaited(_startLanScan()),
+                  icon: _scanningLan
+                      ? SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: c.accent,
+                          ),
+                        )
+                      : const Icon(LucideIcons.radar, size: 14),
+                  label: Text(
+                    _scanningLan ? 'Scanning LAN…' : 'Scan LAN Servers',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              OutlinedButton.icon(
+                key: const Key('server-qr-login-button'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                ),
+                onPressed: _openQrLoginDialog,
+                icon: const Icon(LucideIcons.qrCode, size: 14),
+                label: const Text(
+                  'Paste / Scan Login QR',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+          if (_discoveredServers.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              key: const Key('server-discovered-chips'),
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final server in _discoveredServers)
+                  ActionChip(
+                    avatar: Icon(
+                      server.isOnzoku ? LucideIcons.radio : LucideIcons.server,
+                      size: 14,
+                      color: c.accent,
+                    ),
+                    label: Text(
+                      '${server.name} · ${server.hostPortLabel}',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: c.text),
+                    ),
+                    backgroundColor: c.card,
+                    side: BorderSide(
+                      color: _urlCtrl.text.trim() == server.baseUrl
+                          ? c.accentLine
+                          : c.line,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _selectDiscoveredServer(server),
+                  ),
+              ],
+            ),
+          ] else if (_lanScanNotice != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _lanScanNotice!,
+              style: TextStyle(color: c.faint, fontSize: 11.5),
+            ),
+          ],
           SizedBox(height: compact ? 6 : AppTokens.spaceSm),
           InkWell(
             key: const Key('server-advanced-networking-toggle'),
@@ -1348,5 +1543,271 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
         ],
       ],
     );
+  }
+}
+
+class _QrLoginImportDialog extends StatefulWidget {
+  const _QrLoginImportDialog();
+
+  @override
+  State<_QrLoginImportDialog> createState() => _QrLoginImportDialogState();
+}
+
+class _QrLoginImportDialogState extends State<_QrLoginImportDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+  QrLoginPayload? _parsed;
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _parsed = null;
+        _error = null;
+      });
+      return;
+    }
+    try {
+      final result = parseQrLoginPayload(trimmed);
+      setState(() {
+        _parsed = result;
+        _error = null;
+      });
+    } on QrLoginParseException catch (e) {
+      setState(() {
+        _parsed = null;
+        _error = e.message;
+      });
+    }
+  }
+
+  Future<void> _pasteFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (!mounted) return;
+    if (text.isEmpty) {
+      setState(() => _error = 'Clipboard is empty.');
+      return;
+    }
+    _ctrl.text = text;
+    _ctrl.selection = TextSelection.collapsed(offset: text.length);
+    _onChanged(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final l10n = context.l10n;
+    final parsed = _parsed;
+
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: Row(
+        children: [
+          Icon(LucideIcons.qrCode, size: 18, color: c.accent),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text('Import Login QR / Link'),
+          ),
+        ],
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Paste an onzoku://login, kikite://add-server, pairing/invite URL, or JSON QR payload.',
+                style: TextStyle(color: c.dim, fontSize: 12.5),
+              ),
+              const SizedBox(height: AppTokens.spaceSm),
+              TextField(
+                key: const Key('qr-login-payload-input'),
+                controller: _ctrl,
+                minLines: 2,
+                maxLines: 5,
+                autofocus: true,
+                onChanged: _onChanged,
+                decoration: const InputDecoration(
+                  hintText:
+                      'onzoku://login?url=https://music.example.com&apiKey=...',
+                ),
+              ),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('qr-login-paste-clipboard-button'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                  ),
+                  onPressed: () => unawaited(_pasteFromClipboard()),
+                  icon: const Icon(LucideIcons.clipboardPaste, size: 14),
+                  label: const Text(
+                    'Paste from Clipboard',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: AppTokens.spaceSm),
+                Container(
+                  padding: const EdgeInsets.all(AppTokens.spaceSm),
+                  decoration: BoxDecoration(
+                    color: c.warn.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                    border: Border.all(color: c.warn.withValues(alpha: 0.45)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.triangleAlert, size: 15, color: c.warn),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _error!,
+                          style: TextStyle(color: c.warn, fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (parsed != null) ...[
+                const SizedBox(height: AppTokens.spaceSm),
+                Container(
+                  padding: const EdgeInsets.all(AppTokens.spaceSm),
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                    border: Border.all(color: c.accentLine),
+                  ),
+                  child: _buildPreview(context, parsed),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.commonCancel),
+        ),
+        FilledButton(
+          key: const Key('qr-login-apply-button'),
+          onPressed: parsed == null
+              ? null
+              : () => Navigator.of(context).pop(parsed),
+          child: const Text('Apply'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPreview(BuildContext context, QrLoginPayload payload) {
+    final c = context.colors;
+    switch (payload) {
+      case QrServerCredentialsPayload():
+        final authSummary = payload.hasApiKey
+            ? 'API Key included'
+            : (payload.hasPassword ? 'Username & Password included' : 'Server URL only');
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'SERVER LOGIN',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: c.accent,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              payload.url,
+              style: TextStyle(
+                color: c.text,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (payload.name != null)
+              Text(
+                'Name: ${payload.name}',
+                style: TextStyle(color: c.dim, fontSize: 12),
+              ),
+            if (payload.username != null)
+              Text(
+                'User: ${payload.username}',
+                style: TextStyle(color: c.dim, fontSize: 12),
+              ),
+            Text(
+              authSummary,
+              style: TextStyle(color: c.faint, fontSize: 11.5),
+            ),
+          ],
+        );
+      case QrPairingPayload():
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'DEVICE PAIRING',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: c.accent,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Code: ${payload.code}',
+              style: TextStyle(
+                color: c.text,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (payload.serverUrl != null)
+              Text(
+                payload.serverUrl!,
+                style: TextStyle(color: c.dim, fontSize: 12),
+              ),
+          ],
+        );
+      case QrInvitePayload():
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'ACCOUNT INVITE',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: c.accent,
+              ),
+            ),
+            const SizedBox(height: 4),
+            if (payload.serverUrl != null)
+              Text(
+                payload.serverUrl!,
+                style: TextStyle(
+                  color: c.text,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            Text(
+              'One-time invite link ready to open.',
+              style: TextStyle(color: c.dim, fontSize: 12),
+            ),
+          ],
+        );
+    }
   }
 }
