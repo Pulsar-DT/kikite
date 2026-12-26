@@ -1548,6 +1548,7 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
       totalTracks += remainingTop.length;
     }
     if (totalTracks == 0) {
+      if (!mounted) return;
       final fallbackTracks = await resolveArtistAllTracks(ref, bundle);
       if (fallbackTracks.isNotEmpty) {
         await dm.enqueueTracks(fallbackTracks);
@@ -1882,7 +1883,9 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                               AppTokens.radiusMd,
                             ),
                             onTap: sim.id.isNotEmpty
-                                ? () => context.push('/artist/${sim.id}')
+                                ? () => context.push(
+                                      '/artist/${Uri.encodeComponent(sim.id)}',
+                                    )
                                 : null,
                             child: Column(
                               children: [
@@ -1954,7 +1957,9 @@ class _HorizontalAlbums extends ConsumerWidget {
         separatorBuilder: (_, _) => const SizedBox(width: AppTokens.spaceMd),
         itemBuilder: (context, idx) => AlbumCard(
           album: albums[idx],
-          onTap: () => context.push('/album/${albums[idx].id}'),
+          onTap: () => context.push(
+            '/album/${Uri.encodeComponent(albums[idx].id)}',
+          ),
           onPlay: () => unawaited(_playAlbum(context, ref, albums[idx])),
           onContextMenu: (pos) =>
               showAlbumContextMenu(context, ref, albums[idx], pos),
@@ -2509,7 +2514,15 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               : (canExportLocalM3u8
                     ? () => unawaited(_exportLocalPlaylistM3u8(pl))
                     : null),
-          onEdit: () => editPlaylistOrSmart(context, ref, pl),
+          onEdit: () async {
+            await editPlaylistOrSmart(context, ref, pl);
+            if (mounted && isSmartPlaylist) {
+              setState(() {
+                _loadedSmartPlaylistId = null;
+              });
+              unawaited(_ensureSmartPlaylistMetaLoaded(pl.id));
+            }
+          },
           onRemoveDuplicates: (!isSmartPlaylist && entries.length >= 2)
               ? () => unawaited(
                   removePlaylistDuplicatesAction(context, ref, pl, entries),
@@ -2532,7 +2545,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               pl,
             );
             if (deleted && context.mounted) {
-              context.pop();
+              if (context.canPop()) {
+                context.pop();
+              } else {
+                context.go('/library?tab=playlists');
+              }
             }
           },
         );
@@ -2597,14 +2614,16 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   context.l10n.detailPlaylistEmpty,
                   style: TextStyle(color: c.dim),
                 ),
-                const SizedBox(height: AppTokens.spaceMd),
-                FilledButton.icon(
-                  onPressed: () => unawaited(
-                    showAddTracksToPlaylistDialog(context, ref, pl),
+                if (!isSmartPlaylist) ...[
+                  const SizedBox(height: AppTokens.spaceMd),
+                  FilledButton.icon(
+                    onPressed: () => unawaited(
+                      showAddTracksToPlaylistDialog(context, ref, pl),
+                    ),
+                    icon: const Icon(LucideIcons.plus, size: 16),
+                    label: Text(context.l10n.detailAddTracks),
                   ),
-                  icon: const Icon(LucideIcons.plus, size: 16),
-                  label: Text(context.l10n.detailAddTracks),
-                ),
+                ],
               ],
             ),
           ),
@@ -2656,7 +2675,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   ),
                 ),
               ),
-              onRemove: () => unawaited(_removeTrackAt(pl, i)),
+              onRemove: isSmartPlaylist
+                  ? null
+                  : () => unawaited(_removeTrackAt(pl, i)),
             );
           }
           return Row(
@@ -2724,7 +2745,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               busy: busy,
               showDuration: showDurationOnCompact,
               selectionController: _selectionCtrl,
-              onRemove: () => unawaited(_removeTrackAt(pl, i)),
+              onRemove: isSmartPlaylist
+                  ? null
+                  : () => unawaited(_removeTrackAt(pl, i)),
             );
           }
           return Row(
@@ -3132,7 +3155,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
     required this.listIndex,
     required this.busy,
     required this.showDuration,
-    required this.onRemove,
+    this.onRemove,
     this.selectionController,
     this.dragHandle,
   });
@@ -3142,7 +3165,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
   final int listIndex;
   final bool busy;
   final bool showDuration;
-  final VoidCallback onRemove;
+  final VoidCallback? onRemove;
   final TrackSelectionController? selectionController;
   final Widget? dragHandle;
 
@@ -3159,9 +3182,10 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
     );
     final ctrl = ref.read(playbackControllerProvider);
     final coverId = trackCoverId(track);
-    final subtitle = track.album.isNotEmpty
-        ? '${track.formattedArtist} · ${track.album}'
-        : (track.formattedArtist.isNotEmpty ? track.formattedArtist : track.album);
+    final subtitle = [
+      if (track.formattedArtist.isNotEmpty) track.formattedArtist,
+      if (track.album.isNotEmpty) track.album,
+    ].join(' · ');
 
     Future<void> openTrackMenu(Offset globalPos) => showTrackContextMenuAt(
       context: context,
@@ -3352,7 +3376,7 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
                               : Offset.zero;
                           unawaited(openTrackMenu(pos));
                         case 'remove':
-                          if (!busy) onRemove();
+                          if (!busy) onRemove?.call();
                       }
                     },
                     itemBuilder: (_) => [
@@ -3389,21 +3413,22 @@ class _CompactPlaylistTrackRow extends ConsumerWidget {
                           ],
                         ),
                       ),
-                      PopupMenuItem(
-                        value: 'remove',
-                        enabled: !busy,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          spacing: 10,
-                          children: [
-                            Icon(LucideIcons.trash2, size: 16, color: c.err),
-                            Text(
-                              context.l10n.actionRemoveFromPlaylist,
-                              style: TextStyle(color: c.err),
-                            ),
-                          ],
+                      if (onRemove != null)
+                        PopupMenuItem(
+                          value: 'remove',
+                          enabled: !busy,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 10,
+                            children: [
+                              Icon(LucideIcons.trash2, size: 16, color: c.err),
+                              Text(
+                                context.l10n.actionRemoveFromPlaylist,
+                                style: TextStyle(color: c.err),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),

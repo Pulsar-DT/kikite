@@ -230,12 +230,7 @@ class WorkspacePlaybackButtonsModule extends ConsumerWidget {
                 color: tileColors.iconDim,
                 onPressed: () {
                   AppHaptics.light();
-                  final nextMs = (pb.position.inMilliseconds - 15000).clamp(
-                    0,
-                    pb.duration.inMilliseconds > 0
-                        ? pb.duration.inMilliseconds
-                        : 0,
-                  );
+                  final nextMs = math.max(0, pb.position.inMilliseconds - 15000);
                   unawaited(ctrl.seek(Duration(milliseconds: nextMs)));
                 },
               ),

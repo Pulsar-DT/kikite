@@ -1579,7 +1579,7 @@ Future<void> navigateToArtistOrPick(
   if (valid.length == 1) {
     final router = GoRouter.of(context);
     onBeforeNavigate?.call();
-    unawaited(router.push('/artist/${valid.first.id}'));
+    unawaited(router.push('/artist/${Uri.encodeComponent(valid.first.id)}'));
     return;
   }
   final chosen = await showDialog<ArtistRef>(
@@ -1627,7 +1627,7 @@ Future<void> navigateToArtistOrPick(
   if (chosen != null && chosen.id.isNotEmpty && context.mounted) {
     final router = GoRouter.of(context);
     onBeforeNavigate?.call();
-    unawaited(router.push('/artist/${chosen.id}'));
+    unawaited(router.push('/artist/${Uri.encodeComponent(chosen.id)}'));
   }
 }
 

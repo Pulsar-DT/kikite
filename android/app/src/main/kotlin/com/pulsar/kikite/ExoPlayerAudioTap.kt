@@ -43,14 +43,23 @@ internal class VisualizerAudioSink(
     var lastActivityWallNs: Long = 0L
         private set
 
+    private data class SpeakerClockSnapshot(
+        val posUs: Long,
+        val wallNs: Long,
+    )
+
+    companion object {
+        private val UNSET_SPEAKER_CLOCK = SpeakerClockSnapshot(
+            posUs = AudioSink.CURRENT_POSITION_NOT_SET,
+            wallNs = 0L,
+        )
+    }
+
     @Volatile
     private var playbackSpeed: Float = 1.0f
 
     @Volatile
-    private var speakerPosUs: Long = AudioSink.CURRENT_POSITION_NOT_SET
-
-    @Volatile
-    private var speakerWallNs: Long = 0L
+    private var speakerClock: SpeakerClockSnapshot = UNSET_SPEAKER_CLOCK
 
     private var sampleRateHz: Int = 48_000
     private var channelCount: Int = 2
@@ -87,8 +96,7 @@ internal class VisualizerAudioSink(
         }
         pendingBuffer = null
         pcmBuffer.clear()
-        speakerPosUs = AudioSink.CURRENT_POSITION_NOT_SET
-        speakerWallNs = 0L
+        speakerClock = UNSET_SPEAKER_CLOCK
     }
 
     override fun handleBuffer(
@@ -138,8 +146,10 @@ internal class VisualizerAudioSink(
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         val posUs = super.getCurrentPositionUs(sourceEnded)
         if (posUs != AudioSink.CURRENT_POSITION_NOT_SET && posUs >= 0L) {
-            speakerPosUs = posUs
-            speakerWallNs = SystemClock.elapsedRealtimeNanos()
+            speakerClock = SpeakerClockSnapshot(
+                posUs = posUs,
+                wallNs = SystemClock.elapsedRealtimeNanos(),
+            )
         }
         return posUs
     }
@@ -178,8 +188,7 @@ internal class VisualizerAudioSink(
     override fun flush() {
         pendingBuffer = null
         pcmBuffer.clear()
-        speakerPosUs = AudioSink.CURRENT_POSITION_NOT_SET
-        speakerWallNs = 0L
+        speakerClock = UNSET_SPEAKER_CLOCK
         super.flush()
     }
 
@@ -187,8 +196,7 @@ internal class VisualizerAudioSink(
         isPlaying = false
         pendingBuffer = null
         pcmBuffer.clear()
-        speakerPosUs = AudioSink.CURRENT_POSITION_NOT_SET
-        speakerWallNs = 0L
+        speakerClock = UNSET_SPEAKER_CLOCK
         super.reset()
     }
 
@@ -196,15 +204,15 @@ internal class VisualizerAudioSink(
         isPlaying = false
         pendingBuffer = null
         pcmBuffer.clear()
-        speakerPosUs = AudioSink.CURRENT_POSITION_NOT_SET
-        speakerWallNs = 0L
+        speakerClock = UNSET_SPEAKER_CLOCK
         KikiteAudioTap.unregister(this)
         super.release()
     }
 
     fun readSpeakerWindow(nowNs: Long, outSamples: FloatArray, count: Int): VisualizerPcmBuffer.ReadResult {
-        val basePosUs = speakerPosUs
-        val baseWallNs = speakerWallNs
+        val clock = speakerClock
+        val basePosUs = clock.posUs
+        val baseWallNs = clock.wallNs
         val targetPtsUs = if (basePosUs != AudioSink.CURRENT_POSITION_NOT_SET && baseWallNs > 0L) {
             if (isPlaying) {
                 val elapsedUs = ((nowNs - baseWallNs).coerceIn(0L, 250_000_000L) / 1000.0) *
@@ -251,6 +259,19 @@ internal object KikiteAudioTap {
 
     fun unregister(sink: VisualizerAudioSink) {
         sinks.remove(sink)
+    }
+
+    /**
+     * Returns true if any registered ExoPlayer [VisualizerAudioSink] is
+     * currently actively playing audio (including headless Android Auto /
+     * Bluetooth / widget sessions where [MainActivity] may not have received
+     * a lifecycle channel update).
+     */
+    fun hasPlayingSink(): Boolean {
+        for (sink in sinks) {
+            if (sink.isPlaying) return true
+        }
+        return false
     }
 
     /**

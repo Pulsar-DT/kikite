@@ -279,5 +279,53 @@ void main() {
       expect(parseDeepLinkString('https://music.example.com/pair/..'), isNull);
       expect(parseDeepLinkString('https://music.example.com/pair/x'), isNull);
     });
+
+    test('single-encodes +, =, and % in /share/:id and /invite/:token routes', () {
+      // Raw share ID containing '+', '=', and '%': "sh+1=2%3"
+      // In a URL path segment, '%' must be written as '%25'.
+      final httpsShare = parseDeepLinkUri(
+        Uri.parse('https://music.example.com:8443/share/sh+1=2%253?kind=album'),
+      );
+      expect(httpsShare, isA<NavigateRouteDeepLink>());
+      final httpsRoute = (httpsShare! as NavigateRouteDeepLink).route;
+      expect(httpsRoute, startsWith('/share/sh%2B1%3D2%253?'));
+      expect(httpsRoute, isNot(contains('%252B')));
+      expect(httpsRoute, isNot(contains('%253D')));
+      expect(httpsRoute, isNot(contains('%2525')));
+      final httpsParsed = Uri.parse(httpsRoute);
+      expect(httpsParsed.pathSegments, ['share', 'sh+1=2%3']);
+      expect(httpsParsed.queryParameters['kind'], 'album');
+      expect(
+        httpsParsed.queryParameters['server'],
+        'https://music.example.com:8443',
+      );
+
+      final schemeShare = parseDeepLinkUri(
+        Uri.parse(
+          'kikite://share/sh+1=2%253?server=https%3A%2F%2Fmusic.example.com',
+        ),
+      );
+      expect(schemeShare, isA<NavigateRouteDeepLink>());
+      final schemeRoute = (schemeShare! as NavigateRouteDeepLink).route;
+      expect(
+        schemeRoute,
+        '/share/sh%2B1%3D2%253?server=https%3A%2F%2Fmusic.example.com',
+      );
+      expect(Uri.parse(schemeRoute).pathSegments, ['share', 'sh+1=2%3']);
+
+      const invite = AcceptInviteDeepLink(
+        token: 'tok+a=b%c',
+        server: 'https://music.example.com',
+      );
+      final inviteRoute = inviteRouteForDeepLink(invite);
+      expect(
+        inviteRoute,
+        '/invite/tok%2Ba%3Db%25c?server=https%3A%2F%2Fmusic.example.com',
+      );
+      expect(inviteRoute, isNot(contains('%252B')));
+      expect(inviteRoute, isNot(contains('%253D')));
+      expect(inviteRoute, isNot(contains('%2525')));
+      expect(Uri.parse(inviteRoute).pathSegments, ['invite', 'tok+a=b%c']);
+    });
   });
 }

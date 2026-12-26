@@ -47,6 +47,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
   String? _searchError;
 
   bool _building = false;
+  int _buildGen = 0;
   String? _buildError;
   List<Track> _bridge = const [];
   bool _savingPlaylist = false;
@@ -111,7 +112,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
         _searchError = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || _searchCtrl.text.trim() != query) return;
       setState(() {
         _searching = false;
         _searchError = '$e';
@@ -120,6 +121,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
   }
 
   void _selectSearchedTrack(Track track) {
+    _searchDebounce?.cancel();
     setState(() {
       if (_pickingStart) {
         _startTrack = track;
@@ -127,6 +129,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
       } else {
         _endTrack = track;
       }
+      _searching = false;
       _searchCtrl.clear();
       _searchResults = const [];
       _searchError = null;
@@ -138,11 +141,13 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
   }
 
   Future<void> _buildBridge() async {
+    final gen = ++_buildGen;
     final start = _startTrack;
     final end = _endTrack;
     if (start == null || end == null) return;
     if (start.id == end.id) {
       setState(() {
+        _building = false;
         _bridge = const [];
         _buildError = context.l10n.plrSonicPickTwoDifferent;
       });
@@ -150,7 +155,10 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
     }
     final client = ref.read(subsonicClientProvider);
     if (client == null) {
-      setState(() => _buildError = context.l10n.plrSonicNoActiveServer);
+      setState(() {
+        _building = false;
+        _buildError = context.l10n.plrSonicNoActiveServer;
+      });
       return;
     }
     setState(() {
@@ -164,7 +172,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
         end.id,
         maxSteps: _maxSteps,
       );
-      if (!mounted) return;
+      if (!mounted || gen != _buildGen) return;
       setState(() {
         _building = false;
         _bridge = path;
@@ -173,7 +181,7 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
         }
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _buildGen) return;
       setState(() {
         _building = false;
         _buildError = '$e';
@@ -208,38 +216,19 @@ class _SonicPathDialogState extends ConsumerState<_SonicPathDialog> {
     final startTitle = _startTrack?.title ?? _bridge.first.title;
     final endTitle = _endTrack?.title ?? _bridge.last.title;
     final defaultName = l10n.plrSonicBridgeDefaultName(startTitle, endTitle);
-    final nameCtrl = TextEditingController(text: defaultName);
     final chosenName = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(ctx.l10n.plrSonicSaveBridgeTitle),
-        content: TextField(
-          controller: nameCtrl,
-          autofocus: true,
-          decoration: InputDecoration(labelText: ctx.l10n.playlistNameHint),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(ctx.l10n.commonCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
-            child: Text(ctx.l10n.commonSave),
-          ),
-        ],
-      ),
+      builder: (_) => _SaveBridgePlaylistDialog(defaultName: defaultName),
     );
-    nameCtrl.dispose();
     if (chosenName == null || chosenName.isEmpty || !mounted) return;
+    final container = ProviderScope.containerOf(context, listen: false);
     setState(() => _savingPlaylist = true);
     try {
       await client.createPlaylist(
         name: chosenName,
         songIds: [for (final t in _bridge) t.id],
       );
-      ref.invalidate(playlistsProvider);
+      container.invalidate(playlistsProvider);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -655,6 +644,51 @@ class _EndpointCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SaveBridgePlaylistDialog extends StatefulWidget {
+  const _SaveBridgePlaylistDialog({required this.defaultName});
+
+  final String defaultName;
+
+  @override
+  State<_SaveBridgePlaylistDialog> createState() =>
+      _SaveBridgePlaylistDialogState();
+}
+
+class _SaveBridgePlaylistDialogState extends State<_SaveBridgePlaylistDialog> {
+  late final TextEditingController _nameCtrl = TextEditingController(
+    text: widget.defaultName,
+  );
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(context.l10n.plrSonicSaveBridgeTitle),
+      content: TextField(
+        controller: _nameCtrl,
+        autofocus: true,
+        decoration: InputDecoration(labelText: context.l10n.playlistNameHint),
+        onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(context.l10n.commonCancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _nameCtrl.text.trim()),
+          child: Text(context.l10n.commonSave),
+        ),
+      ],
     );
   }
 }

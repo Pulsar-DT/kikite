@@ -156,7 +156,9 @@ class _PlayerLayoutsSettingsSectionState
           exportName: preset.name,
         );
       case _LayoutCardAction.delete:
-        notifier.deleteSavedPreset(preset.id);
+        final wsNotifier = ref.read(workspaceLayoutProvider.notifier);
+        final settingsNotifier = ref.read(settingsProvider.notifier);
+        wsNotifier.deleteSavedPreset(preset.id);
         if (isActive) {
           final remaining = ref
               .read(workspaceLayoutProvider)
@@ -177,16 +179,17 @@ class _PlayerLayoutsSettingsSectionState
                 action: SnackBarAction(
                   label: l10n.detailUndo,
                   onPressed: () {
-                    final restored = ref
-                        .read(workspaceLayoutProvider.notifier)
-                        .createLayoutPreset(
-                          name: preset.name,
-                          buckets: preset.layoutsByBucket,
-                          style: preset.style,
-                          isSubLayout: isSubLayoutName(preset.name),
-                        );
+                    final restored = wsNotifier.createLayoutPreset(
+                      name: preset.name,
+                      buckets: preset.layoutsByBucket,
+                      style: preset.style,
+                      isSubLayout: isSubLayoutName(preset.name),
+                    );
                     if (isActive) {
-                      _activatePreset(restored);
+                      wsNotifier.applySavedPreset(restored.id);
+                      unawaited(
+                        settingsNotifier.setExpandedPlayerLayout(restored.id),
+                      );
                     }
                   },
                 ),

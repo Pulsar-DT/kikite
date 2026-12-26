@@ -35,6 +35,8 @@ class MobileCastBridge implements CastBridge {
   CastConnectionPhase _latestPhase = CastConnectionPhase.disconnected;
   String? _latestDeviceId;
   bool _initialized = false;
+  bool _disposed = false;
+  Future<void>? _initFuture;
 
   @override
   bool get isSupported => Platform.isAndroid || Platform.isIOS;
@@ -53,103 +55,124 @@ class MobileCastBridge implements CastBridge {
       GoogleCastRemoteMediaClient.instance.playerPositionStream;
 
   @override
-  Future<void> initialize() async {
-    if (_initialized) return;
-    _initialized = true;
+  Future<void> initialize() {
+    if (_disposed || _initialized) return Future<void>.value();
+    final existing = _initFuture;
+    if (existing != null) return existing;
+    final future = _doInitialize();
+    _initFuture = future;
+    return future;
+  }
 
-    const appId = GoogleCastDiscoveryCriteria.kDefaultApplicationId;
-    final options = Platform.isAndroid
-        ? GoogleCastOptionsAndroid(
-            appId: appId,
-            stopCastingOnAppTerminated: false,
-          )
-        : IOSGoogleCastOptions(
-            GoogleCastDiscoveryCriteria.initialize(
-              GoogleCastDiscoveryCriteriaInitialize.initWithApplicationID(
-                appId,
+  Future<void> _doInitialize() async {
+    try {
+      const appId = GoogleCastDiscoveryCriteria.kDefaultApplicationId;
+      final options = Platform.isAndroid
+          ? GoogleCastOptionsAndroid(
+              appId: appId,
+              stopCastingOnAppTerminated: false,
+            )
+          : IOSGoogleCastOptions(
+              GoogleCastDiscoveryCriteria.initialize(
+                GoogleCastDiscoveryCriteriaInitialize.initWithApplicationID(
+                  appId,
+                ),
               ),
-            ),
-            suspendSessionsWhenBackgrounded: false,
-          );
-    await GoogleCastContext.instance.setSharedInstanceWithOptions(options);
+              suspendSessionsWhenBackgrounded: false,
+            );
+      await GoogleCastContext.instance.setSharedInstanceWithOptions(options);
+      if (_disposed) {
+        _initFuture = null;
+        return;
+      }
 
-    _subs.add(
-      GoogleCastDiscoveryManager.instance.devicesStream.listen((devices) {
-        _devicesById.clear();
-        final mapped = <CastDeviceInfo>[];
-        for (final d in devices) {
-          final id = d.uniqueID.isNotEmpty ? d.uniqueID : d.deviceID;
-          _devicesById[id] = d;
-          mapped.add(
-            CastDeviceInfo(
-              id: id,
-              name: d.friendlyName.isNotEmpty ? d.friendlyName : 'Cast device',
-              modelName: d.modelName,
-            ),
-          );
-        }
-        if (!_devicesCtrl.isClosed) {
-          _devicesCtrl.add(mapped);
-        }
-      }),
-    );
-
-    _subs.add(
-      GoogleCastSessionManager.instance.currentSessionStream.listen((session) {
-        final dev = session?.device;
-        final mappedDevice = dev == null
-            ? null
-            : CastDeviceInfo(
-                id: dev.uniqueID.isNotEmpty ? dev.uniqueID : dev.deviceID,
-                name: dev.friendlyName.isNotEmpty
-                    ? dev.friendlyName
+      _subs.add(
+        GoogleCastDiscoveryManager.instance.devicesStream.listen((devices) {
+          _devicesById.clear();
+          final mapped = <CastDeviceInfo>[];
+          for (final d in devices) {
+            final id = d.uniqueID.isNotEmpty ? d.uniqueID : d.deviceID;
+            _devicesById[id] = d;
+            mapped.add(
+              CastDeviceInfo(
+                id: id,
+                name: d.friendlyName.isNotEmpty
+                    ? d.friendlyName
                     : 'Cast device',
-                modelName: dev.modelName,
-              );
-        final phase = _mapConnectionState(session?.connectionState);
-        _latestPhase = phase;
-        _latestDeviceId = mappedDevice?.id;
-        if (!_sessionCtrl.isClosed) {
-          _sessionCtrl.add(
-            CastSessionSnapshot(
-              phase: phase,
-              device: mappedDevice,
-              volume: (session?.currentDeviceVolume ?? 1.0).clamp(0.0, 1.0),
-              muted: session?.currentDeviceMuted ?? false,
+                modelName: d.modelName,
+              ),
+            );
+          }
+          if (!_devicesCtrl.isClosed) {
+            _devicesCtrl.add(mapped);
+          }
+        }),
+      );
+
+      _subs.add(
+        GoogleCastSessionManager.instance.currentSessionStream.listen((
+          session,
+        ) {
+          final dev = session?.device;
+          final mappedDevice = dev == null
+              ? null
+              : CastDeviceInfo(
+                  id: dev.uniqueID.isNotEmpty ? dev.uniqueID : dev.deviceID,
+                  name: dev.friendlyName.isNotEmpty
+                      ? dev.friendlyName
+                      : 'Cast device',
+                  modelName: dev.modelName,
+                );
+          final phase = _mapConnectionState(session?.connectionState);
+          _latestPhase = phase;
+          _latestDeviceId = mappedDevice?.id;
+          if (!_sessionCtrl.isClosed) {
+            _sessionCtrl.add(
+              CastSessionSnapshot(
+                phase: phase,
+                device: mappedDevice,
+                volume: (session?.currentDeviceVolume ?? 1.0).clamp(0.0, 1.0),
+                muted: session?.currentDeviceMuted ?? false,
+              ),
+            );
+          }
+        }),
+      );
+
+      _subs.add(
+        GoogleCastRemoteMediaClient.instance.queueItemsStream.listen((items) {
+          _latestRemoteQueue = items;
+        }),
+      );
+
+      _subs.add(
+        GoogleCastRemoteMediaClient.instance.mediaStatusStream.listen((status) {
+          if (_mediaCtrl.isClosed) return;
+          if (status == null) {
+            _mediaCtrl.add(null);
+            return;
+          }
+          final activeIdx = _resolveActiveIndex(status);
+          final phase = _mapPlayerState(status.playerState);
+          final finished = status.playerState == CastMediaPlayerState.idle &&
+              status.idleReason == GoogleCastMediaIdleReason.finished;
+          _mediaCtrl.add(
+            CastMediaStatusSnapshot(
+              playerState: phase,
+              activeTrackIndex: activeIdx,
+              volume: status.volume.toDouble().clamp(0.0, 1.0),
+              muted: status.isMuted,
+              idleFinished: finished,
             ),
           );
-        }
-      }),
-    );
+        }),
+      );
 
-    _subs.add(
-      GoogleCastRemoteMediaClient.instance.queueItemsStream.listen((items) {
-        _latestRemoteQueue = items;
-      }),
-    );
-
-    _subs.add(
-      GoogleCastRemoteMediaClient.instance.mediaStatusStream.listen((status) {
-        if (_mediaCtrl.isClosed) return;
-        if (status == null) {
-          _mediaCtrl.add(null);
-          return;
-        }
-        final activeIdx = _resolveActiveIndex(status);
-        final phase = _mapPlayerState(status.playerState);
-        final finished = status.playerState == CastMediaPlayerState.idle &&
-            status.idleReason == GoogleCastMediaIdleReason.finished;
-        _mediaCtrl.add(
-          CastMediaStatusSnapshot(
-            playerState: phase,
-            activeTrackIndex: activeIdx,
-            volume: status.volume.toDouble().clamp(0.0, 1.0),
-            muted: status.isMuted,
-            idleFinished: finished,
-          ),
-        );
-      }),
-    );
+      _initialized = true;
+    } catch (_) {
+      _initFuture = null;
+      rethrow;
+    }
   }
 
   int? _resolveActiveIndex(GoggleCastMediaStatus status) {
@@ -357,6 +380,9 @@ class MobileCastBridge implements CastBridge {
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
+    _initFuture = null;
+    _initialized = false;
     for (final s in _subs) {
       await s.cancel();
     }

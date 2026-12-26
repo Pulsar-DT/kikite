@@ -35,6 +35,8 @@ Future<void> _enterLocalMusicWithPickedFolder(
   BuildContext context,
   WidgetRef ref,
 ) async {
+  final serversNotifier = ref.read(serversProvider.notifier);
+  final scanner = ref.read(localLibraryScannerProvider);
   try {
     final picked = await DownloadFolderService.pickFolder();
     if (!context.mounted) return;
@@ -45,15 +47,19 @@ Future<void> _enterLocalMusicWithPickedFolder(
           content: Text(l10n.miscNoFolderSelected),
           action: SnackBarAction(
             label: l10n.miscOpenLocalMode,
-            onPressed: () => unawaited(_enterLocalMusicDirectly(context, ref)),
+            onPressed: () => unawaited(() async {
+              await serversNotifier.enableLocalLibraryMode();
+              if (context.mounted) {
+                context.go('/');
+              }
+            }()),
           ),
         ),
       );
       return;
     }
-    final scanner = ref.read(localLibraryScannerProvider);
     await scanner.addFolder(picked.uri, name: picked.label);
-    await ref.read(serversProvider.notifier).enableLocalLibraryMode();
+    await serversNotifier.enableLocalLibraryMode();
     unawaited(scanner.scanAll());
     if (context.mounted) {
       context.go('/');
@@ -74,11 +80,12 @@ Future<void> _enterLocalMusicWithIosDocuments(
   WidgetRef ref,
 ) async {
   final l10n = context.l10n;
+  final serversNotifier = ref.read(serversProvider.notifier);
+  final scanner = ref.read(localLibraryScannerProvider);
   try {
     final dir = await getApplicationDocumentsDirectory();
-    final scanner = ref.read(localLibraryScannerProvider);
     await scanner.addFolder(dir.path, name: l10n.miscKikiteDocuments);
-    await ref.read(serversProvider.notifier).enableLocalLibraryMode();
+    await serversNotifier.enableLocalLibraryMode();
     unawaited(scanner.scanAll());
     if (context.mounted) {
       context.go('/');
@@ -1297,8 +1304,11 @@ class _ServerConnectFormState extends ConsumerState<_ServerConnectForm> {
                             tooltip: l10n.miscRemoveHeader,
                             visualDensity: VisualDensity.compact,
                             onPressed: () {
+                              final removed = _headerPairs[i];
                               setState(() {
-                                final removed = _headerPairs.removeAt(i);
+                                _headerPairs.removeAt(i);
+                              });
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
                                 removed.dispose();
                               });
                             },

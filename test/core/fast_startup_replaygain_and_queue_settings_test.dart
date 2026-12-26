@@ -103,6 +103,65 @@ void main() {
     );
 
     test(
+      'applyPlaybackPreferences(qualityChanged: true) cancels in-flight fast-start hydration without duplicating tracks',
+      () async {
+        final player = FakePlayerService();
+        final tracks = [
+          for (var i = 0; i < 60; i++)
+            Track(
+              id: 'tr-$i',
+              title: 'Track $i',
+              artist: 'Artist',
+              albumId: 'alb-1',
+              duration: 200,
+              replayGain: const ReplayGainInfo(trackGain: -6.0),
+            ),
+        ];
+
+        final pb = PlaybackController(
+          player: player,
+          getServer: () => _testServer,
+          getClient: () => null,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.track,
+          getGaplessEnabled: () => true,
+        );
+        addTearDown(() async {
+          await pb.dispose();
+          await player.dispose();
+        });
+
+        await pb.playTracks(tracks, startIndex: 30);
+        // Flush microtasks so chunk 1 finishes and background hydration pauses
+        // at its inter-chunk yield (Future.delayed(Duration.zero)).
+        for (var i = 0; i < 30; i++) {
+          await Future<void>.value();
+        }
+        // Trigger _refreshInactiveQueueSources while hydration still has
+        // remaining suffix and prefix chunks pending.
+        await pb.applyPlaybackPreferences(qualityChanged: true);
+        final reconcileOpIdx = player.opsLog.lastIndexOf('reconcile(60, idx=30)');
+        expect(reconcileOpIdx, greaterThan(0));
+
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        // No stale hydration append/insert operations may run after reconcile.
+        final postReconcileOps = player.opsLog.sublist(reconcileOpIdx + 1);
+        expect(
+          postReconcileOps.where(
+            (op) => op.startsWith('append(') || op.startsWith('insert('),
+          ),
+          isEmpty,
+        );
+        expect(
+          player.sources.map((s) => s.track.id).toList(),
+          [for (var i = 0; i < 60; i++) 'tr-$i'],
+        );
+        expect(player.currentIndex, 30);
+      },
+    );
+
+    test(
       'fetches missing ReplayGain via getSong and applies it BEFORE openPlaylist and jumpToIndex',
       () async {
         final player = FakePlayerService();
@@ -336,9 +395,15 @@ void main() {
         final mobilePlayStart = mobileSrc.lastIndexOf(
           'Future<void> play() async',
         );
+        final mobilePlayEnd = mobileSrc.indexOf(
+          '\n  @override',
+          mobilePlayStart,
+        );
         final mobilePlaySlice = mobileSrc.substring(
           mobilePlayStart,
-          mobilePlayStart + 1200,
+          mobilePlayEnd > mobilePlayStart
+              ? mobilePlayEnd
+              : mobilePlayStart + 2200,
         );
         final rgBeforeMobilePlay = mobilePlaySlice.indexOf(
           'await _applyEffectiveVolume(',

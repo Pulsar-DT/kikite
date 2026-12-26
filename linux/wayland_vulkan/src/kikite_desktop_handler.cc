@@ -3,11 +3,13 @@
 #include <flutter/standard_method_codec.h>
 
 #include <poll.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -17,6 +19,7 @@
 #include "backend/backend.h"
 #include "logging/logging.h"
 #include "shutdown_flag.h"
+#include "task_runner.h"
 #include "view/flutter_view.h"
 #if BUILD_BACKEND_WAYLAND_EGL || BUILD_BACKEND_WAYLAND_VULKAN
 #include "wayland/display.h"
@@ -140,6 +143,7 @@ bool PrepareKikiteLauncherArgs(int& argc,
                                char**& argv,
                                std::vector<std::string>& storage,
                                std::vector<char*>& ptrs) {
+  std::signal(SIGPIPE, SIG_IGN);
   // Let Dart activate zero-GTK XDG Desktop Portal plugins.
   setenv("KIKITE_RUNNER", "wayland-vulkan", 1);
 
@@ -263,7 +267,9 @@ KikiteDesktopHandler::KikiteDesktopHandler(flutter::BinaryMessenger* messenger,
               "desktop_drop",
               &flutter::StandardMethodCodec::GetInstance())),
       is_frameless_(ReadBoolPref("frameless")),
-      is_transparent_(ReadBoolPref("transparent")) {
+      is_transparent_(ReadBoolPref("transparent")),
+      channel_guard_(std::make_shared<ChannelGuard>()) {
+  std::signal(SIGPIPE, SIG_IGN);
   window_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
@@ -290,7 +296,7 @@ KikiteDesktopHandler::KikiteDesktopHandler(flutter::BinaryMessenger* messenger,
               w->SetMinimized();
             }
           }
-          window_visible_ = false;
+          window_visible_.store(false);
           EmitVisibilityChanged(false);
           return true;  // Intercept close -> minimize to tray.
         }
@@ -298,41 +304,47 @@ KikiteDesktopHandler::KikiteDesktopHandler(flutter::BinaryMessenger* messenger,
       });
     }
     if (auto* disp = dynamic_cast<Display*>(view_->GetIDisplay())) {
+      WaylandDataDevice::RegisterReactorRunner(
+          disp->GetDisplay(),
+          [disp](std::function<void()> fn) { disp->OnReactor(std::move(fn)); });
       disp->SetDndCallback([this](const DndEvent& ev) {
-        if (!drop_channel_) return;
-        switch (ev.kind) {
-          case DndEventKind::kEnter: {
-            flutter::EncodableList pos{flutter::EncodableValue(ev.x),
-                                       flutter::EncodableValue(ev.y)};
-            drop_channel_->InvokeMethod(
-                "entered",
-                std::make_unique<flutter::EncodableValue>(std::move(pos)));
-            break;
+        PostToPlatform([this, ev]() {
+          if (!drop_channel_) return;
+          switch (ev.kind) {
+            case DndEventKind::kEnter: {
+              flutter::EncodableList pos{flutter::EncodableValue(ev.x),
+                                         flutter::EncodableValue(ev.y)};
+              drop_channel_->InvokeMethod(
+                  "entered",
+                  std::make_unique<flutter::EncodableValue>(std::move(pos)));
+              break;
+            }
+            case DndEventKind::kMotion: {
+              flutter::EncodableList pos{flutter::EncodableValue(ev.x),
+                                         flutter::EncodableValue(ev.y)};
+              drop_channel_->InvokeMethod(
+                  "updated",
+                  std::make_unique<flutter::EncodableValue>(std::move(pos)));
+              break;
+            }
+            case DndEventKind::kLeave: {
+              drop_channel_->InvokeMethod("exited", nullptr);
+              break;
+            }
+            case DndEventKind::kDrop: {
+              flutter::EncodableList pos{flutter::EncodableValue(ev.x),
+                                         flutter::EncodableValue(ev.y)};
+              flutter::EncodableList payload{
+                  flutter::EncodableValue(ev.uri_list),
+                  flutter::EncodableValue(std::move(pos))};
+              drop_channel_->InvokeMethod(
+                  "performOperation_linux",
+                  std::make_unique<flutter::EncodableValue>(
+                      std::move(payload)));
+              break;
+            }
           }
-          case DndEventKind::kMotion: {
-            flutter::EncodableList pos{flutter::EncodableValue(ev.x),
-                                       flutter::EncodableValue(ev.y)};
-            drop_channel_->InvokeMethod(
-                "updated",
-                std::make_unique<flutter::EncodableValue>(std::move(pos)));
-            break;
-          }
-          case DndEventKind::kLeave: {
-            drop_channel_->InvokeMethod("exited", nullptr);
-            break;
-          }
-          case DndEventKind::kDrop: {
-            flutter::EncodableList pos{flutter::EncodableValue(ev.x),
-                                       flutter::EncodableValue(ev.y)};
-            flutter::EncodableList payload{
-                flutter::EncodableValue(ev.uri_list),
-                flutter::EncodableValue(std::move(pos))};
-            drop_channel_->InvokeMethod(
-                "performOperation_linux",
-                std::make_unique<flutter::EncodableValue>(std::move(payload)));
-            break;
-          }
-        }
+        });
       });
     }
   }
@@ -352,36 +364,67 @@ KikiteDesktopHandler::~KikiteDesktopHandler() {
     }
     if (auto* disp = dynamic_cast<Display*>(view_->GetIDisplay())) {
       disp->SetDndCallback(nullptr);
+      WaylandDataDevice::UnregisterReactorRunner(disp->GetDisplay());
     }
   }
 #endif
+  if (channel_guard_) {
+    std::lock_guard<std::mutex> lock(channel_guard_->mutex);
+    channel_guard_->alive = false;
+  }
+}
+
+void KikiteDesktopHandler::PostToPlatform(std::function<void()> fn) {
+  auto guard = channel_guard_;
+  auto run = [guard = std::move(guard), fn = std::move(fn)]() {
+    if (!guard) return;
+    std::lock_guard<std::mutex> lock(guard->mutex);
+    if (!guard->alive) return;
+    fn();
+  };
+  if (view_) {
+    if (auto* runner = view_->GetPlatformTaskRunner()) {
+      runner->Post(std::move(run));
+      return;
+    }
+  }
+  run();
 }
 
 void KikiteDesktopHandler::EmitMaximizedChanged(bool maximized) {
-  if (!window_channel_) return;
-  window_channel_->InvokeMethod(
-      "onMaximizedChanged",
-      std::make_unique<flutter::EncodableValue>(maximized));
+  PostToPlatform([this, maximized]() {
+    if (!window_channel_) return;
+    window_channel_->InvokeMethod(
+        "onMaximizedChanged",
+        std::make_unique<flutter::EncodableValue>(maximized));
+  });
 }
 
 void KikiteDesktopHandler::EmitVisibilityChanged(bool visible) {
-  if (!window_channel_) return;
-  window_channel_->InvokeMethod(
-      "onVisibilityChanged",
-      std::make_unique<flutter::EncodableValue>(visible));
+  PostToPlatform([this, visible]() {
+    if (!window_channel_) return;
+    window_channel_->InvokeMethod(
+        "onVisibilityChanged",
+        std::make_unique<flutter::EncodableValue>(visible));
+  });
 }
 
 void KikiteDesktopHandler::EmitSystemBottomInsetChanged(double bottom) {
-  if (!window_channel_) return;
-  window_channel_->InvokeMethod(
-      "onSystemInsetsChanged",
-      std::make_unique<flutter::EncodableValue>(bottom));
+  PostToPlatform([this, bottom]() {
+    if (!window_channel_) return;
+    window_channel_->InvokeMethod(
+        "onSystemInsetsChanged",
+        std::make_unique<flutter::EncodableValue>(bottom));
+  });
 }
 
 void KikiteDesktopHandler::EmitDeepLink(const std::string& link) {
-  if (!deeplink_channel_ || link.empty()) return;
-  deeplink_channel_->InvokeMethod(
-      "onLink", std::make_unique<flutter::EncodableValue>(link));
+  if (link.empty()) return;
+  PostToPlatform([this, link]() {
+    if (!deeplink_channel_) return;
+    deeplink_channel_->InvokeMethod(
+        "onLink", std::make_unique<flutter::EncodableValue>(link));
+  });
 }
 
 void KikiteDesktopHandler::StartSingleInstanceServer() {
@@ -408,16 +451,32 @@ void KikiteDesktopHandler::StartSingleInstanceServer() {
     return;
   }
   chmod(socket_path_.c_str(), 0600);
+  const int wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (wake_fd < 0) {
+    close(fd);
+    unlink(socket_path_.c_str());
+    socket_path_.clear();
+    return;
+  }
   server_fd_ = fd;
+  wake_fd_ = wake_fd;
   stop_server_.store(false);
 
   server_thread_ = std::thread([this]() {
     while (!stop_server_.load()) {
-      struct pollfd pfd {};
-      pfd.fd = server_fd_;
-      pfd.events = POLLIN;
-      const int rc = poll(&pfd, 1, 250);
+      struct pollfd pfds[2]{};
+      pfds[0].fd = server_fd_;
+      pfds[0].events = POLLIN;
+      pfds[1].fd = wake_fd_;
+      pfds[1].events = POLLIN;
+      const int rc = poll(pfds, 2, -1);
       if (rc <= 0) continue;
+      if (pfds[1].revents & POLLIN) {
+        uint64_t val = 0;
+        (void)read(wake_fd_, &val, sizeof(val));
+        if (stop_server_.load()) break;
+      }
+      if (!(pfds[0].revents & POLLIN) || stop_server_.load()) continue;
       const int client = accept4(server_fd_, nullptr, nullptr, SOCK_CLOEXEC);
       if (client < 0) continue;
 
@@ -434,7 +493,7 @@ void KikiteDesktopHandler::StartSingleInstanceServer() {
       std::string line;
       while (std::getline(lines, line)) {
         if (line == "RAISE") {
-          window_visible_ = true;
+          window_visible_.store(true);
           EmitVisibilityChanged(true);
         } else if (line.rfind("LINK ", 0) == 0) {
           EmitDeepLink(line.substr(5));
@@ -446,13 +505,21 @@ void KikiteDesktopHandler::StartSingleInstanceServer() {
 
 void KikiteDesktopHandler::StopSingleInstanceServer() {
   stop_server_.store(true);
+  if (wake_fd_ >= 0) {
+    const uint64_t one = 1;
+    (void)write(wake_fd_, &one, sizeof(one));
+  }
+  if (server_thread_.joinable()) {
+    server_thread_.join();
+  }
   if (server_fd_ >= 0) {
     shutdown(server_fd_, SHUT_RDWR);
     close(server_fd_);
     server_fd_ = -1;
   }
-  if (server_thread_.joinable()) {
-    server_thread_.join();
+  if (wake_fd_ >= 0) {
+    close(wake_fd_);
+    wake_fd_ = -1;
   }
   if (!socket_path_.empty()) {
     unlink(socket_path_.c_str());
@@ -519,7 +586,7 @@ void KikiteDesktopHandler::HandleWindowMethodCall(
     return;
   }
   if (method == "raise") {
-    window_visible_ = true;
+    window_visible_.store(true);
     EmitVisibilityChanged(true);
     result->Success(flutter::EncodableValue(true));
     return;
@@ -547,7 +614,7 @@ void KikiteDesktopHandler::HandleWindowMethodCall(
   if (method == "close") {
     if (minimize_to_tray_) {
       disp->OnReactor([win]() { win->SetMinimized(); });
-      window_visible_ = false;
+      window_visible_.store(false);
       EmitVisibilityChanged(false);
     } else {
       RequestShutdown();
@@ -612,16 +679,17 @@ void KikiteDesktopHandler::HandleWindowMethodCall(
     return;
   }
   if (method == "toggleVisibility") {
-    window_visible_ = !window_visible_;
-    if (!window_visible_) {
+    const bool next_visible = !window_visible_.load();
+    window_visible_.store(next_visible);
+    if (!next_visible) {
       disp->OnReactor([win]() { win->SetMinimized(); });
     }
-    EmitVisibilityChanged(window_visible_);
-    result->Success(flutter::EncodableValue(window_visible_));
+    EmitVisibilityChanged(next_visible);
+    result->Success(flutter::EncodableValue(next_visible));
     return;
   }
   if (method == "isVisible") {
-    result->Success(flutter::EncodableValue(window_visible_));
+    result->Success(flutter::EncodableValue(window_visible_.load()));
     return;
   }
   if (method == "updateTrayState") {

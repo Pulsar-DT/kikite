@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/haptics.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets.dart';
 import '../../player/player_widgets.dart';
 import '../workspace_layout.dart';
 import 'workspace_tile_colors.dart';
@@ -673,11 +674,16 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
     final l10n = context.l10n;
     final pb = ref.watch(playbackProvider);
     final track = pb.currentTrack;
+    final activeSrv = ref.watch(activeServerProvider);
+    final publicShare = ref.watch(publicShareSessionProvider);
+    final hasAccount =
+        track != null &&
+        activeSrv != null &&
+        !usesPublicShareFor(activeSrv, publicShare, track.id);
     final isStarred = track?.starred.isNotEmpty == true;
     final speedActive = (pb.playbackSpeed - 1.0).abs() > 0.01;
-    final artistNav = track != null && track.navigableArtists.isNotEmpty
-        ? track.navigableArtists.first
-        : null;
+    final hasNavigableArtist =
+        hasAccount && track.navigableArtists.any((a) => a.id.isNotEmpty);
 
     final chips =
         <({IconData icon, String label, bool active, VoidCallback? onTap})>[
@@ -707,7 +713,7 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
                     ),
                   ),
           ),
-          if (track != null && track.albumId.isNotEmpty)
+          if (hasAccount && track.albumId.isNotEmpty)
             (
               icon: LucideIcons.disc3,
               label: l10n.librarySortAlbum,
@@ -715,18 +721,27 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
               onTap: () {
                 AppHaptics.selection();
                 ref.read(playerSurfaceProvider.notifier).collapseToMini();
-                unawaited(context.push('/album/${track.albumId}'));
+                unawaited(
+                  context.push('/album/${Uri.encodeComponent(track.albumId)}'),
+                );
               },
             ),
-          if (artistNav != null && artistNav.id.isNotEmpty)
+          if (hasNavigableArtist)
             (
               icon: LucideIcons.user,
               label: l10n.librarySortArtist,
               active: false,
               onTap: () {
                 AppHaptics.selection();
-                ref.read(playerSurfaceProvider.notifier).collapseToMini();
-                unawaited(context.push('/artist/${artistNav.id}'));
+                unawaited(
+                  navigateToArtistOrPick(
+                    context,
+                    track.navigableArtists,
+                    onBeforeNavigate: () => ref
+                        .read(playerSurfaceProvider.notifier)
+                        .collapseToMini(),
+                  ),
+                );
               },
             ),
           (

@@ -115,6 +115,7 @@ class SharedQueueList extends ConsumerWidget {
     required bool isPlaying,
     required PlaybackController ctrl,
     required bool showDragHandle,
+    required bool canEditQueue,
   }) {
     final c = context.colors;
     final isCurrent = queueIndex == currentIndex;
@@ -413,7 +414,9 @@ class SharedQueueList extends ConsumerWidget {
 
     return Dismissible(
       key: ValueKey('$keyPrefix-$keyId'),
-      direction: DismissDirection.endToStart,
+      direction: canEditQueue
+          ? DismissDirection.endToStart
+          : DismissDirection.none,
       background: Container(
         alignment: Alignment.centerRight,
         padding: EdgeInsets.only(right: dense ? 12 : 16),
@@ -424,9 +427,16 @@ class SharedQueueList extends ConsumerWidget {
           color: c.err,
         ),
       ),
-      onDismissed: (_) {
+      confirmDismiss: (_) async {
+        if (!canEditQueue) return false;
         AppHaptics.selection();
-        unawaited(ctrl.removeQueueItem(queueIndex));
+        final prevLen = ctrl.state.queue.items.length;
+        await ctrl.removeQueueItem(queueIndex);
+        final after = ctrl.state.queue.items;
+        final removed = item.uid.isNotEmpty
+            ? !after.any((it) => it.uid == item.uid)
+            : after.length < prevLen;
+        return removed;
       },
       child: rowBody,
     );
@@ -437,6 +447,9 @@ class SharedQueueList extends ConsumerWidget {
     final c = context.colors;
     final pb = ref.watch(
       playbackProvider.select((s) => (queue: s.queue, playing: s.playing)),
+    );
+    final canEditQueue = ref.watch(
+      sharedSessionProvider.select((s) => s.canEditQueue),
     );
     final queue = pb.queue;
     final ctrl = ref.read(playbackControllerProvider);
@@ -489,6 +502,7 @@ class SharedQueueList extends ConsumerWidget {
             isPlaying: pb.playing,
             ctrl: ctrl,
             showDragHandle: false,
+            canEditQueue: canEditQueue,
           );
         },
       );
@@ -531,6 +545,7 @@ class SharedQueueList extends ConsumerWidget {
         isPlaying: pb.playing,
         ctrl: ctrl,
         showDragHandle: true,
+        canEditQueue: canEditQueue,
       ),
     );
   }

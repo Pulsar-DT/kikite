@@ -6,6 +6,16 @@ import 'subsonic_models.dart';
 
 String _asStr(Object? value) => value == null ? '' : value.toString();
 
+List<String> _asStrList(Object? value) {
+  if (value is List) {
+    return value
+        .map((e) => e == null ? '' : e.toString().trim())
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+  }
+  return const [];
+}
+
 int _asInt(Object? value, {int fallback = 0}) {
   if (value is int) return value;
   if (value is num) return value.toInt();
@@ -718,8 +728,10 @@ class TaggerTrackTags {
     this.filename = '',
     this.title = '',
     this.artist = '',
+    this.artists = const [],
     this.album = '',
     this.albumArtist = '',
+    this.albumArtists = const [],
     this.genre = '',
     this.year = 0,
     this.track = 0,
@@ -736,8 +748,10 @@ class TaggerTrackTags {
   final String filename;
   final String title;
   final String artist;
+  final List<String> artists;
   final String album;
   final String albumArtist;
+  final List<String> albumArtists;
   final String genre;
   final int year;
   final int track;
@@ -755,8 +769,10 @@ class TaggerTrackTags {
         filename: _asStr(json['filename']),
         title: _asStr(json['title']),
         artist: _asStr(json['artist']),
+        artists: _asStrList(json['artists']),
         album: _asStr(json['album']),
         albumArtist: _asStr(json['albumArtist']),
+        albumArtists: _asStrList(json['albumArtists']),
         genre: _asStr(json['genre']),
         year: _asInt(json['year']),
         track: _asInt(json['track']),
@@ -774,8 +790,10 @@ class TaggerTrackTags {
     String? filename,
     String? title,
     String? artist,
+    List<String>? artists,
     String? album,
     String? albumArtist,
+    List<String>? albumArtists,
     String? genre,
     int? year,
     int? track,
@@ -791,8 +809,10 @@ class TaggerTrackTags {
     filename: filename ?? this.filename,
     title: title ?? this.title,
     artist: artist ?? this.artist,
+    artists: artists ?? this.artists,
     album: album ?? this.album,
     albumArtist: albumArtist ?? this.albumArtist,
+    albumArtists: albumArtists ?? this.albumArtists,
     genre: genre ?? this.genre,
     year: year ?? this.year,
     track: track ?? this.track,
@@ -810,8 +830,10 @@ class TaggerTrackTags {
     if (filename.isNotEmpty) 'filename': filename,
     'title': title,
     'artist': artist,
+    if (artists.isNotEmpty) 'artists': artists,
     'album': album,
     'albumArtist': albumArtist,
+    if (albumArtists.isNotEmpty) 'albumArtists': albumArtists,
     'genre': genre,
     'year': year,
     'track': track,

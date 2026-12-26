@@ -5,7 +5,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <cstring>
+#include <future>
 #include <utility>
 
 namespace kikite {
@@ -13,10 +16,28 @@ namespace kikite {
 namespace {
 
 constexpr char kMimeUtf8[] = "text/plain;charset=utf-8";
+constexpr char kMimeUtf8String[] = "UTF8_STRING";
 constexpr char kMimePlain[] = "text/plain";
 constexpr char kMimeUriList[] = "text/uri-list";
 constexpr int kClipboardReadTimeoutMs = 500;
 constexpr size_t kMaxClipboardBytes = 4 * 1024 * 1024;  // 4 MiB safety cap
+
+std::mutex& ReactorRegistryMutex() {
+  static std::mutex mu;
+  return mu;
+}
+
+std::unordered_map<wl_display*, ReactorRunner>& ReactorRegistry() {
+  static std::unordered_map<wl_display*, ReactorRunner> map;
+  return map;
+}
+
+ReactorRunner LookupReactorRunner(wl_display* display) {
+  if (!display) return {};
+  std::lock_guard<std::mutex> lock(ReactorRegistryMutex());
+  const auto it = ReactorRegistry().find(display);
+  return it != ReactorRegistry().end() ? it->second : ReactorRunner{};
+}
 
 void WriteAllNonBlocking(int fd, const std::string& data) {
   const char* ptr = data.data();
@@ -73,11 +94,13 @@ const wl_data_source_listener WaylandDataDevice::kSourceListener = {
 };
 
 WaylandDataDevice::WaylandDataDevice(wl_display* display)
-    : display_(display) {}
+    : display_(display), control_(std::make_shared<ControlBlock>()) {}
 
 WaylandDataDevice::~WaylandDataDevice() {
+  UnregisterReactorRunner(display_);
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(control_->mutex);
+    control_->alive = false;
     if (owned_selection_ && owned_selection_->source) {
       wl_data_source_destroy(owned_selection_->source);
       owned_selection_.reset();
@@ -107,10 +130,53 @@ WaylandDataDevice::~WaylandDataDevice() {
   }
 }
 
+void WaylandDataDevice::RegisterReactorRunner(wl_display* display,
+                                              ReactorRunner runner) {
+  if (!display || !runner) return;
+  std::lock_guard<std::mutex> lock(ReactorRegistryMutex());
+  ReactorRegistry()[display] = std::move(runner);
+}
+
+void WaylandDataDevice::UnregisterReactorRunner(wl_display* display) {
+  if (!display) return;
+  std::lock_guard<std::mutex> lock(ReactorRegistryMutex());
+  ReactorRegistry().erase(display);
+}
+
+void WaylandDataDevice::NoteReactorThreadLocked() const {
+  if (!has_reactor_thread_.load(std::memory_order_relaxed)) {
+    reactor_thread_id_ = std::this_thread::get_id();
+    has_reactor_thread_.store(true, std::memory_order_release);
+  }
+}
+
+void WaylandDataDevice::NoteReactorThread() const {
+  if (!has_reactor_thread_.load(std::memory_order_acquire)) {
+    std::lock_guard<std::mutex> lock(control_->mutex);
+    NoteReactorThreadLocked();
+  }
+}
+
+bool WaylandDataDevice::IsOnReactorThread() const {
+  if (!has_reactor_thread_.load(std::memory_order_acquire)) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(control_->mutex);
+  return reactor_thread_id_ == std::this_thread::get_id();
+}
+
+const char* WaylandDataDevice::SelectClipboardMime(const OfferState& state) {
+  if (state.has_text_utf8) return kMimeUtf8;
+  if (state.has_utf8_string) return kMimeUtf8String;
+  if (state.has_text_plain) return kMimePlain;
+  return nullptr;
+}
+
 bool WaylandDataDevice::TryBindGlobal(wl_registry* registry,
                                       uint32_t name,
                                       const char* interface,
                                       uint32_t version) {
+  NoteReactorThread();
   if (std::strcmp(interface, wl_data_device_manager_interface.name) != 0) {
     return false;
   }
@@ -174,26 +240,24 @@ void WaylandDataDevice::CreateDeviceForSeat(wl_seat* seat) {
 }
 
 void WaylandDataDevice::SetDndCallback(DndCallback cb) {
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::lock_guard<std::mutex> lock(control_->mutex);
   dnd_callback_ = std::move(cb);
 }
 
 bool WaylandDataDevice::HasClipboardText() const {
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::lock_guard<std::mutex> lock(control_->mutex);
   if (owned_selection_ && !owned_selection_->text.empty()) {
     return true;
   }
   if (!selection_offer_) return false;
   const auto it = offers_.find(selection_offer_);
   if (it == offers_.end()) return false;
-  return it->second->has_text_utf8 || it->second->has_text_plain;
+  return SelectClipboardMime(*it->second) != nullptr;
 }
 
 std::string WaylandDataDevice::GetClipboardText() const {
-  wl_data_offer* offer = nullptr;
-  const char* mime = nullptr;
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(control_->mutex);
     if (owned_selection_) {
       return owned_selection_->text;
     }
@@ -201,24 +265,73 @@ std::string WaylandDataDevice::GetClipboardText() const {
       return {};
     }
     const auto it = offers_.find(selection_offer_);
-    if (it == offers_.end()) {
+    if (it == offers_.end() || SelectClipboardMime(*it->second) == nullptr) {
       return {};
     }
-    if (it->second->has_text_utf8) {
-      mime = kMimeUtf8;
-    } else if (it->second->has_text_plain) {
-      mime = kMimePlain;
-    } else {
-      return {};
-    }
-    offer = selection_offer_;
   }
-  return ReadOfferPipe(offer, mime);
+
+  const ReactorRunner runner = LookupReactorRunner(display_);
+  if (IsOnReactorThread() || !runner) {
+    int read_fd = -1;
+    {
+      std::lock_guard<std::mutex> lock(control_->mutex);
+      read_fd = CreateSelectionPipeOnReactorLocked();
+    }
+    return ReadFromPipeFd(read_fd);
+  }
+
+  struct PipeTransfer {
+    std::mutex mu;
+    bool cancelled{false};
+    std::promise<int> promise;
+  };
+  auto transfer = std::make_shared<PipeTransfer>();
+  auto future = transfer->promise.get_future();
+  auto ctrl = control_;
+
+  runner([this, ctrl, transfer]() {
+    int read_fd = -1;
+    {
+      std::lock_guard<std::mutex> lock(ctrl->mutex);
+      if (ctrl->alive) {
+        NoteReactorThreadLocked();
+        read_fd = CreateSelectionPipeOnReactorLocked();
+      }
+    }
+    std::lock_guard<std::mutex> tlock(transfer->mu);
+    if (transfer->cancelled) {
+      if (read_fd >= 0) {
+        close(read_fd);
+      }
+      transfer->promise.set_value(-1);
+    } else {
+      transfer->promise.set_value(read_fd);
+    }
+  });
+
+  if (future.wait_for(std::chrono::milliseconds(kClipboardReadTimeoutMs)) !=
+      std::future_status::ready) {
+    {
+      std::lock_guard<std::mutex> tlock(transfer->mu);
+      transfer->cancelled = true;
+    }
+    if (future.wait_for(std::chrono::milliseconds(0)) ==
+        std::future_status::ready) {
+      const int late_fd = future.get();
+      if (late_fd >= 0) {
+        close(late_fd);
+      }
+    }
+    return {};
+  }
+
+  return ReadFromPipeFd(future.get());
 }
 
 void WaylandDataDevice::SetClipboardTextOnReactor(std::string text,
                                                   wl_seat* seat,
                                                   uint32_t serial) {
+  NoteReactorThread();
   if (!manager_ || devices_.empty()) return;
   wl_data_device* target_dev = devices_.front()->device;
   if (seat) {
@@ -244,7 +357,7 @@ void WaylandDataDevice::SetClipboardTextOnReactor(std::string text,
   wl_data_source_add_listener(src, &kSourceListener, next.get());
 
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(control_->mutex);
     if (owned_selection_ && owned_selection_->source) {
       wl_data_source_destroy(owned_selection_->source);
     }
@@ -257,33 +370,47 @@ void WaylandDataDevice::SetClipboardTextOnReactor(std::string text,
   }
 }
 
-std::string WaylandDataDevice::ReadOfferPipe(wl_data_offer* offer,
-                                             const char* mime) const {
-  if (!offer || !mime || !display_) return {};
+int WaylandDataDevice::CreateOfferPipeOnReactor(wl_data_offer* offer,
+                                                const char* mime) const {
+  if (!offer || !mime || !display_) return -1;
   int fds[2]{-1, -1};
   if (pipe2(fds, O_CLOEXEC) != 0) {
-    return {};
+    return -1;
   }
   wl_data_offer_receive(offer, mime, fds[1]);
   close(fds[1]);
   wl_display_flush(display_);
+  return fds[0];
+}
 
-  const int flags = fcntl(fds[0], F_GETFL, 0);
+int WaylandDataDevice::CreateSelectionPipeOnReactorLocked() const {
+  if (!selection_offer_ || !display_) return -1;
+  const auto it = offers_.find(selection_offer_);
+  if (it == offers_.end()) return -1;
+  const char* mime = SelectClipboardMime(*it->second);
+  if (!mime) return -1;
+  return CreateOfferPipeOnReactor(selection_offer_, mime);
+}
+
+std::string WaylandDataDevice::ReadFromPipeFd(int read_fd) {
+  if (read_fd < 0) return {};
+
+  const int flags = fcntl(read_fd, F_GETFL, 0);
   if (flags >= 0) {
-    fcntl(fds[0], F_SETFL, flags | O_NONBLOCK);
+    fcntl(read_fd, F_SETFL, flags | O_NONBLOCK);
   }
 
   std::string out;
   char buf[4096];
   while (out.size() < kMaxClipboardBytes) {
     struct pollfd pfd {};
-    pfd.fd = fds[0];
+    pfd.fd = read_fd;
     pfd.events = POLLIN;
     const int rc = poll(&pfd, 1, kClipboardReadTimeoutMs);
     if (rc <= 0) {
       break;
     }
-    const ssize_t n = read(fds[0], buf, sizeof(buf));
+    const ssize_t n = read(read_fd, buf, sizeof(buf));
     if (n > 0) {
       out.append(buf, static_cast<size_t>(n));
     } else if (n == 0) {
@@ -292,13 +419,13 @@ std::string WaylandDataDevice::ReadOfferPipe(wl_data_offer* offer,
       break;
     }
   }
-  close(fds[0]);
+  close(read_fd);
   return out;
 }
 
 void WaylandDataDevice::DestroyOffer(wl_data_offer* offer) {
   if (!offer) return;
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::lock_guard<std::mutex> lock(control_->mutex);
   if (selection_offer_ == offer) selection_offer_ = nullptr;
   if (dnd_offer_ == offer) dnd_offer_ = nullptr;
   offers_.erase(offer);
@@ -310,11 +437,13 @@ void WaylandDataDevice::OnOfferMimeType(void* data,
                                         const char* mime_type) {
   auto* state = static_cast<OfferState*>(data);
   if (!state || !mime_type) return;
-  std::lock_guard<std::mutex> lock(state->owner->mutex_);
+  state->owner->NoteReactorThread();
+  std::lock_guard<std::mutex> lock(state->owner->control_->mutex);
   state->mime_types.emplace_back(mime_type);
-  if (std::strcmp(mime_type, kMimeUtf8) == 0 ||
-      std::strcmp(mime_type, "UTF8_STRING") == 0) {
+  if (std::strcmp(mime_type, kMimeUtf8) == 0) {
     state->has_text_utf8 = true;
+  } else if (std::strcmp(mime_type, kMimeUtf8String) == 0) {
+    state->has_utf8_string = true;
   } else if (std::strcmp(mime_type, kMimePlain) == 0) {
     state->has_text_plain = true;
   } else if (std::strcmp(mime_type, kMimeUriList) == 0) {
@@ -335,12 +464,13 @@ void WaylandDataDevice::OnDataOffer(void* data,
                                     wl_data_offer* offer) {
   auto* dev = static_cast<SeatDevice*>(data);
   if (!dev || !dev->owner || !offer) return;
+  dev->owner->NoteReactorThread();
   auto state = std::make_unique<OfferState>();
   state->owner = dev->owner;
   state->offer = offer;
   OfferState* raw = state.get();
   {
-    std::lock_guard<std::mutex> lock(dev->owner->mutex_);
+    std::lock_guard<std::mutex> lock(dev->owner->control_->mutex);
     dev->owner->offers_[offer] = std::move(state);
   }
   wl_data_offer_add_listener(offer, &kOfferListener, raw);
@@ -363,7 +493,7 @@ void WaylandDataDevice::OnDndEnter(void* data,
   bool accepts = false;
   DndCallback cb;
   {
-    std::lock_guard<std::mutex> lock(self->mutex_);
+    std::lock_guard<std::mutex> lock(self->control_->mutex);
     const auto it = self->offers_.find(offer);
     if (it != self->offers_.end() && it->second->has_uri_list) {
       accepts = true;
@@ -402,7 +532,7 @@ void WaylandDataDevice::OnDndMotion(void* data,
   if (!self->dnd_active_) return;
   DndCallback cb;
   {
-    std::lock_guard<std::mutex> lock(self->mutex_);
+    std::lock_guard<std::mutex> lock(self->control_->mutex);
     cb = self->dnd_callback_;
   }
   if (cb) {
@@ -424,7 +554,7 @@ void WaylandDataDevice::OnDndLeave(void* data, wl_data_device* /*device*/) {
   if (!was_active) return;
   DndCallback cb;
   {
-    std::lock_guard<std::mutex> lock(self->mutex_);
+    std::lock_guard<std::mutex> lock(self->control_->mutex);
     cb = self->dnd_callback_;
   }
   if (cb) {
@@ -446,7 +576,8 @@ void WaylandDataDevice::OnDndDrop(void* data, wl_data_device* /*device*/) {
     return;
   }
 
-  std::string uri_list = self->ReadOfferPipe(offer, kMimeUriList);
+  const int read_fd = self->CreateOfferPipeOnReactor(offer, kMimeUriList);
+  std::string uri_list = ReadFromPipeFd(read_fd);
   if (self->manager_version_ >= 3) {
     wl_data_offer_finish(offer);
   }
@@ -457,7 +588,7 @@ void WaylandDataDevice::OnDndDrop(void* data, wl_data_device* /*device*/) {
 
   DndCallback cb;
   {
-    std::lock_guard<std::mutex> lock(self->mutex_);
+    std::lock_guard<std::mutex> lock(self->control_->mutex);
     cb = self->dnd_callback_;
   }
   if (cb && !uri_list.empty()) {
@@ -472,9 +603,10 @@ void WaylandDataDevice::OnSelection(void* data,
   auto* dev = static_cast<SeatDevice*>(data);
   if (!dev || !dev->owner) return;
   auto* self = dev->owner;
+  self->NoteReactorThread();
   wl_data_offer* previous = nullptr;
   {
-    std::lock_guard<std::mutex> lock(self->mutex_);
+    std::lock_guard<std::mutex> lock(self->control_->mutex);
     previous = self->selection_offer_;
     self->selection_offer_ = offer;
   }
@@ -510,7 +642,7 @@ void WaylandDataDevice::OnSourceCancelled(void* data,
     return;
   }
   auto* owner = src->owner;
-  std::lock_guard<std::mutex> lock(owner->mutex_);
+  std::lock_guard<std::mutex> lock(owner->control_->mutex);
   if (owner->owned_selection_ && owner->owned_selection_->source == source) {
     wl_data_source_destroy(source);
     owner->owned_selection_.reset();

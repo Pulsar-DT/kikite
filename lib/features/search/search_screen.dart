@@ -379,6 +379,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     });
     final query = ref.watch(searchQueryProvider);
     final trimmedQuery = query.trim();
+    ref.listen<String?>(selectedMusicFolderIdProvider, (prev, next) {
+      if (prev != next) {
+        setState(() => _resetPaginationFor(trimmedQuery));
+      }
+    });
     if (_paginatedQuery != trimmedQuery) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _paginatedQuery != trimmedQuery) {
@@ -680,7 +685,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                                                   ),
                                                               onTap: () =>
                                                                   context.push(
-                                                                    '/artist/${a.id}',
+                                                                    '/artist/${Uri.encodeComponent(a.id)}',
                                                                   ),
                                                               child: Column(
                                                                 children: [
@@ -795,7 +800,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                                                   cardSize,
                                                               onTap: () =>
                                                                   context.push(
-                                                                    '/album/${al.id}',
+                                                                    '/album/${Uri.encodeComponent(al.id)}',
                                                                   ),
                                                               onPlay: () =>
                                                                   unawaited(

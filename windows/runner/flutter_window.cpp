@@ -220,7 +220,6 @@ bool FlutterWindow::OnCreate() {
 
   if (HWND hwnd = GetHandle(); hwnd != nullptr) {
     g_last_maximized_state[hwnd] = IsZoomed(hwnd) != FALSE;
-    ::ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
   }
   taskbar_created_msg_ = RegisterWindowMessageW(L"TaskbarCreated");
 
@@ -456,7 +455,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         if (dart_ready_ && deeplink_channel_) {
           deeplink_channel_->InvokeMethod(
               "onLink", std::make_unique<flutter::EncodableValue>(link));
-        } else {
+        } else if (pending_deep_links_.size() < 16) {
           pending_deep_links_.push_back(std::move(link));
         }
         return TRUE;

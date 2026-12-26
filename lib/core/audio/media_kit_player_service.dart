@@ -167,6 +167,7 @@ class MediaKitPlayerService implements PlayerService {
   String? _lastSentPrefetch;
   RepeatMode? _lastSentRepeatMode;
   bool _hasSentAudioDevice = false;
+  bool _hasSyncedExclusiveOnStartup = false;
   Timer? _positionInterpTimer;
   final Stopwatch _positionInterpClock = Stopwatch();
   Duration _positionAnchor = Duration.zero;
@@ -918,6 +919,7 @@ class MediaKitPlayerService implements PlayerService {
       PlaylistMode.single => RepeatMode.one,
     };
     _hasSentAudioDevice = false;
+    _hasSyncedExclusiveOnStartup = false;
     _lastEmittedBuffering = _effectiveBuffering;
     final initialPl = target.state.playlist;
     _lastLoggedPlaylistIndex =
@@ -1012,6 +1014,13 @@ class MediaKitPlayerService implements PlayerService {
           }
         }
         if (!_playingController.isClosed) _playingController.add(v);
+        if (v &&
+            !kIsWeb &&
+            Platform.isLinux &&
+            _dspConfig.audioExclusiveMode &&
+            !_hasSyncedExclusiveOnStartup) {
+          unawaited(_syncStartupExclusiveMode(target));
+        }
         if (kIsWeb) {
           _webVisualizer.setPlaying(v);
         } else if (_visualizerEnabled && !_dspConfig.audioExclusiveMode) {
@@ -1169,6 +1178,13 @@ class MediaKitPlayerService implements PlayerService {
               includeDirectAlsa: _dspConfig.audioExclusiveMode,
             ),
           );
+        }
+        if (!kIsWeb &&
+            Platform.isLinux &&
+            _dspConfig.audioExclusiveMode &&
+            devices.isNotEmpty &&
+            !_hasSyncedExclusiveOnStartup) {
+          unawaited(_syncStartupExclusiveMode(target));
         }
       }),
     );
@@ -2482,7 +2498,25 @@ class MediaKitPlayerService implements PlayerService {
     }
     if (!kIsWeb) {
       await _applyAudioFilters(target);
+      if (isLinux &&
+          _dspConfig.audioExclusiveMode &&
+          !_hasSyncedExclusiveOnStartup &&
+          target.state.audioDevices.isNotEmpty) {
+        await _syncStartupExclusiveMode(target);
+      }
     }
+  }
+
+  Future<void> _syncStartupExclusiveMode(Player target) async {
+    if (kIsWeb || !Platform.isLinux || !_dspConfig.audioExclusiveMode) return;
+    if (_hasSyncedExclusiveOnStartup) return;
+    final currentAo = await _getPlayerProperty(target, 'current-ao');
+    final hasDevices = target.state.audioDevices.isNotEmpty;
+    if (currentAo.isEmpty && !hasDevices) return;
+    if (currentAo.isNotEmpty || _linuxHasSoundServer(target)) {
+      _hasSyncedExclusiveOnStartup = true;
+    }
+    await _syncExclusiveModeProperties(target, reloadAo: false);
   }
 
   Future<void> _setPlayerProperty(

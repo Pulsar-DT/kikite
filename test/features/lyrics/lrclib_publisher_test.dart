@@ -101,4 +101,75 @@ void main() {
       throwsA(isA<Exception>()),
     );
   });
+
+  group('solveLrclibPow validation & limits', () {
+    test('rejects targets that are not 64 hex chars or are all zeros', () {
+      final invalidTargets = [
+        '',
+        'abcd',
+        'F' * 63,
+        'F' * 65,
+        'F' * 128,
+        'G' * 64,
+        '0' * 64,
+      ];
+      for (final target in invalidTargets) {
+        expect(
+          () => solveLrclibPow(
+            prefix: 'abc',
+            target: target,
+            invalidTargetMessage: 'invalid target',
+          ),
+          throwsA(
+            isA<Exception>().having(
+              (e) => e.toString(),
+              'message',
+              contains('invalid target'),
+            ),
+          ),
+          reason: 'Target "$target" must be rejected',
+        );
+      }
+    });
+
+    test('throws clear exception when maxIterations cap is exceeded', () {
+      // Near-impossible target (only last bit set) with tiny iteration cap
+      final hardTarget = '${'0' * 63}1';
+      expect(
+        () => solveLrclibPow(
+          prefix: 'abc',
+          target: hardTarget,
+          invalidTargetMessage: 'invalid target',
+          maxIterations: 10,
+        ),
+        throwsA(
+          isA<Exception>().having(
+            (e) => e.toString(),
+            'message',
+            contains('exceeded 10 iterations'),
+          ),
+        ),
+      );
+    });
+
+    test('throws clear exception when maxDuration cap is exceeded', () {
+      final hardTarget = '${'0' * 63}1';
+      expect(
+        () => solveLrclibPow(
+          prefix: 'abc',
+          target: hardTarget,
+          invalidTargetMessage: 'invalid target',
+          maxIterations: 1000000,
+          maxDuration: Duration.zero,
+        ),
+        throwsA(
+          isA<Exception>().having(
+            (e) => e.toString(),
+            'message',
+            contains('timed out'),
+          ),
+        ),
+      );
+    });
+  });
 }

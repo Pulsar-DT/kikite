@@ -7,11 +7,13 @@
 
 #include <wayland-client.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -32,6 +34,7 @@ struct DndEvent {
 };
 
 using DndCallback = std::function<void(const DndEvent&)>;
+using ReactorRunner = std::function<void(std::function<void()>)>;
 
 class WaylandDataDevice {
  public:
@@ -40,6 +43,12 @@ class WaylandDataDevice {
 
   WaylandDataDevice(const WaylandDataDevice&) = delete;
   WaylandDataDevice& operator=(const WaylandDataDevice&) = delete;
+
+  // Registers a callback that dispatches work onto the Wayland reactor thread
+  // for `display`, so cross-thread GetClipboardText() calls never touch
+  // wl_data_offer* or wl_display* off-reactor.
+  static void RegisterReactorRunner(wl_display* display, ReactorRunner runner);
+  static void UnregisterReactorRunner(wl_display* display);
 
   // Called from Display::HandleGlobal when wl_data_device_manager appears.
   bool TryBindGlobal(wl_registry* registry,
@@ -63,11 +72,17 @@ class WaylandDataDevice {
   void SetDndCallback(DndCallback cb);
 
  private:
+  struct ControlBlock {
+    std::mutex mutex;
+    bool alive{true};
+  };
+
   struct OfferState {
     WaylandDataDevice* owner{};
     wl_data_offer* offer{};
     std::vector<std::string> mime_types;
     bool has_text_utf8{false};
+    bool has_utf8_string{false};
     bool has_text_plain{false};
     bool has_uri_list{false};
   };
@@ -86,7 +101,13 @@ class WaylandDataDevice {
 
   void CreateDeviceForSeat(wl_seat* seat);
   void DestroyOffer(wl_data_offer* offer);
-  std::string ReadOfferPipe(wl_data_offer* offer, const char* mime) const;
+  void NoteReactorThread() const;
+  void NoteReactorThreadLocked() const;
+  bool IsOnReactorThread() const;
+  int CreateOfferPipeOnReactor(wl_data_offer* offer, const char* mime) const;
+  int CreateSelectionPipeOnReactorLocked() const;
+  static const char* SelectClipboardMime(const OfferState& state);
+  static std::string ReadFromPipeFd(int read_fd);
 
   // wl_data_offer callbacks
   static void OnOfferMimeType(void* data,
@@ -142,7 +163,9 @@ class WaylandDataDevice {
   std::vector<wl_seat*> pending_seats_;
   std::vector<std::unique_ptr<SeatDevice>> devices_;
 
-  mutable std::mutex mutex_;
+  std::shared_ptr<ControlBlock> control_;
+  mutable std::atomic<bool> has_reactor_thread_{false};
+  mutable std::thread::id reactor_thread_id_{};
   std::unordered_map<wl_data_offer*, std::unique_ptr<OfferState>> offers_;
   wl_data_offer* selection_offer_{};
   std::unique_ptr<SelectionSource> owned_selection_;

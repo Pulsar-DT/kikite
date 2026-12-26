@@ -111,6 +111,7 @@ Future<void> showCommandPaletteDialog(
         }
       };
       return CommandPaletteDialog(
+        hostRef: ref,
         onClose: () {
           if (dialogCtx.mounted) {
             Navigator.of(dialogCtx).pop();
@@ -204,9 +205,14 @@ class _PaletteAction {
 /// Modal Command Palette with fuzzy-filtered quick actions and live Subsonic
 /// `search3` results when typing 2+ characters.
 class CommandPaletteDialog extends ConsumerStatefulWidget {
-  const CommandPaletteDialog({super.key, required this.onClose});
+  const CommandPaletteDialog({
+    super.key,
+    required this.onClose,
+    this.hostRef,
+  });
 
   final VoidCallback onClose;
+  final WidgetRef? hostRef;
 
   @override
   ConsumerState<CommandPaletteDialog> createState() =>
@@ -387,20 +393,61 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     action();
   }
 
-  Future<List<Track>> _resolveAlbumTracks(Album album) async {
+  Future<List<Track>> _resolveAlbumTracks(
+    ProviderContainer container,
+    Album album,
+  ) async {
     if (album.songs.isNotEmpty) return album.songs;
     try {
-      final bundle = await ref.read(albumDetailProvider(album.id).future);
+      final bundle = await container.read(albumDetailProvider(album.id).future);
       return bundle.album.songs;
     } catch (_) {
       return const <Track>[];
     }
   }
 
-  Future<List<Track>> _resolveArtistTracks(Artist artist) async {
+  Future<List<Track>> _resolveArtistTracks(
+    ProviderContainer container,
+    Artist artist,
+  ) async {
     try {
-      final bundle = await ref.read(artistDetailProvider(artist.id).future);
-      return await resolveArtistAllTracks(ref, bundle);
+      final bundle = await container.read(
+        artistDetailProvider(artist.id).future,
+      );
+      final albums = bundle.artist.albums;
+      final topSongs = bundle.topSongs;
+      final expectedAlbumSongs = albums.fold<int>(
+        0,
+        (sum, a) => sum + (a.songCount > 0 ? a.songCount : a.songs.length),
+      );
+      if (albums.isEmpty ||
+          (expectedAlbumSongs > 0 && topSongs.length >= expectedAlbumSongs)) {
+        return topSongs;
+      }
+      final fetched = await Future.wait(
+        albums.map((album) async {
+          if (album.songs.isNotEmpty) return album.songs;
+          try {
+            final detail = await container.read(
+              albumDetailProvider(album.id).future,
+            );
+            return detail.album.songs;
+          } catch (_) {
+            return const <Track>[];
+          }
+        }),
+      );
+      final seen = <String>{};
+      final merged = <Track>[];
+      for (final track in topSongs) {
+        if (seen.add(track.id)) merged.add(track);
+      }
+      for (final albumTracks in fetched) {
+        for (final track in albumTracks) {
+          if (seen.add(track.id)) merged.add(track);
+        }
+      }
+      return merged;
     } catch (_) {
       return const <Track>[];
     }
@@ -445,6 +492,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     );
     final ctrl = ref.read(playbackControllerProvider);
     final settingsNotifier = ref.read(settingsProvider.notifier);
+    final workspaceNotifier = ref.read(workspaceLayoutProvider.notifier);
+    final rightPanelTabNotifier = ref.read(
+      desktopRightPanelTabProvider.notifier,
+    );
+    final localScanner = ref.read(localLibraryScannerProvider);
+    final modalRef = widget.hostRef ?? ref;
+    final container = ProviderScope.containerOf(context, listen: false);
     final qLower = query.toLowerCase();
     final layoutChoices = <String>[
       for (final id in kAllPlayerLayoutIds)
@@ -536,7 +590,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         onTap: () => _runAndClose(() {
           final navCtx = rootNavigatorKey.currentContext;
           if (navCtx != null && navCtx.mounted) {
-            unawaited(showSleepAndSpeedSheet(navCtx, ref));
+            unawaited(showSleepAndSpeedSheet(navCtx, modalRef));
           }
         }),
       ),
@@ -548,7 +602,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         onTap: () => _runAndClose(() {
           final navCtx = rootNavigatorKey.currentContext;
           if (navCtx != null && navCtx.mounted) {
-            unawaited(showWorkspaceEqualizerSheet(navCtx, ref));
+            unawaited(showWorkspaceEqualizerSheet(navCtx, modalRef));
           }
         }),
       ),
@@ -561,7 +615,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           onTap: () => _runAndClose(() {
             final navCtx = rootNavigatorKey.currentContext;
             if (navCtx != null && navCtx.mounted) {
-              unawaited(showSessionsSheet(navCtx, ref));
+              unawaited(showSessionsSheet(navCtx, modalRef));
             }
           }),
         ),
@@ -577,7 +631,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
               unawaited(
                 showSonicPathDialog(
                   navCtx,
-                  ref,
+                  modalRef,
                   startTrack: pb.currentTrack,
                 ),
               );
@@ -648,9 +702,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                   if (f.path.trim().isNotEmpty) f.path.trim(),
               ];
               if (paths.isNotEmpty) {
-                await ref
-                    .read(playbackControllerProvider)
-                    .playLocalFiles(paths);
+                await ctrl.playLocalFiles(paths);
               }
             }());
           }),
@@ -675,9 +727,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           title: l10n.brwPaletteRescanLocalLibrary,
           subtitle: l10n.brwPaletteRescanLocalLibrarySub,
           keywords: 'rescan scan local library folders refresh index',
-          onTap: () => _runAndClose(
-            () => unawaited(ref.read(localLibraryScannerProvider).scanAll()),
-          ),
+          onTap: () => _runAndClose(() => unawaited(localScanner.scanAll())),
         ),
         _PaletteAction(
           icon: LucideIcons.folderOpen,
@@ -712,13 +762,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
             keywords: 'save bookmark position timestamp note',
             onTap: () => _runAndClose(() {
               final navCtx = rootNavigatorKey.currentContext;
-              final current = ref.read(playbackProvider);
+              final current = container.read(playbackProvider);
               final activeTrack = current.currentTrack;
               if (navCtx != null && navCtx.mounted && activeTrack != null) {
                 unawaited(
                   showSaveBookmarkDialog(
                     navCtx,
-                    ref,
+                    modalRef,
                     track: activeTrack,
                     position: current.position,
                   ),
@@ -819,7 +869,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           final nextId =
               layoutChoices[(curIdx + 1) % layoutChoices.length];
           if (isSavedPlayerLayoutId(nextId)) {
-            ref.read(workspaceLayoutProvider.notifier).applySavedPreset(nextId);
+            workspaceNotifier.applySavedPreset(nextId);
           }
           unawaited(settingsNotifier.setExpandedPlayerLayout(nextId));
         }),
@@ -837,7 +887,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
             keywords: 'layout player preset',
             onTap: () => _runAndClose(() {
               if (isSavedPlayerLayoutId(id)) {
-                ref.read(workspaceLayoutProvider.notifier).applySavedPreset(id);
+                workspaceNotifier.applySavedPreset(id);
               }
               unawaited(settingsNotifier.setExpandedPlayerLayout(id));
             }),
@@ -849,12 +899,8 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         shortcutHint: 'Q',
         keywords: 'up next queue panel',
         onTap: () => _runAndClose(() {
-          ref
-              .read(desktopRightPanelTabProvider.notifier)
-              .select(DesktopRightPanelTab.queue);
-          unawaited(
-            ref.read(settingsProvider.notifier).setRightPanelOpen(true),
-          );
+          rightPanelTabNotifier.select(DesktopRightPanelTab.queue);
+          unawaited(settingsNotifier.setRightPanelOpen(true));
         }),
       ),
       _PaletteAction(
@@ -867,16 +913,10 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         keywords: 'synced lyrics panel',
         onTap: () => _runAndClose(() {
           if (rightPanelOpen && rightPanelTab == DesktopRightPanelTab.lyrics) {
-            unawaited(
-              ref.read(settingsProvider.notifier).setRightPanelOpen(false),
-            );
+            unawaited(settingsNotifier.setRightPanelOpen(false));
           } else {
-            ref
-                .read(desktopRightPanelTabProvider.notifier)
-                .select(DesktopRightPanelTab.lyrics);
-            unawaited(
-              ref.read(settingsProvider.notifier).setRightPanelOpen(true),
-            );
+            rightPanelTabNotifier.select(DesktopRightPanelTab.lyrics);
+            unawaited(settingsNotifier.setRightPanelOpen(true));
           }
         }),
       ),
@@ -1231,10 +1271,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         if (res.albums.isNotEmpty) {
           children.add(_PaletteSectionLabel(l10n.searchAlbums.toUpperCase()));
           final ctrl = ref.read(playbackControllerProvider);
+          final container = ProviderScope.containerOf(context, listen: false);
           for (final album in res.albums) {
             final idx = itemIndex++;
             void onTap() => _runAndClose(
-              () => unawaited(router.push('/album/${album.id}')),
+              () => unawaited(
+                router.push('/album/${Uri.encodeComponent(album.id)}'),
+              ),
             );
             Future<void> openAlbumMenu(Offset globalPos) =>
                 showAlbumContextMenu(
@@ -1283,7 +1326,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                     ],
                   ),
                   subtitle: Text(
-                    album.artist,
+                    album.formattedArtist,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 11.5, color: c.dim),
@@ -1295,9 +1338,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         icon: LucideIcons.play,
                         tooltip: l10n.brwPlayAlbum,
                         onPressed: () {
+                          final tracksFuture = _resolveAlbumTracks(
+                            container,
+                            album,
+                          );
                           _runAndClose(() {
                             unawaited(() async {
-                              final tracks = await _resolveAlbumTracks(album);
+                              final tracks = await tracksFuture;
                               if (tracks.isNotEmpty) {
                                 await ctrl.playTracks(tracks, startIndex: 0);
                               }
@@ -1311,7 +1358,10 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         flashCheck: true,
                         onPressed: () {
                           unawaited(() async {
-                            final tracks = await _resolveAlbumTracks(album);
+                            final tracks = await _resolveAlbumTracks(
+                              container,
+                              album,
+                            );
                             if (tracks.isNotEmpty) {
                               await ctrl.playNext(tracks);
                             }
@@ -1324,7 +1374,10 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         flashCheck: true,
                         onPressed: () {
                           unawaited(() async {
-                            final tracks = await _resolveAlbumTracks(album);
+                            final tracks = await _resolveAlbumTracks(
+                              container,
+                              album,
+                            );
                             if (tracks.isNotEmpty) {
                               await ctrl.addToQueue(tracks);
                             }
@@ -1335,9 +1388,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         icon: LucideIcons.radio,
                         tooltip: l10n.actionStartRadio,
                         onPressed: () {
+                          final tracksFuture = _resolveAlbumTracks(
+                            container,
+                            album,
+                          );
                           _runAndClose(() {
                             unawaited(() async {
-                              final tracks = await _resolveAlbumTracks(album);
+                              final tracks = await tracksFuture;
                               if (tracks.isNotEmpty) {
                                 await ctrl.startRadio(
                                   tracks.first,
@@ -1376,10 +1433,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         if (res.artists.isNotEmpty) {
           children.add(_PaletteSectionLabel(l10n.searchArtists.toUpperCase()));
           final ctrl = ref.read(playbackControllerProvider);
+          final container = ProviderScope.containerOf(context, listen: false);
           for (final artist in res.artists) {
             final idx = itemIndex++;
             void onTap() => _runAndClose(
-              () => unawaited(router.push('/artist/${artist.id}')),
+              () => unawaited(
+                router.push('/artist/${Uri.encodeComponent(artist.id)}'),
+              ),
             );
             Future<void> openArtistMenu(Offset globalPos) =>
                 showArtistContextMenu(
@@ -1432,9 +1492,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         icon: LucideIcons.play,
                         tooltip: l10n.brwPlayTopSongs,
                         onPressed: () {
+                          final tracksFuture = _resolveArtistTracks(
+                            container,
+                            artist,
+                          );
                           _runAndClose(() {
                             unawaited(() async {
-                              final tracks = await _resolveArtistTracks(artist);
+                              final tracks = await tracksFuture;
                               if (tracks.isNotEmpty) {
                                 await ctrl.playTracks(tracks, startIndex: 0);
                               }
@@ -1448,7 +1512,10 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         flashCheck: true,
                         onPressed: () {
                           unawaited(() async {
-                            final tracks = await _resolveArtistTracks(artist);
+                            final tracks = await _resolveArtistTracks(
+                              container,
+                              artist,
+                            );
                             if (tracks.isNotEmpty) {
                               await ctrl.addToQueue(tracks);
                             }
@@ -1459,9 +1526,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                         icon: LucideIcons.radio,
                         tooltip: l10n.brwStartArtistRadio,
                         onPressed: () {
+                          final tracksFuture = _resolveArtistTracks(
+                            container,
+                            artist,
+                          );
                           _runAndClose(() {
                             unawaited(() async {
-                              final tracks = await _resolveArtistTracks(artist);
+                              final tracks = await tracksFuture;
                               if (tracks.isNotEmpty) {
                                 await ctrl.startRadio(
                                   tracks.first,

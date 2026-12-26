@@ -7,7 +7,6 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
-import android.util.LruCache
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
@@ -17,7 +16,17 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Semaphore
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -25,18 +34,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  * cached cover art files to Android Auto's MediaBrowser client.
  */
 class MediaItemContentProvider : ContentProvider() {
-
-    private val memoryCache: LruCache<String, ByteArray> by lazy {
-        val maxMemoryKb = (Runtime.getRuntime().maxMemory() / 1024L)
-            .toInt()
-            .coerceAtLeast(1024)
-        val cacheSizeKb = (maxMemoryKb / 8).coerceAtLeast(1024)
-        object : LruCache<String, ByteArray>(cacheSizeKb) {
-            override fun sizeOf(key: String, value: ByteArray): Int {
-                return (value.size / 1024).coerceAtLeast(1)
-            }
-        }
-    }
 
     private val inFlightFetches = ConcurrentHashMap<String, Any>()
 
@@ -109,26 +106,81 @@ class MediaItemContentProvider : ContentProvider() {
             return targetFile
         }
 
-        // Deduplicate concurrent fetches for the same artwork URL (e.g. media
-        // notification, Android Auto, and home widget requesting it at once).
-        val keyLock = inFlightFetches.computeIfAbsent(cacheKey) { Any() }
-        try {
-            synchronized(keyLock) {
-                if (targetFile.isFile && targetFile.length() > 0L) {
-                    runCatching { targetFile.setLastModified(System.currentTimeMillis()) }
-                    return targetFile
-                }
-                val bytes = memoryCache.get(cacheKey) ?: fetchRemoteBytes(cacheKey).also { fetched ->
-                    if (fetched.isNotEmpty() && fetched.size <= MAX_CACHE_ITEM_BYTES) {
-                        memoryCache.put(cacheKey, fetched)
-                    }
-                }
-                writeFileAtomically(cacheDir, targetFile, bytes)
-                pruneRemoteArtCacheIfNeeded(cacheDir)
-                return targetFile
+        // Deduplicate concurrent fetches for the same artwork URL and execute
+        // network I/O on a bounded dedicated executor with a concurrency cap
+        // and strict per-request timeout so Binder threads cannot starve/ANR.
+        val acquired = try {
+            remoteFetchPermits.tryAcquire(PERMIT_ACQUIRE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw FileNotFoundException("Interrupted waiting for remote art fetch slot")
+        }
+        if (!acquired) {
+            throw FileNotFoundException("Too many concurrent remote art fetches")
+        }
+
+        val permitReleased = AtomicBoolean(false)
+        val releasePermitOnce = {
+            if (permitReleased.compareAndSet(false, true)) {
+                remoteFetchPermits.release()
             }
-        } finally {
-            inFlightFetches.remove(cacheKey, keyLock)
+        }
+        val taskStarted = AtomicBoolean(false)
+
+        val future = try {
+            remoteFetchExecutor.submit(
+                Callable<File> {
+                    if (!taskStarted.compareAndSet(false, true)) {
+                        releasePermitOnce()
+                        throw FileNotFoundException("Remote art fetch cancelled before start")
+                    }
+                    try {
+                        val keyLock = inFlightFetches.computeIfAbsent(cacheKey) { Any() }
+                        try {
+                            synchronized(keyLock) {
+                                if (targetFile.isFile && targetFile.length() > 0L) {
+                                    runCatching { targetFile.setLastModified(System.currentTimeMillis()) }
+                                    return@Callable targetFile
+                                }
+                                val bytes = fetchRemoteBytes(cacheKey)
+                                writeFileAtomically(cacheDir, targetFile, bytes)
+                                pruneRemoteArtCacheIfNeeded(cacheDir)
+                                targetFile
+                            }
+                        } finally {
+                            inFlightFetches.remove(cacheKey, keyLock)
+                        }
+                    } finally {
+                        releasePermitOnce()
+                    }
+                },
+            )
+        } catch (e: RejectedExecutionException) {
+            releasePermitOnce()
+            throw FileNotFoundException("Remote art executor saturated: ${e.message}")
+        }
+
+        return try {
+            future.get(REMOTE_FETCH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            future.cancel(true)
+            if (taskStarted.compareAndSet(false, true)) {
+                releasePermitOnce()
+            }
+            throw FileNotFoundException("Timed out fetching remote art")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            future.cancel(true)
+            if (taskStarted.compareAndSet(false, true)) {
+                releasePermitOnce()
+            }
+            throw FileNotFoundException("Interrupted fetching remote art")
+        } catch (e: ExecutionException) {
+            when (val cause = e.cause) {
+                is FileNotFoundException -> throw cause
+                is SecurityException -> throw cause
+                else -> throw FileNotFoundException("Failed to fetch remote art: ${cause?.message}")
+            }
         }
     }
 
@@ -440,7 +492,9 @@ class MediaItemContentProvider : ContentProvider() {
         private const val MIME_IMAGE_ANY = "image/*"
         private const val CONNECT_TIMEOUT_MS = 4_000
         private const val READ_TIMEOUT_MS = 5_000
-        private const val MAX_CACHE_ITEM_BYTES = 5 * 1024 * 1024
+        private const val MAX_CONCURRENT_REMOTE_FETCHES = 4
+        private const val PERMIT_ACQUIRE_TIMEOUT_MS = 1_500L
+        private const val REMOTE_FETCH_TIMEOUT_MS = 8_000L
         private const val MAX_DISK_CACHE_FILES = 150
         private const val MAX_DISK_CACHE_BYTES = 32L * 1024L * 1024L
         private const val MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024
@@ -453,6 +507,23 @@ class MediaItemContentProvider : ContentProvider() {
         private const val PREFS_NAME = "kikite_media_art_prefs"
         private const val KEY_ALLOWED_ORIGINS = "allowed_origins"
 
+        private val remoteFetchPermits = Semaphore(MAX_CONCURRENT_REMOTE_FETCHES, true)
+        private val remoteFetchExecutor: ExecutorService = ThreadPoolExecutor(
+            MAX_CONCURRENT_REMOTE_FETCHES,
+            MAX_CONCURRENT_REMOTE_FETCHES,
+            30L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue<Runnable>(32),
+            { r ->
+                Thread(r, "KikiteRemoteArtIO").apply {
+                    isDaemon = true
+                }
+            },
+            ThreadPoolExecutor.AbortPolicy(),
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
+
         private val ALLOWED_ART_EXTENSIONS = setOf(
             "jpg",
             "jpeg",
@@ -463,7 +534,10 @@ class MediaItemContentProvider : ContentProvider() {
             "img",
         )
 
-        private val allowedOrigins: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private val originsLock = Any()
+
+        @Volatile
+        private var allowedOrigins: Set<String> = emptySet()
         private val hydratedFromPrefs = AtomicBoolean(false)
 
         private fun hydrateAllowedOrigins(appContext: Context?) {
@@ -472,8 +546,16 @@ class MediaItemContentProvider : ContentProvider() {
             try {
                 val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val stored = prefs.getStringSet(KEY_ALLOWED_ORIGINS, null) ?: return
+                val hydrated = LinkedHashSet<String>()
                 for (raw in stored) {
-                    normalizeOrigin(raw)?.let { allowedOrigins.add(it) }
+                    normalizeOrigin(raw)?.let { hydrated.add(it) }
+                }
+                if (hydrated.isNotEmpty()) {
+                    synchronized(originsLock) {
+                        val merged = LinkedHashSet<String>(allowedOrigins)
+                        merged.addAll(hydrated)
+                        allowedOrigins = Collections.unmodifiableSet(merged)
+                    }
                 }
             } catch (_: Throwable) {
                 hydratedFromPrefs.set(false)
@@ -491,8 +573,9 @@ class MediaItemContentProvider : ContentProvider() {
             for (raw in origins) {
                 normalizeOrigin(raw)?.let { normalized.add(it) }
             }
-            allowedOrigins.clear()
-            allowedOrigins.addAll(normalized)
+            synchronized(originsLock) {
+                allowedOrigins = Collections.unmodifiableSet(normalized)
+            }
             hydratedFromPrefs.set(true)
             try {
                 val appCtx = context.applicationContext ?: context
@@ -506,7 +589,16 @@ class MediaItemContentProvider : ContentProvider() {
         }
 
         fun registerAllowedOrigin(origin: String) {
-            normalizeOrigin(origin)?.let { allowedOrigins.add(it) }
+            normalizeOrigin(origin)?.let { norm ->
+                synchronized(originsLock) {
+                    if (!allowedOrigins.contains(norm)) {
+                        val updated = LinkedHashSet<String>(allowedOrigins.size + 1)
+                        updated.addAll(allowedOrigins)
+                        updated.add(norm)
+                        allowedOrigins = Collections.unmodifiableSet(updated)
+                    }
+                }
+            }
         }
 
         private fun normalizeOrigin(raw: String): String? {

@@ -261,11 +261,13 @@ class _ThickPillVolumeTrack extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTapDown: (d) => onDragStart(valFromDy(d.localPosition.dy)),
             onTapUp: (_) => onDragEnd(),
+            onTapCancel: onDragEnd,
             onVerticalDragStart: (d) =>
                 onDragStart(valFromDy(d.localPosition.dy)),
             onVerticalDragUpdate: (d) =>
                 onDragUpdate(valFromDy(d.localPosition.dy)),
             onVerticalDragEnd: (_) => onDragEnd(),
+            onVerticalDragCancel: onDragEnd,
             child: Center(
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 140),
@@ -296,11 +298,13 @@ class _ThickPillVolumeTrack extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => onDragStart(valFromDx(d.localPosition.dx)),
           onTapUp: (_) => onDragEnd(),
+          onTapCancel: onDragEnd,
           onHorizontalDragStart: (d) =>
               onDragStart(valFromDx(d.localPosition.dx)),
           onHorizontalDragUpdate: (d) =>
               onDragUpdate(valFromDx(d.localPosition.dx)),
           onHorizontalDragEnd: (_) => onDragEnd(),
+          onHorizontalDragCancel: onDragEnd,
           child: SizedBox(
             height: 22,
             width: double.infinity,

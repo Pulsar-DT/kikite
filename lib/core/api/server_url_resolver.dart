@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import 'server_http_client.dart';
@@ -40,7 +42,16 @@ class ServerUrlResolver {
     this.probeTimeout = const Duration(milliseconds: 1500),
     this.cacheTtl = const Duration(seconds: 60),
     DateTime Function()? now,
-  }) : _probe = probe ?? _defaultProbe,
+    @visibleForTesting
+    http.Client Function(ServerConfig? server)? httpClientFactory,
+  }) : _probe =
+           probe ??
+           ((uri, timeout, {server}) => _defaultProbe(
+             uri,
+             timeout,
+             server: server,
+             clientFactory: httpClientFactory,
+           )),
        _now = now ?? DateTime.now;
 
   final ServerUrlProbe _probe;
@@ -50,6 +61,8 @@ class ServerUrlResolver {
 
   final Map<String, _ResolvedUrlCacheEntry> _cache = {};
   final Map<String, Future<String>> _inFlight = {};
+  final Map<String, int> _serverEpoch = {};
+  int _globalEpoch = 0;
 
   /// Resolves the active base URL for [server]: returns normalized
   /// [ServerConfig.localUrl] when configured and reachable within
@@ -113,6 +126,8 @@ class ServerUrlResolver {
     required String localUrl,
     required String wanUrl,
   }) async {
+    final startGlobalEpoch = _globalEpoch;
+    final startServerEpoch = _serverEpoch[server.id] ?? 0;
     final uri = Uri.tryParse(localUrl);
     var reachable = false;
     if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
@@ -126,13 +141,16 @@ class ServerUrlResolver {
       }
     }
     final chosen = reachable ? localUrl : wanUrl;
-    _cache[server.id] = _ResolvedUrlCacheEntry(
-      localUrl: localUrl,
-      wanUrl: wanUrl,
-      resolvedUrl: chosen,
-      usingLocal: reachable,
-      resolvedAt: _now(),
-    );
+    if (_globalEpoch == startGlobalEpoch &&
+        (_serverEpoch[server.id] ?? 0) == startServerEpoch) {
+      _cache[server.id] = _ResolvedUrlCacheEntry(
+        localUrl: localUrl,
+        wanUrl: wanUrl,
+        resolvedUrl: chosen,
+        usingLocal: reachable,
+        resolvedAt: _now(),
+      );
+    }
     return chosen;
   }
 
@@ -154,12 +172,14 @@ class ServerUrlResolver {
 
   /// Clears cached URL resolution for [serverId].
   void invalidate(String serverId) {
+    _serverEpoch[serverId] = (_serverEpoch[serverId] ?? 0) + 1;
     _cache.remove(serverId);
     _inFlight.remove(serverId);
   }
 
   /// Clears all cached LAN/WAN decisions (e.g. on Wi-Fi/cellular change).
   void invalidateAll() {
+    _globalEpoch++;
     _cache.clear();
     _inFlight.clear();
   }
@@ -168,21 +188,37 @@ class ServerUrlResolver {
     Uri baseUri,
     Duration timeout, {
     ServerConfig? server,
+    http.Client Function(ServerConfig? server)? clientFactory,
   }) async {
-    final probeUri = server != null
-        ? baseUri.replace(
-            path: '${baseUri.path}/rest/ping.view',
-            queryParameters: buildAuthParams(server),
-          )
-        : baseUri.replace(path: '${baseUri.path}/rest/ping.view');
-    final client = server != null
-        ? createServerHttpClient(server)
-        : http.Client();
+    // Probe without credentials or customHeaders so we never leak secrets to an
+    // unverified LAN host or captive portal. Any real Subsonic/OpenSubsonic
+    // server responds to unauthenticated ping.view?f=json with HTTP 200 and a
+    // JSON `subsonic-response` envelope (typically status: failed, code 10/40).
+    final probeUri = baseUri.replace(
+      path: '${baseUri.path}/rest/ping.view',
+      queryParameters: const <String, String>{
+        'v': subsonicApiVersion,
+        'c': 'kikite',
+        'f': 'json',
+      },
+    );
+    final sanitizedServer = server?.copyWith(customHeaders: const {});
+    final client = clientFactory != null
+        ? clientFactory(sanitizedServer)
+        : (sanitizedServer != null
+              ? createServerHttpClient(sanitizedServer)
+              : http.Client());
     try {
-      final resp = await client.get(probeUri).timeout(timeout);
-      // Any HTTP response < 500 (including 200 or 401/403 from an active proxy)
-      // proves the LAN host is reachable on the local network.
-      return resp.statusCode > 0 && resp.statusCode < 500;
+      final req = http.Request('GET', probeUri)..followRedirects = false;
+      final streamed = await client.send(req).timeout(timeout);
+      if (streamed.statusCode != 200) {
+        await streamed.stream.drain<void>().catchError((_) {});
+        return false;
+      }
+      final bodyBytes = await streamed.stream.toBytes().timeout(timeout);
+      final decoded = jsonDecode(utf8.decode(bodyBytes));
+      return decoded is Map<String, dynamic> &&
+          decoded['subsonic-response'] is Map<String, dynamic>;
     } catch (_) {
       return false;
     } finally {

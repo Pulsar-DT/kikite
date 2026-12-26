@@ -314,7 +314,10 @@ Future<SmartPlaylist?> showSmartPlaylistDialog(
   try {
     final saved = await client.saveSmartPlaylist(draft);
     if (context.mounted) {
-      invalidatePlaylistCaches(ref, playlistId: saved.id);
+      final cachePlaylistId = saved.id.startsWith('smart:')
+          ? saved.id
+          : 'smart:${saved.id}';
+      invalidatePlaylistCaches(ref, playlistId: cachePlaylistId);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -1169,7 +1172,7 @@ class _SmartPlaylistDialogState extends ConsumerState<_SmartPlaylistDialog> {
             final currentId = row.controller.text.trim();
             final matched = regularPlaylists.any((p) => p.id == currentId);
             final selectedId = matched ? currentId : regularPlaylists.first.id;
-            if (!matched && row.controller.text.isEmpty) {
+            if (!matched) {
               row.controller.text = selectedId;
             }
             valueWidget = SizedBox(

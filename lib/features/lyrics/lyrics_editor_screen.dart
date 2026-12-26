@@ -60,6 +60,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   final TextEditingController _inlineLineCtrl = TextEditingController();
   final FocusNode _editorFocus = FocusNode(debugLabel: 'lyricsEditorFocus');
   final FocusNode _inlineLineFocus = FocusNode(debugLabel: 'inlineLineFocus');
+  final Object _inlineEditTapGroup = Object();
   final ScrollController _listScrollCtrl = ScrollController();
 
   late final Ticker _clockTicker;
@@ -81,8 +82,11 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   int _activeLineIndex = 0;
   int _activeWordIndex = 0;
   int? _editingLineId;
+  int _loadEpoch = 0;
+  int _editRevision = 0;
 
   bool _loading = true;
+  bool _importing = false;
   bool _saving = false;
   bool _refetching = false;
   bool _loadingTrack = false;
@@ -105,6 +109,37 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   }
 
   @override
+  void didUpdateWidget(covariant LyricsEditorScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.trackId != widget.trackId) {
+      _loadEpoch++;
+      if (_clockTicker.isActive) _clockTicker.stop();
+      _liveClockMs = 0;
+      _trackMeta = null;
+      _rawLyrics = null;
+      _doc = const LrcDocument();
+      _localAudioPath = null;
+      _localSidecarPath = null;
+      _initialLrc = '';
+      _initialLyricsfile = '';
+      _editingLineId = null;
+      _activeLineIndex = 0;
+      _activeWordIndex = 0;
+      _editRevision = 0;
+      _dirty = false;
+      _importing = false;
+      _saving = false;
+      _refetching = false;
+      _loadingTrack = false;
+      _isDraggingFile = false;
+      _draggingSliderMs = null;
+      _errorBuilder = null;
+      _rowKeys.clear();
+      unawaited(_loadRawLyrics());
+    }
+  }
+
+  @override
   void dispose() {
     _clockTicker.dispose();
     _rawCtrl.removeListener(_onRawTextChanged);
@@ -119,6 +154,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
 
   void _onRawTextChanged() {
     if (_mode == LyricsEditorMode.raw && !_loading) {
+      _editRevision++;
       if (!_dirty) {
         setState(() => _dirty = true);
       }
@@ -182,13 +218,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     }
   }
 
-  Future<void> _fetchTrackMetaInBackground() async {
+  Future<void> _fetchTrackMetaInBackground(int loadEpoch, String trackId) async {
     if (_trackMeta != null) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) return;
     try {
-      final song = await client.getSong(widget.trackId);
-      if (!mounted) return;
+      final song = await client.getSong(trackId);
+      if (!mounted || loadEpoch != _loadEpoch) return;
       _trackMeta = song;
     } catch (_) {
       // Best-effort metadata for export tags.
@@ -196,6 +232,8 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   }
 
   Future<void> _loadRawLyrics() async {
+    final loadEpoch = ++_loadEpoch;
+    final trackId = widget.trackId;
     _seedTrackMetaFromPlayback();
     final srv = ref.read(activeServerProvider);
     final isLocal = srv?.isLocal == true;
@@ -203,12 +241,22 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     if (!isLocal && client == null) {
       setState(() {
         _loading = false;
+        _importing = false;
+        _saving = false;
+        _refetching = false;
+        _loadingTrack = false;
         _errorBuilder = (l10n) => l10n.plrNoActiveServerConnected;
       });
       return;
     }
     setState(() {
       _loading = true;
+      _importing = false;
+      _saving = false;
+      _refetching = false;
+      _loadingTrack = false;
+      _isDraggingFile = false;
+      _draggingSliderMs = null;
       _errorBuilder = null;
       _isLocalMode = isLocal;
       _localAudioPath = null;
@@ -225,10 +273,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       }
       try {
         final db = ref.read(appDatabaseProvider);
-        var localTrack = await db.getLocalTrack(widget.trackId);
+        var localTrack = await db.getLocalTrack(trackId);
+        if (!mounted || loadEpoch != _loadEpoch) return;
         localTrack ??=
-            ref.read(localLibraryIndexProvider).tracksById[widget.trackId];
-        if (!mounted) return;
+            ref.read(localLibraryIndexProvider).tracksById[trackId];
         if (localTrack == null) {
           setState(() {
             _loading = false;
@@ -242,13 +290,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           localTrack.filePath,
           embeddedLyrics: localTrack.embeddedLyrics,
         );
-        if (!mounted) return;
+        if (!mounted || loadEpoch != _loadEpoch) return;
         _localAudioPath = localTrack.filePath;
         _localSidecarPath = localRaw.sidecarPath.isNotEmpty
             ? localRaw.sidecarPath
             : null;
         final raw = OnzokuRawLyrics(
-          trackId: widget.trackId,
+          trackId: trackId,
           title: trackMeta.title,
           artist: trackMeta.artist,
           source: localRaw.source,
@@ -262,7 +310,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         );
         _applyLoadedPayload(raw, chooseInitialMode: true);
       } catch (e) {
-        if (!mounted) return;
+        if (!mounted || loadEpoch != _loadEpoch) return;
         setState(() {
           _loading = false;
           _errorBuilder = (l10n) => l10n.plrCouldNotLoadLocalLyrics('$e');
@@ -271,13 +319,13 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       return;
     }
 
-    unawaited(_fetchTrackMetaInBackground());
+    unawaited(_fetchTrackMetaInBackground(loadEpoch, trackId));
     try {
-      final raw = await client!.getOnzokuRawLyrics(widget.trackId);
-      if (!mounted) return;
+      final raw = await client!.getOnzokuRawLyrics(trackId);
+      if (!mounted || loadEpoch != _loadEpoch) return;
       _applyLoadedPayload(raw, chooseInitialMode: true);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || loadEpoch != _loadEpoch) return;
       setState(() {
         _loading = false;
         _errorBuilder = (l10n) => l10n.plrCouldNotLoadRawLyrics('$e');
@@ -391,6 +439,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     target = target.shiftAllTimestamps(deltaMs);
     setState(() {
       _doc = target;
+      _editRevision++;
       _dirty = true;
       if (_mode == LyricsEditorMode.raw) {
         _rawCtrl.text = serializeLrcDocument(target);
@@ -426,6 +475,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     setState(() {
       _doc = nextDoc;
       _rawCtrl.text = stripped;
+      _editRevision++;
       _dirty = true;
       _clampSelection();
     });
@@ -444,6 +494,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     setState(() {
       _doc = _doc.copyWith(lines: lines);
       _activeLineIndex = nextIdx;
+      _editRevision++;
       _dirty = true;
     });
     _scrollRowIntoView(nextIdx);
@@ -512,6 +563,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       _doc = _doc.copyWith(lines: lines);
       _activeLineIndex = nextLine;
       _activeWordIndex = nextWord;
+      _editRevision++;
       _dirty = true;
     });
     if (nextLine != lineIdx) {
@@ -528,6 +580,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     lines[index] = line.copyWith(timeMs: nextTime);
     setState(() {
       _doc = _doc.copyWith(lines: lines);
+      _editRevision++;
       _dirty = true;
     });
   }
@@ -554,6 +607,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     );
     setState(() {
       _doc = _doc.copyWith(lines: lines);
+      _editRevision++;
       _dirty = true;
     });
   }
@@ -572,6 +626,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     lines[_activeLineIndex] = line.copyWith(words: words);
     setState(() {
       _doc = _doc.copyWith(lines: lines);
+      _editRevision++;
       _dirty = true;
     });
   }
@@ -582,6 +637,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     lines[index] = lines[index].copyWith(clearTime: true);
     setState(() {
       _doc = _doc.copyWith(lines: lines);
+      _editRevision++;
       _dirty = true;
     });
   }
@@ -597,6 +653,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       _activeLineIndex = insertAt;
       _editingLineId = newLine.id;
       _inlineLineCtrl.text = '';
+      _editRevision++;
       _dirty = true;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -611,6 +668,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     setState(() {
       _doc = _doc.copyWith(lines: lines);
       _clampSelection();
+      _editRevision++;
       _dirty = true;
     });
   }
@@ -686,6 +744,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           words: nextWords,
         );
         _doc = _doc.copyWith(lines: lines);
+        _editRevision++;
         _dirty = true;
       }
     }
@@ -693,40 +752,23 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   }
 
   Future<void> _editTimestampDialog(int index) async {
+    if (index < 0 || index >= _doc.lines.length) return;
+    final epoch = _loadEpoch;
     final line = _doc.lines[index];
-    final ctrl = TextEditingController(
-      text: line.timeMs != null ? formatShortTimestamp(line.timeMs!) : '',
-    );
+    final lineId = line.id;
     final res = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(ctx.l10n.plrEditTimestamp),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: 'mm:ss.xx',
-            hintText: ctx.l10n.plrTimestampHintClear,
-          ),
-          onSubmitted: (v) => Navigator.of(ctx).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(ctx.l10n.commonCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
-            child: Text(ctx.l10n.commonApply),
-          ),
-        ],
+      builder: (_) => _EditTimestampDialog(
+        initialValue:
+            line.timeMs != null ? formatShortTimestamp(line.timeMs!) : '',
       ),
     );
-    ctrl.dispose();
-    if (res == null || !mounted) return;
+    if (res == null || !mounted || epoch != _loadEpoch) return;
+    final resolvedIndex = _doc.lines.indexWhere((l) => l.id == lineId);
+    if (resolvedIndex < 0) return;
     final trimmed = res.trim();
     if (trimmed.isEmpty) {
-      _clearLineTimestamp(index);
+      _clearLineTimestamp(resolvedIndex);
       return;
     }
     final ms = parseLrcTimestamp(trimmed);
@@ -735,9 +777,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       return;
     }
     final lines = [..._doc.lines];
-    lines[index] = line.copyWith(timeMs: ms);
+    lines[resolvedIndex] = lines[resolvedIndex].copyWith(timeMs: ms);
     setState(() {
       _doc = _doc.copyWith(lines: lines);
+      _editRevision++;
       _dirty = true;
     });
   }
@@ -757,6 +800,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
   }
 
   Future<void> _seekToMs(int ms, {bool startPlaying = false}) async {
+    final epoch = _loadEpoch;
     final sessionState = ref.read(sharedSessionProvider);
     if (!sessionState.canControlPlayback) {
       _showSnack(context.l10n.plrPlaybackControlsListenOnly);
@@ -765,12 +809,12 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final pb = ref.read(playbackProvider);
     if (pb.currentTrack?.id != widget.trackId) {
       final started = await _playThisTrack();
-      if (!started || !mounted) return;
+      if (!started || !mounted || epoch != _loadEpoch) return;
     }
     final ctrl = ref.read(playbackControllerProvider);
     final clamped = ms < 0 ? 0 : ms;
     await ctrl.seek(Duration(milliseconds: clamped));
-    if (!mounted) return;
+    if (!mounted || epoch != _loadEpoch) return;
     _lastSyncUs = _clockSw.elapsedMicroseconds;
     _lastSyncPos = Duration(milliseconds: clamped);
     setState(() => _liveClockMs = clamped);
@@ -790,6 +834,8 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
 
   Future<bool> _playThisTrack() async {
     if (_loadingTrack) return false;
+    final epoch = _loadEpoch;
+    final trackId = widget.trackId;
     final pb = ref.read(playbackProvider);
     final sessionState = ref.read(sharedSessionProvider);
     final ctrl = ref.read(playbackControllerProvider);
@@ -797,15 +843,27 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     // If this track is already in the active queue, jump to it instead of
     // wiping the whole queue (especially important during shared sessions).
     final existingIdx = pb.queue.items.indexWhere(
-      (item) => item.track.id == widget.trackId,
+      (item) => item.track.id == trackId,
     );
     if (existingIdx >= 0) {
       if (!sessionState.canControlPlayback) {
         _showSnack(context.l10n.plrPlaybackControlsListenOnly);
         return false;
       }
-      await ctrl.jumpToQueueIndex(existingIdx);
-      return true;
+      setState(() => _loadingTrack = true);
+      try {
+        await ctrl.jumpToQueueIndex(existingIdx);
+        return mounted && epoch == _loadEpoch;
+      } catch (e) {
+        if (mounted && epoch == _loadEpoch) {
+          _showSnack(context.l10n.plrCouldNotStartTrack('$e'));
+        }
+        return false;
+      } finally {
+        if (mounted && epoch == _loadEpoch) {
+          setState(() => _loadingTrack = false);
+        }
+      }
     }
 
     if (!sessionState.canEditQueue) {
@@ -813,61 +871,68 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       return false;
     }
 
-    if (sessionState.isMultiDevice || sessionState.isRemoteControlling) {
-      final choice = await showDialog<String>(
-        context: context,
-        builder: (ctx) {
-          final l10n = ctx.l10n;
-          return AlertDialog(
-            title: Text(l10n.plrActiveListeningSession),
-            content: Text(
-              sessionState.isRemoteControlling
-                  ? l10n.plrSessionReplaceRemotePrompt(
-                      sessionState.primaryRemoteOutputDevice?.name ??
-                          l10n.plrTheRemoteDevice,
-                    )
-                  : l10n.plrSessionReplaceGroupPrompt(
-                      sessionState.session?.totalListenerCount ?? 2,
-                    ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop('cancel'),
-                child: Text(l10n.commonCancel),
-              ),
-              OutlinedButton(
-                onPressed: () => Navigator.of(ctx).pop('leave'),
-                child: Text(l10n.plrLeaveAndPlaySolo),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop('replace'),
-                child: Text(l10n.plrReplaceSessionQueue),
-              ),
-            ],
-          );
-        },
-      );
-      if (!mounted || choice == null || choice == 'cancel') return false;
-      if (choice == 'leave') {
-        await ref.read(sharedSessionControllerProvider).leaveSession();
-        if (!mounted) return false;
-      }
-    }
-
-    final client = ref.read(subsonicClientProvider);
-    if (client == null) return false;
     setState(() => _loadingTrack = true);
     try {
-      final track = _trackMeta ?? await client.getSong(widget.trackId);
+      if (sessionState.isMultiDevice || sessionState.isRemoteControlling) {
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (ctx) {
+            final l10n = ctx.l10n;
+            return AlertDialog(
+              title: Text(l10n.plrActiveListeningSession),
+              content: Text(
+                sessionState.isRemoteControlling
+                    ? l10n.plrSessionReplaceRemotePrompt(
+                        sessionState.primaryRemoteOutputDevice?.name ??
+                            l10n.plrTheRemoteDevice,
+                      )
+                    : l10n.plrSessionReplaceGroupPrompt(
+                        sessionState.session?.totalListenerCount ?? 2,
+                      ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop('cancel'),
+                  child: Text(l10n.commonCancel),
+                ),
+                OutlinedButton(
+                  onPressed: () => Navigator.of(ctx).pop('leave'),
+                  child: Text(l10n.plrLeaveAndPlaySolo),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop('replace'),
+                  child: Text(l10n.plrReplaceSessionQueue),
+                ),
+              ],
+            );
+          },
+        );
+        if (!mounted ||
+            epoch != _loadEpoch ||
+            choice == null ||
+            choice == 'cancel') {
+          return false;
+        }
+        if (choice == 'leave') {
+          await ref.read(sharedSessionControllerProvider).leaveSession();
+          if (!mounted || epoch != _loadEpoch) return false;
+        }
+      }
+
+      final client = ref.read(subsonicClientProvider);
+      if (_trackMeta == null && client == null) return false;
+      final track = _trackMeta ?? await client!.getSong(trackId);
+      if (!mounted || epoch != _loadEpoch) return false;
       _trackMeta = track;
-      if (!mounted) return false;
       await ctrl.playTrack(track);
-      return true;
+      return mounted && epoch == _loadEpoch;
     } catch (e) {
-      if (mounted) _showSnack(context.l10n.plrCouldNotStartTrack('$e'));
+      if (mounted && epoch == _loadEpoch) {
+        _showSnack(context.l10n.plrCouldNotStartTrack('$e'));
+      }
       return false;
     } finally {
-      if (mounted) setState(() => _loadingTrack = false);
+      if (mounted && epoch == _loadEpoch) setState(() => _loadingTrack = false);
     }
   }
 
@@ -878,27 +943,41 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           defaultTargetPlatform == TargetPlatform.windows);
 
   Future<void> _pickAndImportFile() async {
+    if (_importing || _saving || _refetching) return;
+    final epoch = _loadEpoch;
+    setState(() => _importing = true);
     try {
       final group = XTypeGroup(
         label: context.l10n.plrLyricsFiles,
         extensions: supportedLyricsImportExtensions,
       );
       final file = await openFile(acceptedTypeGroups: [group]);
-      if (file == null || !mounted) return;
+      if (file == null ||
+          !mounted ||
+          epoch != _loadEpoch ||
+          _saving ||
+          _refetching) {
+        return;
+      }
       final bytes = await file.readAsBytes();
-      if (!mounted) return;
+      if (!mounted || epoch != _loadEpoch || _saving || _refetching) return;
       if (bytes.length > _maxImportFileBytes) {
         _showSnack(context.l10n.plrImportFileTooLarge);
         return;
       }
       _applyImportedBytes(bytes, fileName: file.name);
     } catch (e) {
-      if (mounted) _showSnack(context.l10n.plrImportFailed('$e'));
+      if (mounted && epoch == _loadEpoch) {
+        _showSnack(context.l10n.plrImportFailed('$e'));
+      }
+    } finally {
+      if (mounted && epoch == _loadEpoch) setState(() => _importing = false);
     }
   }
 
   Future<void> _handleDroppedFiles(List<XFile> files) async {
-    if (files.isEmpty) return;
+    if (_importing || _saving || _refetching || files.isEmpty) return;
+    final epoch = _loadEpoch;
     XFile? selected;
     for (final f in files) {
       if (isSupportedLyricsFileName(f.name)) {
@@ -907,16 +986,21 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       }
     }
     selected ??= files.first;
+    setState(() => _importing = true);
     try {
       final bytes = await selected.readAsBytes();
-      if (!mounted) return;
+      if (!mounted || epoch != _loadEpoch || _saving || _refetching) return;
       if (bytes.length > _maxImportFileBytes) {
         _showSnack(context.l10n.plrDroppedFileTooLarge);
         return;
       }
       _applyImportedBytes(bytes, fileName: selected.name);
     } catch (e) {
-      if (mounted) _showSnack(context.l10n.plrCouldNotReadDroppedFile('$e'));
+      if (mounted && epoch == _loadEpoch) {
+        _showSnack(context.l10n.plrCouldNotReadDroppedFile('$e'));
+      }
+    } finally {
+      if (mounted && epoch == _loadEpoch) setState(() => _importing = false);
     }
   }
 
@@ -943,6 +1027,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     _activeLineIndex = 0;
     _activeWordIndex = 0;
     _editingLineId = null;
+    _editRevision++;
     setState(() {
       _mode = nextMode;
       _dirty = true;
@@ -1125,13 +1210,32 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     }
   }
 
+  void _applySavedPayload(OnzokuRawLyrics saved, {required int saveRev}) {
+    if (_editRevision == saveRev) {
+      _applyLoadedPayload(saved);
+    } else {
+      setState(() {
+        _rawLyrics = saved;
+        _initialLrc = saved.lrc;
+        _initialLyricsfile = saved.lyricsfile;
+        _dirty = true;
+      });
+    }
+  }
+
   Future<void> _save() async {
-    if (_saving || !(_rawLyrics?.writable ?? false)) return;
+    if (_importing ||
+        _saving ||
+        _refetching ||
+        !(_rawLyrics?.writable ?? false)) {
+      return;
+    }
     final srv = ref.read(activeServerProvider);
     final isLocal = srv?.isLocal == true || _isLocalMode;
     final client = ref.read(subsonicClientProvider);
     if (!isLocal && client == null) return;
     _commitInlineEdit();
+    final saveRev = _editRevision;
 
     final LrcDocument docToSave;
     final String lrcPayload;
@@ -1151,7 +1255,10 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         ? serializeLyricsfileYaml(docToSave)
         : '';
 
+    final trackId = widget.trackId;
+    final epoch = _loadEpoch;
     final cache = ref.read(serverCacheProvider);
+    final dm = ref.read(downloadManagerProvider);
     setState(() => _saving = true);
     try {
       if (isLocal) {
@@ -1164,13 +1271,14 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           lrc: lrcPayload,
           lyricsfileYaml: lyricsfilePayload,
         );
-        _localSidecarPath = savedLrcPath;
         final serverId = srv?.id ?? ServerConfig.localServerId;
-        cache.invalidatePrefix(serverId, 'lyrics::${widget.trackId}::');
+        cache.invalidatePrefix(serverId, 'lyrics::$trackId::');
         if (!mounted) return;
-        ref.invalidate(trackLyricsProvider(widget.trackId));
+        ref.invalidate(trackLyricsProvider(trackId));
+        if (epoch != _loadEpoch) return;
+        _localSidecarPath = savedLrcPath;
         final saved = OnzokuRawLyrics(
-          trackId: widget.trackId,
+          trackId: trackId,
           title: _rawLyrics?.title ?? _trackMeta?.title ?? '',
           artist: _rawLyrics?.artist ?? _trackMeta?.artist ?? '',
           source: lyricsfilePayload.isNotEmpty ? 'sidecar-yaml' : 'sidecar-lrc',
@@ -1180,68 +1288,73 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           hasWordSync: lyricsfilePayload.isNotEmpty,
           writable: true,
         );
-        _applyLoadedPayload(saved);
+        _applySavedPayload(saved, saveRev: saveRev);
         _showSnack(
           context.l10n.plrSavedLyricsToFile(p.basename(savedLrcPath)),
         );
         return;
       }
 
-      final dm = ref.read(downloadManagerProvider);
       final saved = await client!.saveOnzokuLyrics(
-        trackId: widget.trackId,
+        trackId: trackId,
         lrc: lrcPayload,
         lyricsfile: lyricsfilePayload,
       );
       if (srv != null) {
-        cache.invalidatePrefix(srv.id, 'lyrics::${widget.trackId}::');
+        cache.invalidatePrefix(srv.id, 'lyrics::$trackId::');
       }
-      await dm.clearCachedLyrics(widget.trackId);
+      await dm.clearCachedLyrics(trackId);
       if (!mounted) return;
-      ref.invalidate(trackLyricsProvider(widget.trackId));
-      _applyLoadedPayload(saved);
+      ref.invalidate(trackLyricsProvider(trackId));
+      if (epoch != _loadEpoch) return;
+      _applySavedPayload(saved, saveRev: saveRev);
       _showSnack(
         lyricsfilePayload.isNotEmpty
             ? context.l10n.plrSavedWordSyncedLyrics
             : context.l10n.plrSavedLyrics,
       );
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _loadEpoch) return;
       setState(() => _saving = false);
       _showSnack(context.l10n.plrSaveFailed('$e'));
     } finally {
-      if (mounted && _saving) setState(() => _saving = false);
+      if (mounted && _saving && epoch == _loadEpoch) {
+        setState(() => _saving = false);
+      }
     }
   }
 
   Future<void> _refetch() async {
-    if (_refetching) return;
+    if (_importing || _saving || _refetching) return;
     final client = ref.read(subsonicClientProvider);
     final srv = ref.read(activeServerProvider);
     if (client == null || srv?.isOnzoku != true) return;
+    final trackId = widget.trackId;
+    final epoch = _loadEpoch;
     final cache = ref.read(serverCacheProvider);
     final dm = ref.read(downloadManagerProvider);
     setState(() => _refetching = true);
     try {
-      final refreshed = await client.refetchOnzokuLyrics(widget.trackId);
+      final refreshed = await client.refetchOnzokuLyrics(trackId);
       if (srv != null) {
-        cache.invalidatePrefix(srv.id, 'lyrics::${widget.trackId}::');
+        cache.invalidatePrefix(srv.id, 'lyrics::$trackId::');
       }
-      await dm.clearCachedLyrics(widget.trackId);
+      await dm.clearCachedLyrics(trackId);
       if (!mounted) return;
-      ref.invalidate(trackLyricsProvider(widget.trackId));
+      ref.invalidate(trackLyricsProvider(trackId));
+      if (epoch != _loadEpoch) return;
       _applyLoadedPayload(refreshed, chooseInitialMode: true);
       _showSnack(context.l10n.plrRefetchedLyricsFromProviders);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _loadEpoch) return;
       _showSnack(context.l10n.plrRefetchFailed('$e'));
     } finally {
-      if (mounted) setState(() => _refetching = false);
+      if (mounted && epoch == _loadEpoch) setState(() => _refetching = false);
     }
   }
 
   void _revert() {
-    if (_rawLyrics == null) return;
+    if (_importing || _saving || _refetching || _rawLyrics == null) return;
     _commitInlineEdit();
     _applyLoadedPayload(
       _rawLyrics!.copyWith(lrc: _initialLrc, lyricsfile: _initialLyricsfile),
@@ -1414,6 +1527,15 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
         : (isThisTrack ? pb.currentTrack!.artist : '');
 
     final isCompact = MediaQuery.sizeOf(context).width < 720;
+    final dropEnabled =
+        !_loading &&
+        _errorBuilder == null &&
+        !_importing &&
+        !_saving &&
+        !_refetching;
+    if (!dropEnabled && _isDraggingFile) {
+      _isDraggingFile = false;
+    }
 
     final editorBody = Focus(
       focusNode: _editorFocus,
@@ -1468,7 +1590,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                     ),
                   ],
                 ),
-                if (_isDraggingFile) _buildDropOverlay(c),
+                if (_isDraggingFile && dropEnabled) _buildDropOverlay(c),
               ],
             ),
     );
@@ -1558,7 +1680,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
           ],
         ),
         actions: [
-          if (!_loading) ...[
+          if (!_loading && _errorBuilder == null) ...[
             if (sessionState.supported || sessionState.isInSession)
               IconButton(
                 tooltip: sessionState.isRemoteControlling &&
@@ -1577,12 +1699,16 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             if (isCompact)
               IconButton(
                 tooltip: l10n.plrImportLyricsFile,
-                onPressed: _saving ? null : () => unawaited(_pickAndImportFile()),
+                onPressed: (_importing || _saving || _refetching)
+                    ? null
+                    : () => unawaited(_pickAndImportFile()),
                 icon: const Icon(LucideIcons.upload, size: 16),
               )
             else
               OutlinedButton.icon(
-                onPressed: _saving ? null : () => unawaited(_pickAndImportFile()),
+                onPressed: (_importing || _saving || _refetching)
+                    ? null
+                    : () => unawaited(_pickAndImportFile()),
                 icon: const Icon(LucideIcons.upload, size: 14),
                 label: Text(l10n.playlistImport),
               ),
@@ -1731,12 +1857,16 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
               if (isCompact)
                 IconButton(
                   tooltip: l10n.plrRefetchLyrics,
-                  onPressed: _refetching ? null : () => unawaited(_refetch()),
+                  onPressed: (_importing || _saving || _refetching)
+                      ? null
+                      : () => unawaited(_refetch()),
                   icon: const Icon(LucideIcons.refreshCw, size: 16),
                 )
               else
                 OutlinedButton.icon(
-                  onPressed: _refetching ? null : () => unawaited(_refetch()),
+                  onPressed: (_importing || _saving || _refetching)
+                      ? null
+                      : () => unawaited(_refetch()),
                   icon: _refetching
                       ? const SizedBox(
                           width: 13,
@@ -1751,18 +1881,24 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
             if (isCompact)
               IconButton(
                 tooltip: l10n.plrRevertChanges,
-                onPressed: _dirty ? _revert : null,
+                onPressed: (_dirty && !_importing && !_saving && !_refetching)
+                    ? _revert
+                    : null,
                 icon: const Icon(LucideIcons.rotateCcw, size: 16),
               )
             else
               OutlinedButton.icon(
-                onPressed: _dirty ? _revert : null,
+                onPressed: (_dirty && !_importing && !_saving && !_refetching)
+                    ? _revert
+                    : null,
                 icon: const Icon(LucideIcons.rotateCcw, size: 14),
                 label: Text(l10n.plrRevertAction),
               ),
             const SizedBox(width: 6),
             FilledButton.icon(
-              onPressed: (writable && !_saving) ? () => unawaited(_save()) : null,
+              onPressed: (writable && !_importing && !_saving && !_refetching)
+                  ? () => unawaited(_save())
+                  : null,
               icon: _saving
                   ? const SizedBox(
                       width: 13,
@@ -1778,7 +1914,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
       ),
       body: _isDesktopDropSupported()
           ? DropTarget(
-              enable: !_loading && !_saving,
+              enable: dropEnabled,
               onDragEntered: (_) {
                 if (mounted && !_isDraggingFile) {
                   setState(() => _isDraggingFile = true);
@@ -1951,6 +2087,9 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
     final canControl = sessionState.canControlPlayback;
     final speedLocked = pb.isPlaybackSpeedLockedBySession;
     final durMs = isThisTrack ? pb.duration.inMilliseconds : 0;
+    if (!isThisTrack || !canControl || durMs <= 0) {
+      _draggingSliderMs = null;
+    }
     final sliderMax = durMs > 0 ? durMs.toDouble() : 1.0;
     final displayedPosMs = isThisTrack
         ? (_draggingSliderMs?.round() ?? _liveClockMs)
@@ -2503,6 +2642,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                 ? TextField(
                     controller: _inlineLineCtrl,
                     focusNode: _inlineLineFocus,
+                    groupId: _inlineEditTapGroup,
                     style: TextStyle(fontSize: 14, color: c.text),
                     decoration: const InputDecoration(
                       isDense: true,
@@ -2512,6 +2652,7 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                       ),
                       border: OutlineInputBorder(),
                     ),
+                    onChanged: (_) => _editRevision++,
                     onSubmitted: (_) {
                       setState(_commitInlineEdit);
                       _editorFocus.requestFocus();
@@ -2533,20 +2674,23 @@ class _LyricsEditorScreenState extends ConsumerState<LyricsEditorScreen>
                     ),
                   );
             final actionButtons = <Widget>[
-              IconButton(
-                tooltip: l10n.plrEditText,
-                visualDensity: VisualDensity.compact,
-                onPressed: () {
-                  if (isEditing) {
-                    setState(_commitInlineEdit);
-                  } else {
-                    _startInlineEdit(idx);
-                  }
-                },
-                icon: Icon(
-                  isEditing ? LucideIcons.check : LucideIcons.pencil,
-                  size: 14,
-                  color: c.dim,
+              TapRegion(
+                groupId: _inlineEditTapGroup,
+                child: IconButton(
+                  tooltip: l10n.plrEditText,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    if (isEditing) {
+                      setState(_commitInlineEdit);
+                    } else {
+                      _startInlineEdit(idx);
+                    }
+                  },
+                  icon: Icon(
+                    isEditing ? LucideIcons.check : LucideIcons.pencil,
+                    size: 14,
+                    color: c.dim,
+                  ),
                 ),
               ),
               IconButton(
@@ -2900,6 +3044,57 @@ class _MiniButton extends StatelessWidget {
           fontFeatures: [FontFeature.tabularFigures()],
         ),
       ),
+    );
+  }
+}
+
+class _EditTimestampDialog extends StatefulWidget {
+  const _EditTimestampDialog({required this.initialValue});
+
+  final String initialValue;
+
+  @override
+  State<_EditTimestampDialog> createState() => _EditTimestampDialogState();
+}
+
+class _EditTimestampDialogState extends State<_EditTimestampDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(context.l10n.plrEditTimestamp),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: 'mm:ss.xx',
+          hintText: context.l10n.plrTimestampHintClear,
+        ),
+        onSubmitted: (v) => Navigator.of(context).pop(v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(context.l10n.commonCancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: Text(context.l10n.commonApply),
+        ),
+      ],
     );
   }
 }

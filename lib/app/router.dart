@@ -37,6 +37,21 @@ import '../shared/desktop_window_chrome.dart';
 import 'providers.dart';
 import 'shell.dart';
 
+/// Validates an optional `server` query parameter from an invite deep link.
+/// Returns the trimmed URL only when it parses as an `http` or `https` URI
+/// with a non-empty host and empty `userInfo`; otherwise returns `null`.
+String? sanitizeInviteServerParam(String? raw) {
+  final trimmed = raw?.trim() ?? '';
+  if (trimmed.isEmpty) return null;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return null;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return null;
+  if (uri.host.isEmpty) return null;
+  if (uri.userInfo.isNotEmpty) return null;
+  return trimmed;
+}
+
 /// Resolves the initial router location from [base] when Web opens `/share/<id>`
 /// or `/session/<code>`.
 String initialLocationForUri(Uri base, {required bool isWeb}) {
@@ -453,7 +468,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           title: context.l10n.miscAcceptInvite,
           child: InviteAcceptScreen(
             token: state.pathParameters['token']!,
-            serverUrl: state.uri.queryParameters['server'],
+            serverUrl: sanitizeInviteServerParam(
+              state.uri.queryParameters['server'],
+            ),
           ),
         ),
       ),
@@ -570,12 +587,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         parentNavigatorKey: rootNavigatorKey,
         path: '/lyrics-editor/:trackId',
-        builder: (context, state) => DesktopStandaloneWindowFrame(
-          title: context.l10n.miscLyricsEditor,
-          child: LyricsEditorScreen(
-            trackId: state.pathParameters['trackId']!,
-          ),
-        ),
+        builder: (context, state) {
+          final trackId = state.pathParameters['trackId']!;
+          return DesktopStandaloneWindowFrame(
+            title: context.l10n.miscLyricsEditor,
+            child: LyricsEditorScreen(
+              key: ValueKey(trackId),
+              trackId: trackId,
+            ),
+          );
+        },
       ),
     ],
   );

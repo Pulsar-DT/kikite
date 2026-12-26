@@ -67,17 +67,23 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
 
   fileprivate let ringBuffer = VisualizerRingBuffer(capacity: 131072)
   private let dspStore = AudioDspParamsStore()
+  private let playerLock: UnsafeMutablePointer<os_unfair_lock>
   private weak var lastObservedPlayer: AVPlayer?
   private weak var lastObservedItem: AVPlayerItem?
   private var currentItemObservation: NSKeyValueObservation?
-  private var enabled = false
+  /// Main-thread visualizer state used for tap attachment and eventSink guards.
+  private var mainEnabled = false
+  /// Analysis-queue-only visualizer state read in `emitFftBands()`.
+  private var analysisEnabled = false
   private var swizzled = false
 
   private var shouldAttachTap: Bool {
-    return enabled || dspStore.isActive
+    return mainEnabled || dspStore.isActive
   }
 
   private override init() {
+    playerLock = .allocate(capacity: 1)
+    playerLock.initialize(to: os_unfair_lock())
     super.init()
     fftSetup = vDSP_create_fftsetup(Self.log2n, FFTRadix(kFFTRadix2))
     vDSP_hann_window(&hannWindow, vDSP_Length(Self.fftSize), Int32(vDSP_HANN_NORM))
@@ -91,6 +97,21 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       vDSP_destroy_fftsetup(setup)
       fftSetup = nil
     }
+    playerLock.deinitialize(count: 1)
+    playerLock.deallocate()
+  }
+
+  private func snapshotObservedPlayer() -> AVPlayer? {
+    os_unfair_lock_lock(playerLock)
+    let player = lastObservedPlayer
+    os_unfair_lock_unlock(playerLock)
+    return player
+  }
+
+  private func setObservedPlayer(_ player: AVPlayer?) {
+    os_unfair_lock_lock(playerLock)
+    lastObservedPlayer = player
+    os_unfair_lock_unlock(playerLock)
   }
 
   func register(with messenger: FlutterBinaryMessenger) {
@@ -184,12 +205,13 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   }
 
   private func attachTapToObservedItems() {
-    if let queuePlayer = lastObservedPlayer as? AVQueuePlayer {
+    let observedPlayer = snapshotObservedPlayer()
+    if let queuePlayer = observedPlayer as? AVQueuePlayer {
       for item in queuePlayer.items() {
         attachTapIfSafe(to: item)
       }
     }
-    if let item = lastObservedPlayer?.currentItem ?? lastObservedItem {
+    if let item = observedPlayer?.currentItem ?? lastObservedItem {
       attachTapIfSafe(to: item)
     }
   }
@@ -205,7 +227,10 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   }
 
   private func start() {
-    enabled = true
+    mainEnabled = true
+    analysisQueue.async { [weak self] in
+      self?.analysisEnabled = true
+    }
     ringBuffer.setEnabled(true)
     installPlayerSwizzleIfNeeded()
     attachTapToObservedItems()
@@ -213,20 +238,27 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   }
 
   private func pause() {
-    enabled = false
+    mainEnabled = false
+    analysisQueue.async { [weak self] in
+      self?.analysisEnabled = false
+    }
     ringBuffer.setEnabled(false)
     ringBuffer.reset()
     stopTimer()
   }
 
   private func stop() {
-    enabled = false
+    mainEnabled = false
+    analysisQueue.async { [weak self] in
+      guard let self = self else { return }
+      self.analysisEnabled = false
+      self.envInitialized = false
+      self.envFloorDb = -40.0
+      self.envCeilDb = -4.0
+      self.envEmaRmsDb = -24.0
+    }
     ringBuffer.setEnabled(false)
     ringBuffer.reset()
-    envInitialized = false
-    envFloorDb = -40.0
-    envCeilDb = -4.0
-    envEmaRmsDb = -24.0
     stopTimer()
   }
 
@@ -238,9 +270,9 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   }
 
   private func observePlayerIfNeeded(_ player: AVPlayer) {
-    guard lastObservedPlayer !== player else { return }
+    guard snapshotObservedPlayer() !== player else { return }
     currentItemObservation?.invalidate()
-    lastObservedPlayer = player
+    setObservedPlayer(player)
     currentItemObservation = player.observe(\.currentItem, options: [.new]) { [weak self] _, change in
       let newItem = change.newValue ?? nil
       DispatchQueue.main.async {
@@ -312,7 +344,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     }
 
     asset.loadValuesAsynchronously(forKeys: ["tracks"]) { [weak self, weak item] in
-      guard let self = self, let item = item, self.shouldAttachTap else { return }
+      guard let self = self, let item = item else { return }
       var err: NSError?
       let status = asset.statusOfValue(forKey: "tracks", error: &err)
       guard status == .loaded, err == nil else { return }
@@ -430,9 +462,9 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
   }
 
   private func emitFftBands() {
-    guard enabled, let setup = fftSetup else { return }
+    guard analysisEnabled, let setup = fftSetup else { return }
     var targetPtsSec: Double? = nil
-    if let player = lastObservedPlayer {
+    if let player = snapshotObservedPlayer() {
       let cm = player.currentTime()
       if cm.isValid && !cm.isIndefinite {
         let nowSec = CMTimeGetSeconds(cm)
@@ -465,7 +497,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
       envEmaRmsDb += (-55.0 - envEmaRmsDb) * 0.15
       let zeros = [Double](repeating: 0.0, count: Self.bandCount)
       DispatchQueue.main.async { [weak self] in
-        guard let self = self, self.enabled else { return }
+        guard let self = self, self.mainEnabled else { return }
         self.eventSink?(zeros)
       }
       return
@@ -615,7 +647,7 @@ final class VisualizerPlugin: NSObject, FlutterStreamHandler {
     }
 
     DispatchQueue.main.async { [weak self] in
-      guard let self = self, self.enabled else { return }
+      guard let self = self, self.mainEnabled else { return }
       self.eventSink?(bands)
     }
   }

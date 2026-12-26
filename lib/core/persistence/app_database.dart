@@ -1025,14 +1025,47 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> _deleteOrphanedPlaylistEntries(List<String> trackIds) async {
     if (trackIds.isEmpty) return;
+    final affectedPlaylists = <String>{};
     const chunkSize = 500;
     for (var i = 0; i < trackIds.length; i += chunkSize) {
       final end =
           i + chunkSize < trackIds.length ? i + chunkSize : trackIds.length;
       final chunk = trackIds.sublist(i, end);
+      final rows = await (select(localPlaylistEntries)
+            ..where((t) => t.trackId.isIn(chunk)))
+          .get();
+      for (final row in rows) {
+        affectedPlaylists.add(row.playlistId);
+      }
       await (delete(localPlaylistEntries)
             ..where((t) => t.trackId.isIn(chunk)))
           .go();
+    }
+    for (final playlistId in affectedPlaylists) {
+      final remaining = await loadLocalPlaylistEntries(playlistId);
+      var needsCompact = false;
+      for (var i = 0; i < remaining.length; i++) {
+        if (remaining[i].position != i) {
+          needsCompact = true;
+          break;
+        }
+      }
+      if (!needsCompact) continue;
+      await (delete(localPlaylistEntries)
+            ..where((t) => t.playlistId.equals(playlistId)))
+          .go();
+      if (remaining.isNotEmpty) {
+        await batch((b) {
+          b.insertAll(localPlaylistEntries, [
+            for (var i = 0; i < remaining.length; i++)
+              LocalPlaylistEntriesCompanion.insert(
+                playlistId: playlistId,
+                position: i,
+                trackId: remaining[i].trackId,
+              ),
+          ]);
+        });
+      }
     }
   }
 
@@ -1205,8 +1238,7 @@ class AppDatabase extends _$AppDatabase {
 
   Future<int> deleteLocalTrack(String id) async {
     return transaction(() async {
-      await (delete(localPlaylistEntries)..where((t) => t.trackId.equals(id)))
-          .go();
+      await _deleteOrphanedPlaylistEntries([id]);
       return (delete(localTracks)..where((t) => t.id.equals(id))).go();
     });
   }
@@ -1536,11 +1568,20 @@ class AppDatabase extends _$AppDatabase {
         .get();
   }
 
-  Future<List<LocalTrack>> loadLocalPlaylistTracks(String playlistId) async {
+  Future<List<LocalTrack>> loadLocalPlaylistTracks(
+    String playlistId, {
+    bool includeDisabledFolders = false,
+  }) async {
     final entries = await loadLocalPlaylistEntries(playlistId);
     if (entries.isEmpty) return const [];
+    final disabledFolders = includeDisabledFolders
+        ? const <String>{}
+        : (await _disabledLocalFolderIds()).toSet();
     final tracks = await getLocalTracksByIds([for (final e in entries) e.trackId]);
-    final byId = {for (final t in tracks) t.id: t};
+    final byId = {
+      for (final t in tracks)
+        if (!disabledFolders.contains(t.folderId)) t.id: t,
+    };
     return [
       for (final e in entries)
         if (byId[e.trackId] != null) byId[e.trackId]!,
@@ -1598,16 +1639,39 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> removeLocalPlaylistEntryPositions(
     String playlistId,
-    Iterable<int> positions,
-  ) async {
+    Iterable<int> positions, {
+    bool includeDisabledFolders = false,
+  }) async {
     final toRemove = positions.toSet();
     if (toRemove.isEmpty) return;
     await transaction(() async {
       final existing = await loadLocalPlaylistEntries(playlistId);
+      if (existing.isEmpty) return;
+      final disabledFolders = includeDisabledFolders
+          ? const <String>{}
+          : (await _disabledLocalFolderIds()).toSet();
+      final tracks = await getLocalTracksByIds([
+        for (final e in existing) e.trackId,
+      ]);
+      final visibleTrackIds = {
+        for (final t in tracks)
+          if (!disabledFolders.contains(t.folderId)) t.id,
+      };
+      final rawIndicesToRemove = <int>{};
+      var visibleIdx = 0;
+      for (var rawIdx = 0; rawIdx < existing.length; rawIdx++) {
+        if (!visibleTrackIds.contains(existing[rawIdx].trackId)) {
+          continue;
+        }
+        if (toRemove.contains(visibleIdx)) {
+          rawIndicesToRemove.add(rawIdx);
+        }
+        visibleIdx++;
+      }
+      if (rawIndicesToRemove.isEmpty) return;
       final remaining = <String>[
         for (var i = 0; i < existing.length; i++)
-          if (!toRemove.contains(i) && !toRemove.contains(existing[i].position))
-            existing[i].trackId,
+          if (!rawIndicesToRemove.contains(i)) existing[i].trackId,
       ];
       await (delete(localPlaylistEntries)
             ..where((t) => t.playlistId.equals(playlistId)))
@@ -1630,7 +1694,13 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<Map<String, ({int songCount, int durationSec, String coverId})>>
-  loadLocalPlaylistSummaries() async {
+  loadLocalPlaylistSummaries({bool includeDisabledFolders = false}) async {
+    final trackJoinFilter = includeDisabledFolders
+        ? ''
+        : ' AND t.folder_id NOT IN (SELECT id FROM local_folders WHERE enabled = 0)';
+    final coverSubqueryFilter = includeDisabledFolders
+        ? ''
+        : ' AND t2.folder_id NOT IN (SELECT id FROM local_folders WHERE enabled = 0)';
     final rows = await customSelect(
       'SELECT '
       '  p.id AS playlist_id, '
@@ -1640,13 +1710,13 @@ class AppDatabase extends _$AppDatabase {
       '    SELECT t2.cover_id '
       '    FROM local_playlist_entries e2 '
       '    INNER JOIN local_tracks t2 ON t2.id = e2.track_id '
-      '    WHERE e2.playlist_id = p.id AND t2.cover_id != \'\' '
+      '    WHERE e2.playlist_id = p.id AND t2.cover_id != \'\'$coverSubqueryFilter '
       '    ORDER BY e2.position ASC '
       '    LIMIT 1'
       '  ), \'\') AS cover_id '
       'FROM local_playlists p '
       'LEFT JOIN local_playlist_entries e ON e.playlist_id = p.id '
-      'LEFT JOIN local_tracks t ON t.id = e.track_id '
+      'LEFT JOIN local_tracks t ON t.id = e.track_id$trackJoinFilter '
       'GROUP BY p.id',
     ).get();
     return {

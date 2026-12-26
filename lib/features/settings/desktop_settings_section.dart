@@ -400,6 +400,13 @@ class DesktopSettingsSection extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final updateState = ref.watch(desktopUpdateProvider);
     final notifier = ref.read(settingsProvider.notifier);
+    final displayType = const [0, 1, 2].contains(settings.discordDisplayType)
+        ? settings.discordDisplayType
+        : 0;
+    final activityType =
+        const [0, 2, 3, 5].contains(settings.discordActivityType)
+        ? settings.discordActivityType
+        : 2;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -445,7 +452,8 @@ class DesktopSettingsSection extends ConsumerWidget {
                 subtitle: l10n.settingsDiscordStatusDisplaySubtitle,
                 desktopControlWidth: 240,
                 control: DropdownButtonFormField<int>(
-                  initialValue: settings.discordDisplayType,
+                  key: ValueKey('desktop-settings-discord-display-$displayType'),
+                  initialValue: displayType,
                   decoration: const InputDecoration(
                     isDense: true,
                     contentPadding: EdgeInsets.symmetric(
@@ -479,7 +487,10 @@ class DesktopSettingsSection extends ConsumerWidget {
                 subtitle: l10n.settingsActivityTypeSubtitle,
                 desktopControlWidth: 240,
                 control: DropdownButtonFormField<int>(
-                  initialValue: settings.discordActivityType,
+                  key: ValueKey(
+                    'desktop-settings-discord-activity-$activityType',
+                  ),
+                  initialValue: activityType,
                   decoration: const InputDecoration(
                     isDense: true,
                     contentPadding: EdgeInsets.symmetric(
@@ -523,6 +534,9 @@ class DesktopSettingsSection extends ConsumerWidget {
                 },
                 desktopControlWidth: 240,
                 control: DropdownButtonFormField<DiscordImagePriority>(
+                  key: ValueKey(
+                    'desktop-settings-discord-image-priority-${settings.discordImagePriority.name}',
+                  ),
                   initialValue: settings.discordImagePriority,
                   isExpanded: true,
                   decoration: const InputDecoration(

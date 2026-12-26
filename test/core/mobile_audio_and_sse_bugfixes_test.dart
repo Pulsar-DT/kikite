@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart' as asvc;
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -38,6 +39,8 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
       StreamController<ja.PlayerState>.broadcast();
   final StreamController<ja.IcyMetadata?> icyMetadataCtrl =
       StreamController<ja.IcyMetadata?>.broadcast();
+  final StreamController<int?> androidAudioSessionIdCtrl =
+      StreamController<int?>.broadcast();
 
   bool _playing = false;
   ja.ProcessingState _processingState = ja.ProcessingState.ready;
@@ -46,8 +49,15 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
   double _speed = 1.0;
   double _volume = 1.0;
   int? _currentIndex = 0;
+  int? _androidAudioSessionId;
+  ja.LoopMode _loopMode = ja.LoopMode.off;
   List<ja.IndexedAudioSource> _sequence = const [];
   ja.PlaybackEvent _playbackEvent = ja.PlaybackEvent(currentIndex: 0);
+
+  void setAndroidAudioSessionId(int? sid) {
+    _androidAudioSessionId = sid;
+    androidAudioSessionIdCtrl.add(sid);
+  }
 
   void setSequence(
     List<ja.IndexedAudioSource> sources, {
@@ -95,6 +105,16 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
 
   @override
   int? get currentIndex => _currentIndex;
+
+  @override
+  int? get androidAudioSessionId => _androidAudioSessionId;
+
+  @override
+  Stream<int?> get androidAudioSessionIdStream =>
+      androidAudioSessionIdCtrl.stream;
+
+  @override
+  ja.LoopMode get loopMode => _loopMode;
 
   @override
   List<ja.IndexedAudioSource> get sequence => _sequence;
@@ -151,6 +171,7 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
 
   final List<String> callLog = [];
   bool? lastPreload;
+  Completer<void>? setAudioSourcesGate;
 
   @override
   Future<void> play() async {
@@ -180,6 +201,7 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
 
   @override
   Future<void> setLoopMode(ja.LoopMode mode) async {
+    _loopMode = mode;
     callLog.add('setLoopMode:${mode.name}');
   }
 
@@ -191,6 +213,10 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
     Duration? initialPosition,
     ja.ShuffleOrder? shuffleOrder,
   }) async {
+    final gate = setAudioSourcesGate;
+    if (gate != null && !gate.isCompleted) {
+      await gate.future;
+    }
     lastPreload = preload;
     callLog.add('setAudioSources:preload=$preload');
     setSequence(
@@ -200,6 +226,64 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
     _position = initialPosition ?? Duration.zero;
     emitCurrentIndex(_currentIndex);
     return const Duration(seconds: 180);
+  }
+
+  @override
+  Future<void> addAudioSource(ja.AudioSource child) async {
+    await addAudioSources([child]);
+  }
+
+  @override
+  Future<void> insertAudioSource(int index, ja.AudioSource child) async {
+    await insertAudioSources(index, [child]);
+  }
+
+  @override
+  Future<void> removeAudioSourceAt(int index) async {
+    await removeAudioSourceRange(index, index + 1);
+  }
+
+  @override
+  Future<void> moveAudioSource(int currentIndex, int newIndex) async {
+    final next = List<ja.IndexedAudioSource>.of(_sequence);
+    final moved = next.removeAt(currentIndex);
+    next.insert(newIndex, moved);
+    _sequence = next;
+  }
+
+  @override
+  Future<void> addAudioSources(List<ja.AudioSource> children) async {
+    _sequence = [
+      ..._sequence,
+      ...children.whereType<ja.IndexedAudioSource>(),
+    ];
+  }
+
+  @override
+  Future<void> insertAudioSources(int index, List<ja.AudioSource> children) async {
+    final next = List<ja.IndexedAudioSource>.of(_sequence);
+    final inserted = children.whereType<ja.IndexedAudioSource>().toList();
+    next.insertAll(index.clamp(0, next.length), inserted);
+    _sequence = next;
+    if (_currentIndex != null && _currentIndex! >= index) {
+      _currentIndex = _currentIndex! + inserted.length;
+      emitCurrentIndex(_currentIndex);
+    }
+  }
+
+  @override
+  Future<void> removeAudioSourceRange(int start, int end) async {
+    final next = List<ja.IndexedAudioSource>.of(_sequence);
+    next.removeRange(start, end);
+    _sequence = next;
+    if (_currentIndex != null) {
+      if (_currentIndex! >= end) {
+        _currentIndex = _currentIndex! - (end - start);
+      } else if (_currentIndex! >= start) {
+        _currentIndex = next.isEmpty ? null : start.clamp(0, next.length - 1);
+      }
+      emitCurrentIndex(_currentIndex);
+    }
   }
 
   @override
@@ -218,6 +302,7 @@ class _FakeAudioPlayer implements ja.AudioPlayer {
     await currentIndexCtrl.close();
     await playerStateCtrl.close();
     await icyMetadataCtrl.close();
+    await androidAudioSessionIdCtrl.close();
   }
 
   @override
@@ -882,6 +967,335 @@ void main() {
       },
     );
   });
+
+  group('Round 1 Android & Mobile Audio bugfixes', () {
+    test(
+      'AudioSession becomingNoisy & pause interruption route through hooks and explicit pause clears _playInterrupted',
+      () async {
+        final fakePlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        final service = MobileAudioPlayerService(
+          getActiveServer: () => null,
+          handler: handler,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          await handler.shutdown();
+        });
+
+        final fakeSession = _FakeAudioSession();
+        addTearDown(fakeSession.close);
+        handler.bindAudioSession(fakeSession);
+
+        var pauseHookCalls = 0;
+        var playHookCalls = 0;
+        service.bindMediaControls(
+          onPause: () async {
+            pauseHookCalls++;
+            await service.pause();
+          },
+          onPlay: () async {
+            playHookCalls++;
+            await service.play();
+          },
+        );
+
+        // Start playing, then trigger transient pause interruption -> routes via onPauseRequested.
+        fakePlayer.emitPlaying(true);
+        fakeSession.interruptionCtrl.add(
+          AudioInterruptionEvent(true, AudioInterruptionType.pause),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(pauseHookCalls, 1);
+        expect(fakePlayer.playing, isFalse);
+
+        // Interruption ends -> routes via onPlayRequested and resumes.
+        fakeSession.interruptionCtrl.add(
+          AudioInterruptionEvent(false, AudioInterruptionType.pause),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(playHookCalls, 1);
+        expect(fakePlayer.playing, isTrue);
+
+        // Interrupt again, then user explicitly calls pause() -> must NOT auto-resume.
+        fakeSession.interruptionCtrl.add(
+          AudioInterruptionEvent(true, AudioInterruptionType.pause),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(pauseHookCalls, 2);
+
+        await service.pause();
+        fakeSession.interruptionCtrl.add(
+          AudioInterruptionEvent(false, AudioInterruptionType.pause),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(playHookCalls, 1);
+
+        // Becoming noisy while playing routes via onPauseRequested.
+        fakePlayer.emitPlaying(true);
+        fakeSession.noisyCtrl.add(null);
+        await Future<void>.delayed(Duration.zero);
+        expect(pauseHookCalls, 3);
+        expect(fakePlayer.playing, isFalse);
+      },
+    );
+
+    test(
+      'Android visualizer gates start on playing state and skips redundant pause when never started',
+      () async {
+        const vizChannel = MethodChannel('kikite/visualizer_ctrl');
+        final calls = <String>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(vizChannel, (call) async {
+          calls.add(call.method);
+          if (call.method == 'requestPermission') return true;
+          if (call.method == 'start') return 'ok';
+          return null;
+        });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(vizChannel, null);
+        });
+
+        final fakePlayer = _FakeAudioPlayer()..setAndroidAudioSessionId(42);
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        final service = MobileAudioPlayerService(
+          getActiveServer: () => null,
+          handler: handler,
+          isAndroidOverride: true,
+          isIosOverride: false,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          await handler.shutdown();
+        });
+
+        // Enable visualizer while paused -> must NOT invoke native 'start'.
+        await service.setVisualizerEnabled(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, isEmpty);
+
+        // Start playback -> invokes permission + start.
+        fakePlayer.emitPlaying(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, ['requestPermission', 'start']);
+
+        // Pause playback -> invokes pause.
+        fakePlayer.emitPlaying(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, ['requestPermission', 'start', 'pause']);
+
+        // Resume playback -> invokes permission + start again.
+        fakePlayer.emitPlaying(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          calls,
+          ['requestPermission', 'start', 'pause', 'requestPermission', 'start'],
+        );
+      },
+    );
+
+    test(
+      'setRepeatMode updates standby crossfade player and handoffActivePlaylist guards _disposed',
+      () async {
+        final fakePlayer = _FakeAudioPlayer();
+        final standbyPlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        final service = MobileAudioPlayerService(
+          getActiveServer: () => null,
+          handler: handler,
+          isAndroidOverride: false,
+          isIosOverride: false,
+          standbyPlayerFactory: () => standbyPlayer,
+        );
+        addTearDown(() async {
+          await handler.shutdown();
+        });
+
+        const t1 = Track(id: 't1', title: 'One', duration: 120);
+        const t2 = Track(id: 't2', title: 'Two', duration: 120);
+        final sources = [
+          PlaybackTrackSource(
+            uid: 'u1',
+            track: t1,
+            uri: 'https://example.com/1.flac',
+            quality: resolveEffectiveQuality(AudioQualityPreset.max, t1),
+          ),
+          PlaybackTrackSource(
+            uid: 'u2',
+            track: t2,
+            uri: 'https://example.com/2.flac',
+            quality: resolveEffectiveQuality(AudioQualityPreset.max, t2),
+          ),
+        ];
+
+        await service.openPlaylist(sources, initialIndex: 0, play: true);
+        final prepared = await service.prepareCrossfadeDeck(
+          sources,
+          nextIndex: 1,
+        );
+        expect(prepared, isTrue);
+
+        await service.setRepeatMode(RepeatMode.all);
+        expect(fakePlayer.loopMode, ja.LoopMode.all);
+        expect(standbyPlayer.loopMode, ja.LoopMode.all);
+
+        await service.dispose();
+        final handedOff = await service.handoffActivePlaylist(
+          sources,
+          initialIndex: 0,
+          streamPosition: Duration.zero,
+        );
+        expect(handedOff, isFalse);
+      },
+    );
+
+    test(
+      'reconcileQueueKeepingCurrent bumps _playlistGen so stale queued appendSources and insertSources are discarded',
+      () async {
+        final fakePlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        final service = MobileAudioPlayerService(
+          getActiveServer: () => null,
+          handler: handler,
+          isAndroidOverride: false,
+          isIosOverride: false,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          await handler.shutdown();
+        });
+
+        PlaybackTrackSource makeSource(String id) {
+          final track = Track(id: id, title: 'Track $id', duration: 120);
+          return PlaybackTrackSource(
+            uid: 'uid-$id',
+            track: track,
+            uri: 'https://example.com/$id.flac',
+            quality: resolveEffectiveQuality(AudioQualityPreset.max, track),
+          );
+        }
+
+        final s0 = makeSource('0');
+        final s1 = makeSource('1');
+        final s2 = makeSource('2');
+        final staleAppend = makeSource('stale-append');
+        final staleInsert = makeSource('stale-insert');
+        final staleSingleAppend = makeSource('stale-single-append');
+        final staleSingleInsert = makeSource('stale-single-insert');
+
+        // Hold an initial openPlaylist in flight so subsequent mutations queue
+        // behind it before reconcileQueueKeepingCurrent bumps _playlistGen.
+        final gate = Completer<void>();
+        fakePlayer.setAudioSourcesGate = gate;
+        final openFuture = service.openPlaylist([s1], initialIndex: 0, play: false);
+        final appendFuture = service.appendSources([staleAppend]);
+        final insertFuture = service.insertSources(0, [staleInsert]);
+        final singleAppendFuture = service.appendSource(staleSingleAppend);
+        final singleInsertFuture = service.insertSource(0, staleSingleInsert);
+        final reconcileFuture = service.reconcileQueueKeepingCurrent(
+          [s0, s1, s2],
+          1,
+        );
+
+        gate.complete();
+        fakePlayer.setAudioSourcesGate = null;
+
+        await Future.wait([
+          openFuture,
+          appendFuture,
+          insertFuture,
+          singleAppendFuture,
+          singleInsertFuture,
+          reconcileFuture,
+        ]);
+
+        expect(fakePlayer.audioSources, hasLength(3));
+        expect(service.currentIndex, 1);
+      },
+    );
+
+    test(
+      'reconcileQueueKeepingCurrent followed synchronously by openPlaylist does not drop openPlaylist',
+      () async {
+        final fakePlayer = _FakeAudioPlayer();
+        final handler = KikiteMobileAudioHandler(player: fakePlayer);
+        final service = MobileAudioPlayerService(
+          getActiveServer: () => null,
+          handler: handler,
+          isAndroidOverride: false,
+          isIosOverride: false,
+        );
+        addTearDown(() async {
+          await service.dispose();
+          await handler.shutdown();
+        });
+
+        PlaybackTrackSource makeSource(String id) {
+          final track = Track(id: id, title: 'Track $id', duration: 120);
+          return PlaybackTrackSource(
+            uid: 'uid-$id',
+            track: track,
+            uri: 'https://example.com/$id.flac',
+            quality: resolveEffectiveQuality(AudioQualityPreset.max, track),
+          );
+        }
+
+        final s0 = makeSource('0');
+        final s1 = makeSource('1');
+        final s2 = makeSource('2');
+        final freshA = makeSource('fresh-a');
+        final freshB = makeSource('fresh-b');
+
+        // Seed an initial playlist, then gate a mutation so reconcile and the
+        // subsequent openPlaylist are both queued synchronously.
+        await service.openPlaylist([s1], initialIndex: 0, play: false);
+        final gate = Completer<void>();
+        fakePlayer.setAudioSourcesGate = gate;
+        final inFlightOpen = service.openPlaylist([s1], initialIndex: 0, play: false);
+
+        final reconcileFuture = service.reconcileQueueKeepingCurrent(
+          [s0, s1, s2],
+          1,
+        );
+        final newerOpenFuture = service.openPlaylist(
+          [freshA, freshB],
+          initialIndex: 1,
+          play: false,
+        );
+
+        gate.complete();
+        fakePlayer.setAudioSourcesGate = null;
+
+        await Future.wait([inFlightOpen, reconcileFuture, newerOpenFuture]);
+
+        expect(fakePlayer.audioSources, hasLength(2));
+        expect(service.currentIndex, 1);
+        final tags = fakePlayer.sequence
+            .map((s) => (s.tag as asvc.MediaItem).id)
+            .toList();
+        expect(tags, ['fresh-a', 'fresh-b']);
+      },
+    );
+  });
+}
+
+class _FakeAudioSession extends Fake implements AudioSession {
+  final StreamController<void> noisyCtrl = StreamController<void>.broadcast();
+  final StreamController<AudioInterruptionEvent> interruptionCtrl =
+      StreamController<AudioInterruptionEvent>.broadcast();
+
+  @override
+  Stream<void> get becomingNoisyEventStream => noisyCtrl.stream;
+
+  @override
+  Stream<AudioInterruptionEvent> get interruptionEventStream =>
+      interruptionCtrl.stream;
+
+  Future<void> close() async {
+    await noisyCtrl.close();
+    await interruptionCtrl.close();
+  }
 }
 
 class _FakeEqBand extends Fake implements ja.AndroidEqualizerBand {

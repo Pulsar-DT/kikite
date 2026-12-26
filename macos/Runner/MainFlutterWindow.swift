@@ -22,6 +22,8 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   override func sendEvent(_ event: NSEvent) {
     if event.type == .leftMouseDown {
       lastLeftMouseDownEvent = event
+    } else if event.type == .leftMouseUp {
+      lastLeftMouseDownEvent = nil
     }
     super.sendEvent(event)
   }
@@ -145,6 +147,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
         }
         if let event = dragEvent {
           self.performDrag(with: event)
+          self.lastLeftMouseDownEvent = nil
           result(true)
         } else {
           result(false)

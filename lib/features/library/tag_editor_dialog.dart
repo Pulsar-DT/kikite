@@ -11,6 +11,7 @@ import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
 import '../../core/theme/tokens.dart';
 import '../../l10n/l10n.dart';
+import 'library_providers.dart';
 
 /// Invalidates library, home, search, and detail caches after a tag mutation.
 void invalidateTagCaches(
@@ -23,6 +24,8 @@ void invalidateTagCaches(
     final cache = ref.read(serverCacheProvider);
     cache.invalidate(srv.id, 'homeFeed');
     cache.invalidate(srv.id, 'libraryOverview');
+    cache.invalidate(srv.id, 'starred');
+    cache.invalidate(srv.id, 'genres');
     cache.invalidatePrefix(srv.id, 'album::');
     cache.invalidatePrefix(srv.id, 'artist::');
     cache.invalidatePrefix(srv.id, 'playlist::');
@@ -33,8 +36,13 @@ void invalidateTagCaches(
   if (artistId != null && artistId.isNotEmpty) {
     ref.invalidate(artistDetailProvider(artistId));
   }
+  ref.invalidate(albumDetailProvider);
+  ref.invalidate(artistDetailProvider);
+  ref.invalidate(playlistDetailProvider);
   ref.invalidate(homeFeedProvider);
   ref.invalidate(libraryOverviewProvider);
+  ref.invalidate(starredProvider);
+  ref.invalidate(libraryGenresProvider);
   ref.invalidate(searchResultsProvider);
 }
 
@@ -239,7 +247,9 @@ class _SongTagEditorDialogState extends ConsumerState<_SongTagEditorDialog> {
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load());
+    });
   }
 
   @override
@@ -677,7 +687,9 @@ class _AlbumTagEditorDialogState extends ConsumerState<_AlbumTagEditorDialog> {
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load());
+    });
   }
 
   @override
@@ -1034,7 +1046,9 @@ class _ArtistTagEditorDialogState
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load());
+    });
   }
 
   @override

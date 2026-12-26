@@ -266,7 +266,7 @@ class _TvShellState extends ConsumerState<TvShell> {
       prev,
       next,
     ) {
-      if (next && !prev!) {
+      if (next && prev != true) {
         unawaited(_maybeAdvertiseTargetSession());
       }
     });
@@ -2127,19 +2127,21 @@ class _TvArtistDetailView extends ConsumerWidget {
           onPlayAll: bundle == null
               ? null
               : () async {
+                  final playbackCtrl = ref.read(playbackControllerProvider);
                   final tracks = await resolveArtistAllTracks(ref, bundle);
-                  if (tracks.isEmpty) return;
-                  await ref.read(playbackControllerProvider).playTracks(tracks);
+                  if (tracks.isEmpty || !context.mounted) return;
+                  await playbackCtrl.playTracks(tracks);
+                  if (!context.mounted) return;
                   onOpenNowPlaying();
                 },
           onShuffleAll: bundle == null
               ? null
               : () async {
+                  final playbackCtrl = ref.read(playbackControllerProvider);
                   final tracks = await resolveArtistAllTracks(ref, bundle);
-                  if (tracks.isEmpty) return;
-                  await ref
-                      .read(playbackControllerProvider)
-                      .playTracks(tracks, shuffle: true);
+                  if (tracks.isEmpty || !context.mounted) return;
+                  await playbackCtrl.playTracks(tracks, shuffle: true);
+                  if (!context.mounted) return;
                   onOpenNowPlaying();
                 },
         ),

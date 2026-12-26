@@ -1077,7 +1077,7 @@ class _ModularWorkspaceScreenState
         initialIsSubLayout: isSubLayoutName(_editingPresetName),
       ),
     );
-    if (result == null) return false;
+    if (result == null || !mounted) return false;
 
     final created = ref
         .read(workspaceLayoutProvider.notifier)
@@ -1114,7 +1114,7 @@ class _ModularWorkspaceScreenState
       if (decision == null || !context.mounted) return;
       if (decision == true) {
         final saved = await _saveInPlace(context);
-        if (!saved) return;
+        if (!saved || !mounted) return;
       }
     }
     AppHaptics.selection();
@@ -6340,7 +6340,11 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
                           ref
                               .read(playerSurfaceProvider.notifier)
                               .collapseToMini();
-                          unawaited(context.push('/album/${album.id}'));
+                          unawaited(
+                            context.push(
+                              '/album/${Uri.encodeComponent(album.id)}',
+                            ),
+                          );
                         },
                         icon: Icon(
                           LucideIcons.chevronRight,
@@ -6394,7 +6398,9 @@ class _LibraryModuleState extends ConsumerState<_LibraryModule> {
               child: InkWell(
                 onTap: () {
                   collapseToMini();
-                  unawaited(context.push('/artist/${artist.id}'));
+                  unawaited(
+                    context.push('/artist/${Uri.encodeComponent(artist.id)}'),
+                  );
                 },
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -6551,104 +6557,105 @@ Future<SavedPlayerLayoutPreset?> showSavePlayerLayoutPresetDialog(
   BuildContext context,
   WidgetRef ref, {
   String initialName = '',
-}) async {
-  final controller = TextEditingController(text: initialName);
-  String? errorText;
-  SavedPlayerLayoutPreset? result;
-
-  await showDialog<void>(
+}) {
+  return showDialog<SavedPlayerLayoutPreset>(
     context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDialogState) {
-        final c = ctx.colors;
-        final l10n = ctx.l10n;
-        return AlertDialog(
-          backgroundColor: c.elevated,
-          title: Row(
-            children: [
-              Icon(LucideIcons.bookmarkPlus, size: 18, color: c.accent),
-              const SizedBox(width: 8),
-              Text(
-                l10n.wsSaveLayoutPresetTitle,
-                style: const TextStyle(fontSize: 16),
+    builder: (_) => _SavePlayerLayoutPresetDialog(initialName: initialName),
+  );
+}
+
+class _SavePlayerLayoutPresetDialog extends ConsumerStatefulWidget {
+  const _SavePlayerLayoutPresetDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  ConsumerState<_SavePlayerLayoutPresetDialog> createState() =>
+      _SavePlayerLayoutPresetDialogState();
+}
+
+class _SavePlayerLayoutPresetDialogState
+    extends ConsumerState<_SavePlayerLayoutPresetDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _controller.text.trim();
+    if (name.isEmpty) {
+      setState(() => _errorText = context.l10n.wsEnterPresetName);
+      return;
+    }
+    final saved = ref
+        .read(workspaceLayoutProvider.notifier)
+        .saveCurrentAsPreset(name);
+    unawaited(
+      ref.read(settingsProvider.notifier).setExpandedPlayerLayout(saved.id),
+    );
+    Navigator.of(context).pop(saved);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final l10n = context.l10n;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: Row(
+        children: [
+          Icon(LucideIcons.bookmarkPlus, size: 18, color: c.accent),
+          const SizedBox(width: 8),
+          Text(
+            l10n.wsSaveLayoutPresetTitle,
+            style: const TextStyle(fontSize: 16),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              l10n.wsSaveLayoutPresetDesc,
+              style: TextStyle(fontSize: 12, color: c.dim),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: l10n.wsPresetNameLabel,
+                hintText: l10n.wsPresetNameHint,
+                filled: true,
+                fillColor: c.bg,
+                border: OutlineInputBorder(
+                  borderSide: BorderSide(color: c.line),
+                ),
+                errorText: _errorText,
               ),
-            ],
-          ),
-          content: SizedBox(
-            width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  l10n.wsSaveLayoutPresetDesc,
-                  style: TextStyle(fontSize: 12, color: c.dim),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: l10n.wsPresetNameLabel,
-                    hintText: l10n.wsPresetNameHint,
-                    filled: true,
-                    fillColor: c.bg,
-                    border: OutlineInputBorder(
-                      borderSide: BorderSide(color: c.line),
-                    ),
-                    errorText: errorText,
-                  ),
-                  onSubmitted: (_) {
-                    final name = controller.text.trim();
-                    if (name.isEmpty) {
-                      setDialogState(() => errorText = l10n.wsEnterPresetName);
-                      return;
-                    }
-                    result = ref
-                        .read(workspaceLayoutProvider.notifier)
-                        .saveCurrentAsPreset(name);
-                    unawaited(
-                      ref
-                          .read(settingsProvider.notifier)
-                          .setExpandedPlayerLayout(result!.id),
-                    );
-                    Navigator.of(ctx).pop();
-                  },
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(l10n.commonCancel),
-            ),
-            FilledButton(
-              onPressed: () {
-                final name = controller.text.trim();
-                if (name.isEmpty) {
-                  setDialogState(() => errorText = l10n.wsEnterPresetName);
-                  return;
-                }
-                result = ref
-                    .read(workspaceLayoutProvider.notifier)
-                    .saveCurrentAsPreset(name);
-                unawaited(
-                  ref
-                      .read(settingsProvider.notifier)
-                      .setExpandedPlayerLayout(result!.id),
-                );
-                Navigator.of(ctx).pop();
-              },
-              child: Text(l10n.commonSave),
+              onSubmitted: (_) => _submit(),
             ),
           ],
-        );
-      },
-    ),
-  );
-  controller.dispose();
-  return result;
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.commonCancel),
+        ),
+        FilledButton(onPressed: _submit, child: Text(l10n.commonSave)),
+      ],
+    );
+  }
 }
 
 /// 2-tab dialog to export the active (or specified) player layout as a
@@ -6661,7 +6668,7 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
   String? exportName,
   Map<WorkspaceAspectBucket, WorkspaceBucketLayout>? draftBuckets,
   WorkspaceStyleConfig? draftStyle,
-}) async {
+}) {
   final l10n = context.l10n;
   final layoutState = ref.read(workspaceLayoutProvider);
   final notifier = ref.read(workspaceLayoutProvider.notifier);
@@ -6692,413 +6699,424 @@ Future<SavedPlayerLayoutPreset?> showImportExportPlayerLayoutDialog(
   }
   final exportBundle = decodePlayerLayoutPresetBundleBase64(exportedBase64);
 
-  final importController = TextEditingController();
-  var activeTab = 0; // 0 = Export, 1 = Import
-  var copied = false;
-  String? importError;
-  DecodedPlayerLayoutBundle? decodedPreview;
-  SavedPlayerLayoutPreset? imported;
-
-  await showDialog<void>(
+  return showDialog<SavedPlayerLayoutPreset>(
     context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDialogState) {
-        final c = ctx.colors;
-        final dl10n = ctx.l10n;
+    builder: (_) => _ImportExportPlayerLayoutDialog(
+      effectiveName: effectiveName,
+      exportedBase64: exportedBase64,
+      exportBundle: exportBundle,
+    ),
+  );
+}
 
-        void updateImportText(String raw) {
-          final trimmed = raw.trim();
-          if (trimmed.isEmpty) {
-            setDialogState(() {
-              decodedPreview = null;
-              importError = null;
-            });
-            return;
-          }
-          final bundle = decodePlayerLayoutPresetBundleBase64(trimmed);
-          setDialogState(() {
-            decodedPreview = bundle;
-            importError = bundle == null ? dl10n.wsInvalidLayoutCode : null;
-          });
-        }
+class _ImportExportPlayerLayoutDialog extends ConsumerStatefulWidget {
+  const _ImportExportPlayerLayoutDialog({
+    required this.effectiveName,
+    required this.exportedBase64,
+    required this.exportBundle,
+  });
 
-        Widget bucketSummaryRow(SavedPlayerLayoutPreset preset) {
-          return Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              for (final b in WorkspaceAspectBucket.values)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: c.bg,
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: c.line),
-                  ),
-                  child: Text(
-                    '${editorBucketShortLocalizedLabel(dl10n, b)}: ${preset.layoutFor(b).tiles.length}',
-                    style: TextStyle(fontSize: 10, color: c.dim),
-                  ),
-                ),
-            ],
-          );
-        }
+  final String effectiveName;
+  final String exportedBase64;
+  final DecodedPlayerLayoutBundle? exportBundle;
 
-        return AlertDialog(
-          backgroundColor: c.elevated,
-          title: Row(
-            children: [
-              Icon(LucideIcons.arrowLeftRight, size: 18, color: c.accent),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  dl10n.wsExportImportLayoutTitle,
-                  style: const TextStyle(fontSize: 16),
-                ),
-              ),
-            ],
+  @override
+  ConsumerState<_ImportExportPlayerLayoutDialog> createState() =>
+      _ImportExportPlayerLayoutDialogState();
+}
+
+class _ImportExportPlayerLayoutDialogState
+    extends ConsumerState<_ImportExportPlayerLayoutDialog> {
+  final TextEditingController _importController = TextEditingController();
+  int _activeTab = 0; // 0 = Export, 1 = Import
+  bool _copied = false;
+  String? _importError;
+  DecodedPlayerLayoutBundle? _decodedPreview;
+
+  @override
+  void dispose() {
+    _importController.dispose();
+    super.dispose();
+  }
+
+  void _updateImportText(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _decodedPreview = null;
+        _importError = null;
+      });
+      return;
+    }
+    final bundle = decodePlayerLayoutPresetBundleBase64(trimmed);
+    setState(() {
+      _decodedPreview = bundle;
+      _importError = bundle == null ? context.l10n.wsInvalidLayoutCode : null;
+    });
+  }
+
+  Widget _bucketSummaryRow(SavedPlayerLayoutPreset preset) {
+    final c = context.colors;
+    final dl10n = context.l10n;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        for (final b in WorkspaceAspectBucket.values)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: c.bg,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: c.line),
+            ),
+            child: Text(
+              '${editorBucketShortLocalizedLabel(dl10n, b)}: ${preset.layoutFor(b).tiles.length}',
+              style: TextStyle(fontSize: 10, color: c.dim),
+            ),
           ),
-          content: SizedBox(
-            width: 480,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // 2-tab segmented switcher
-                Container(
-                  height: 34,
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(
-                    color: c.bg,
-                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                    border: Border.all(color: c.line),
-                  ),
-                  child: Row(
-                    children: [
-                      for (final tab in [
-                        (0, dl10n.wsExportTab, LucideIcons.upload),
-                        (1, dl10n.playlistImport, LucideIcons.download),
-                      ])
-                        Expanded(
-                          child: InkWell(
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final dl10n = context.l10n;
+    return AlertDialog(
+      backgroundColor: c.elevated,
+      title: Row(
+        children: [
+          Icon(LucideIcons.arrowLeftRight, size: 18, color: c.accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              dl10n.wsExportImportLayoutTitle,
+              style: const TextStyle(fontSize: 16),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 2-tab segmented switcher
+            Container(
+              height: 34,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: c.bg,
+                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                border: Border.all(color: c.line),
+              ),
+              child: Row(
+                children: [
+                  for (final tab in [
+                    (0, dl10n.wsExportTab, LucideIcons.upload),
+                    (1, dl10n.playlistImport, LucideIcons.download),
+                  ])
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(
+                          AppTokens.radiusSm - 2,
+                        ),
+                        onTap: () => setState(() => _activeTab = tab.$1),
+                        child: Container(
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _activeTab == tab.$1
+                                ? c.elevated
+                                : Colors.transparent,
                             borderRadius: BorderRadius.circular(
                               AppTokens.radiusSm - 2,
                             ),
-                            onTap: () =>
-                                setDialogState(() => activeTab = tab.$1),
-                            child: Container(
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: activeTab == tab.$1
-                                    ? c.elevated
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(
-                                  AppTokens.radiusSm - 2,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    tab.$3,
-                                    size: 13,
-                                    color: activeTab == tab.$1
-                                        ? c.accent
-                                        : c.dim,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    tab.$2,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: activeTab == tab.$1
-                                          ? FontWeight.w600
-                                          : FontWeight.w500,
-                                      color: activeTab == tab.$1
-                                          ? c.text
-                                          : c.dim,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                           ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                if (activeTab == 0) ...[
-                  // Export tab
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: c.bg,
-                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                      border: Border.all(color: c.line),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              LucideIcons.layoutGrid,
-                              size: 14,
-                              color: c.accent,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                effectiveName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.text,
-                                ),
-                              ),
-                            ),
-                            if ((exportBundle?.dependencies.length ?? 0) > 0)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: c.accentDim.withValues(alpha: 0.45),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  dl10n.wsSubLayoutCountBadge(
-                                    exportBundle!.dependencies.length,
-                                  ),
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.accent,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        if (exportBundle != null) ...[
-                          const SizedBox(height: 8),
-                          bucketSummaryRow(exportBundle.primary),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    constraints: const BoxConstraints(maxHeight: 110),
-                    decoration: BoxDecoration(
-                      color: c.bg,
-                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                      border: Border.all(color: c.line),
-                    ),
-                    child: SingleChildScrollView(
-                      child: SelectableText(
-                        exportedBase64,
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 10,
-                          color: c.dim,
-                        ),
-                      ),
-                    ),
-                  ),
-                ] else ...[
-                  // Import tab
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          dl10n.wsPasteLayoutCodePrompt,
-                          style: TextStyle(fontSize: 12, color: c.dim),
-                        ),
-                      ),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        onPressed: () async {
-                          final data = await Clipboard.getData(
-                            Clipboard.kTextPlain,
-                          );
-                          if (!ctx.mounted) return;
-                          final text = data?.text?.trim() ?? '';
-                          if (text.isEmpty) {
-                            setDialogState(
-                              () => importError = dl10n.wsClipboardEmpty,
-                            );
-                            return;
-                          }
-                          importController.text = text;
-                          updateImportText(text);
-                        },
-                        icon: const Icon(LucideIcons.clipboardPaste, size: 14),
-                        label: Text(
-                          dl10n.wsPaste,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: importController,
-                    maxLines: 4,
-                    minLines: 3,
-                    onChanged: updateImportText,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                      color: c.text,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: '$kPlayerLayoutBase64Prefix...',
-                      filled: true,
-                      fillColor: c.bg,
-                      border: OutlineInputBorder(
-                        borderSide: BorderSide(color: c.line),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderSide: BorderSide(color: c.line),
-                      ),
-                      errorText: importError,
-                    ),
-                  ),
-                  if (decodedPreview != null) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: c.accentDim.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                        border: Border.all(color: c.accentLine),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                LucideIcons.circleCheck,
-                                size: 15,
-                                color: c.accent,
+                                tab.$3,
+                                size: 13,
+                                color: _activeTab == tab.$1 ? c.accent : c.dim,
                               ),
                               const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  decodedPreview!.primary.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.text,
-                                  ),
+                              Text(
+                                tab.$2,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: _activeTab == tab.$1
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: _activeTab == tab.$1 ? c.text : c.dim,
                                 ),
                               ),
-                              if (decodedPreview!.dependencies.isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: c.elevated,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(color: c.accentLine),
-                                  ),
-                                  child: Text(
-                                    dl10n.wsBundledSubLayoutCountBadge(
-                                      decodedPreview!.dependencies.length,
-                                    ),
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w600,
-                                      color: c.accent,
-                                    ),
-                                  ),
-                                ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          bucketSummaryRow(decodedPreview!.primary),
-                        ],
+                        ),
                       ),
                     ),
-                  ],
                 ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(dl10n.commonClose),
-            ),
-            if (activeTab == 0)
-              FilledButton.icon(
-                onPressed: () {
-                  AppHaptics.selection();
-                  unawaited(
-                    Clipboard.setData(ClipboardData(text: exportedBase64)),
-                  );
-                  setDialogState(() => copied = true);
-                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    SnackBar(
-                      content: Text(dl10n.wsLayoutBase64Copied),
-                    ),
-                  );
-                },
-                icon: Icon(
-                  copied ? LucideIcons.check : LucideIcons.copy,
-                  size: 15,
-                ),
-                label: Text(copied ? dl10n.commonCopied : dl10n.wsCopyBase64),
-              )
-            else
-              FilledButton.icon(
-                onPressed: decodedPreview == null
-                    ? null
-                    : () {
-                        final saved = ref
-                            .read(workspaceLayoutProvider.notifier)
-                            .importPresetBase64(importController.text);
-                        if (saved != null) {
-                          imported = saved;
-                          Navigator.of(ctx).pop();
-                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(
-                              content: Text(dl10n.wsImportedName(saved.name)),
-                            ),
-                          );
-                        } else {
-                          setDialogState(() {
-                            importError = dl10n.wsFailedToImportLayout;
-                          });
-                        }
-                      },
-                icon: const Icon(LucideIcons.download, size: 15),
-                label: Text(dl10n.wsConfirmImport),
               ),
+            ),
+            const SizedBox(height: 12),
+
+            if (_activeTab == 0) ...[
+              // Export tab
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: c.bg,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  border: Border.all(color: c.line),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(LucideIcons.layoutGrid, size: 14, color: c.accent),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            widget.effectiveName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: c.text,
+                            ),
+                          ),
+                        ),
+                        if ((widget.exportBundle?.dependencies.length ?? 0) > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.accentDim.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              dl10n.wsSubLayoutCountBadge(
+                                widget.exportBundle!.dependencies.length,
+                              ),
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: c.accent,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (widget.exportBundle != null) ...[
+                      const SizedBox(height: 8),
+                      _bucketSummaryRow(widget.exportBundle!.primary),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                constraints: const BoxConstraints(maxHeight: 110),
+                decoration: BoxDecoration(
+                  color: c.bg,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  border: Border.all(color: c.line),
+                ),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    widget.exportedBase64,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 10,
+                      color: c.dim,
+                    ),
+                  ),
+                ),
+              ),
+            ] else ...[
+              // Import tab
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      dl10n.wsPasteLayoutCodePrompt,
+                      style: TextStyle(fontSize: 12, color: c.dim),
+                    ),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () async {
+                      final data = await Clipboard.getData(
+                        Clipboard.kTextPlain,
+                      );
+                      if (!mounted) return;
+                      final text = data?.text?.trim() ?? '';
+                      if (text.isEmpty) {
+                        setState(
+                          () => _importError = context.l10n.wsClipboardEmpty,
+                        );
+                        return;
+                      }
+                      _importController.text = text;
+                      _updateImportText(text);
+                    },
+                    icon: const Icon(LucideIcons.clipboardPaste, size: 14),
+                    label: Text(
+                      dl10n.wsPaste,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _importController,
+                maxLines: 4,
+                minLines: 3,
+                onChanged: _updateImportText,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  color: c.text,
+                ),
+                decoration: InputDecoration(
+                  hintText: '$kPlayerLayoutBase64Prefix...',
+                  filled: true,
+                  fillColor: c.bg,
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide(color: c.line),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide(color: c.line),
+                  ),
+                  errorText: _importError,
+                ),
+              ),
+              if (_decodedPreview != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: c.accentDim.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                    border: Border.all(color: c.accentLine),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            LucideIcons.circleCheck,
+                            size: 15,
+                            color: c.accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _decodedPreview!.primary.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: c.text,
+                              ),
+                            ),
+                          ),
+                          if (_decodedPreview!.dependencies.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.elevated,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: c.accentLine),
+                              ),
+                              child: Text(
+                                dl10n.wsBundledSubLayoutCountBadge(
+                                  _decodedPreview!.dependencies.length,
+                                ),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.accent,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      _bucketSummaryRow(_decodedPreview!.primary),
+                    ],
+                  ),
+                ),
+              ],
+            ],
           ],
-        );
-      },
-    ),
-  );
-  importController.dispose();
-  return imported;
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(dl10n.commonClose),
+        ),
+        if (_activeTab == 0)
+          FilledButton.icon(
+            onPressed: () {
+              AppHaptics.selection();
+              unawaited(
+                Clipboard.setData(ClipboardData(text: widget.exportedBase64)),
+              );
+              setState(() => _copied = true);
+              ScaffoldMessenger.maybeOf(
+                context,
+              )?.showSnackBar(SnackBar(content: Text(dl10n.wsLayoutBase64Copied)));
+            },
+            icon: Icon(
+              _copied ? LucideIcons.check : LucideIcons.copy,
+              size: 15,
+            ),
+            label: Text(_copied ? dl10n.commonCopied : dl10n.wsCopyBase64),
+          )
+        else
+          FilledButton.icon(
+            onPressed: _decodedPreview == null
+                ? null
+                : () {
+                    final saved = ref
+                        .read(workspaceLayoutProvider.notifier)
+                        .importPresetBase64(_importController.text);
+                    if (saved != null) {
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      final msg = dl10n.wsImportedName(saved.name);
+                      Navigator.of(context).pop(saved);
+                      messenger?.showSnackBar(SnackBar(content: Text(msg)));
+                    } else {
+                      setState(() {
+                        _importError = dl10n.wsFailedToImportLayout;
+                      });
+                    }
+                  },
+            icon: const Icon(LucideIcons.download, size: 15),
+            label: Text(dl10n.wsConfirmImport),
+          ),
+      ],
+    );
+  }
 }
 
 /// Smoothly reveals an `upNextPreview` tile only when the current track is

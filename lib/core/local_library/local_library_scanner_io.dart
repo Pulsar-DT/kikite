@@ -182,6 +182,36 @@ Future<String?> writeEmbeddedCoverToCache(
   }
 }
 
+/// Deletes files in [coverCacheDirPath] that are not in [referencedPaths].
+/// Returns the number of deleted files.
+Future<int> pruneUnreferencedCoverCacheFiles(
+  String coverCacheDirPath,
+  Set<String> referencedPaths,
+) async {
+  if (coverCacheDirPath.trim().isEmpty) return 0;
+  final cacheDir = Directory(coverCacheDirPath);
+  if (!await cacheDir.exists()) return 0;
+  final normalizedRefs = <String>{
+    for (final path in referencedPaths)
+      if (path.trim().isNotEmpty) p.normalize(path),
+  };
+  var deleted = 0;
+  try {
+    await for (final entity in cacheDir.list(
+      recursive: false,
+      followLinks: false,
+    )) {
+      if (entity is! File) continue;
+      if (normalizedRefs.contains(p.normalize(entity.path))) continue;
+      try {
+        await entity.delete();
+        deleted++;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return deleted;
+}
+
 /// Reads a UTF-8 (with Latin-1 fallback) text file from [filePath].
 Future<String> readTextFileAtPath(String filePath) async {
   final file = File(filePath);

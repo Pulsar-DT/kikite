@@ -34,6 +34,11 @@ class _IntegrationsSettingsSectionState
   String? _error;
   String? _infoMsg;
   String? _loadedServerId;
+  bool _loadedIsOnzoku = false;
+  int _loadAllSeq = 0;
+  int _statusReqSeq = 0;
+  int? _statusInFlightSeq;
+  int _opSeq = 0;
   Timer? _pollTimer;
 
   @override
@@ -54,7 +59,8 @@ class _IntegrationsSettingsSectionState
   void _syncPoll() {
     final active =
         _status?.artistInfo.running == true ||
-        _status?.albumInfo.running == true;
+        _status?.albumInfo.running == true ||
+        _status?.listenBrainzSyncing == true;
     if (active && _pollTimer == null) {
       _pollTimer = Timer.periodic(
         const Duration(seconds: 2),
@@ -67,16 +73,30 @@ class _IntegrationsSettingsSectionState
   }
 
   Future<void> _loadAll() async {
+    final loadSeq = ++_loadAllSeq;
     final srv = ref.read(activeServerProvider);
     final client = ref.read(subsonicClientProvider);
-    _loadedServerId = srv?.id;
+    final targetServerId = srv?.id;
+    final targetIsOnzoku = srv?.isOnzoku ?? false;
+    final serverChanged =
+        targetServerId != _loadedServerId || targetIsOnzoku != _loadedIsOnzoku;
+    _loadedServerId = targetServerId;
+    _loadedIsOnzoku = targetIsOnzoku;
+    _statusReqSeq++;
+    _statusInFlightSeq = null;
     if (srv == null || !srv.isOnzoku || client == null) {
+      _opSeq++;
+      _tokenCtrl.clear();
+      _pollTimer?.cancel();
+      _pollTimer = null;
       if (mounted) {
         setState(() {
+          _busy = false;
           _loading = false;
           _status = null;
           _folders = const [];
           _selectedLibraryId = null;
+          _infoMsg = null;
           _error = null;
         });
       }
@@ -84,21 +104,39 @@ class _IntegrationsSettingsSectionState
       return;
     }
 
+    if (serverChanged) {
+      _opSeq++;
+      _tokenCtrl.clear();
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
     if (mounted) {
       setState(() {
+        if (serverChanged) {
+          _busy = false;
+          _status = null;
+          _folders = const [];
+          _selectedLibraryId = null;
+          _infoMsg = null;
+        }
         _loading = _status == null;
         _error = null;
       });
     }
 
-    List<MusicFolder> folders = _folders;
+    List<MusicFolder> folders = serverChanged ? const [] : _folders;
     try {
       folders = await client.getMusicFolders();
     } catch (_) {
       // Folder list is optional; default to all libraries.
     }
 
-    if (!mounted) return;
+    if (!mounted ||
+        loadSeq != _loadAllSeq ||
+        _loadedServerId != targetServerId ||
+        ref.read(activeServerProvider)?.id != targetServerId) {
+      return;
+    }
     final validSelected =
         _selectedLibraryId != null &&
         folders.any((f) => int.tryParse(f.id) == _selectedLibraryId);
@@ -111,19 +149,39 @@ class _IntegrationsSettingsSectionState
   }
 
   Future<void> _loadStatus({bool silent = false}) async {
+    if (!mounted) return;
+    final srv = ref.read(activeServerProvider);
     final client = ref.read(subsonicClientProvider);
-    if (client == null) return;
-    if (!silent && mounted) {
-      setState(() {
-        _loading = _status == null;
-        _error = null;
-      });
+    if (srv == null ||
+        !srv.isOnzoku ||
+        client == null ||
+        srv.id != _loadedServerId) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      return;
     }
+    if (silent && _statusInFlightSeq != null) return;
+    final seq = ++_statusReqSeq;
+    _statusInFlightSeq = seq;
+    final targetLibraryId = _selectedLibraryId;
+    final targetServerId = _loadedServerId;
     try {
+      if (!silent && mounted) {
+        setState(() {
+          _loading = _status == null;
+          _error = null;
+        });
+      }
       final st = await client.getOnzokuIntegrations(
-        libraryId: _selectedLibraryId,
+        libraryId: targetLibraryId,
       );
-      if (!mounted) return;
+      if (!mounted ||
+          seq != _statusReqSeq ||
+          _selectedLibraryId != targetLibraryId ||
+          _loadedServerId != targetServerId ||
+          ref.read(activeServerProvider)?.id != targetServerId) {
+        return;
+      }
       setState(() {
         _status = st;
         _loading = false;
@@ -131,19 +189,35 @@ class _IntegrationsSettingsSectionState
       });
       _syncPoll();
     } on SubsonicException catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          seq != _statusReqSeq ||
+          _selectedLibraryId != targetLibraryId ||
+          _loadedServerId != targetServerId ||
+          ref.read(activeServerProvider)?.id != targetServerId) {
+        return;
+      }
       setState(() {
         _loading = false;
         if (!silent) _error = e.message;
       });
       _syncPoll();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          seq != _statusReqSeq ||
+          _selectedLibraryId != targetLibraryId ||
+          _loadedServerId != targetServerId ||
+          ref.read(activeServerProvider)?.id != targetServerId) {
+        return;
+      }
       setState(() {
         _loading = false;
         if (!silent) _error = '$e';
       });
       _syncPoll();
+    } finally {
+      if (_statusInFlightSeq == seq) {
+        _statusInFlightSeq = null;
+      }
     }
   }
 
@@ -156,8 +230,32 @@ class _IntegrationsSettingsSectionState
     unawaited(_loadStatus());
   }
 
-  Future<void> _runOp(String okMsg, Future<void> Function() op) async {
+  Future<void> _runOp(
+    String okMsg,
+    Future<void> Function() op, {
+    VoidCallback? onSuccess,
+  }) async {
     if (_busy) return;
+    final opSeq = ++_opSeq;
+    final targetServerId = _loadedServerId;
+    final activeSrv = ref.read(activeServerProvider);
+    if (targetServerId == null ||
+        activeSrv == null ||
+        !activeSrv.isOnzoku ||
+        activeSrv.id != targetServerId ||
+        ref.read(subsonicClientProvider) == null) {
+      return;
+    }
+    bool isStillActive() {
+      if (!mounted) return false;
+      final cur = ref.read(activeServerProvider);
+      return opSeq == _opSeq &&
+          _loadedServerId == targetServerId &&
+          cur != null &&
+          cur.isOnzoku &&
+          cur.id == targetServerId;
+    }
+
     setState(() {
       _busy = true;
       _error = null;
@@ -165,14 +263,21 @@ class _IntegrationsSettingsSectionState
     });
     try {
       await op();
+      if (!isStillActive()) return;
+      onSuccess?.call();
       await _loadStatus();
-      if (mounted) setState(() => _infoMsg = okMsg);
+      if (!isStillActive()) return;
+      setState(() => _infoMsg = okMsg);
     } on SubsonicException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!isStillActive()) return;
+      setState(() => _error = e.message);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (!isStillActive()) return;
+      setState(() => _error = '$e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (isStillActive()) {
+        setState(() => _busy = false);
+      }
     }
   }
 
@@ -193,12 +298,16 @@ class _IntegrationsSettingsSectionState
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final srv = ref.watch(activeServerProvider);
     final client = ref.watch(subsonicClientProvider);
+    final canAct = !_busy && client != null && srv != null && srv.isOnzoku;
 
-    if (srv != null && srv.id != _loadedServerId) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_loadAll());
-      });
-    }
+    ref.listen<(String?, bool)>(
+      activeServerProvider.select((s) => (s?.id, s?.isOnzoku ?? false)),
+      (prev, next) {
+        if (next != (_loadedServerId, _loadedIsOnzoku)) {
+          unawaited(_loadAll());
+        }
+      },
+    );
 
     final st = _status;
     final linked = st?.listenBrainzLinked == true;
@@ -354,7 +463,7 @@ class _IntegrationsSettingsSectionState
                       children: [
                         FilledButton.icon(
                           key: const Key('settings-integrations-lb-sync'),
-                          onPressed: _busy || client == null
+                          onPressed: !canAct
                               ? null
                               : () => unawaited(
                                   _runOp(
@@ -367,7 +476,7 @@ class _IntegrationsSettingsSectionState
                         ),
                         OutlinedButton.icon(
                           key: const Key('settings-integrations-lb-unlink'),
-                          onPressed: _busy || client == null
+                          onPressed: !canAct
                               ? null
                               : () => unawaited(
                                   _runOp(
@@ -392,7 +501,10 @@ class _IntegrationsSettingsSectionState
                     TextField(
                       key: const Key('settings-integrations-lb-token'),
                       controller: _tokenCtrl,
-                      enabled: !_busy,
+                      enabled: canAct,
+                      obscureText: true,
+                      autocorrect: false,
+                      enableSuggestions: false,
                       decoration: InputDecoration(
                         labelText: l10n.setAIntLbUserTokenLabel,
                       ),
@@ -402,20 +514,23 @@ class _IntegrationsSettingsSectionState
                       alignment: Alignment.centerLeft,
                       child: FilledButton.icon(
                         key: const Key('settings-integrations-lb-link'),
-                        onPressed: _busy || client == null
+                        onPressed: !canAct
                             ? null
                             : () {
-                                final tokenRequiredMsg =
-                                    l10n.setAIntTokenRequired;
+                                final tok = _tokenCtrl.text.trim();
+                                if (tok.isEmpty) {
+                                  setState(() {
+                                    _error = l10n.setAIntTokenRequired;
+                                    _infoMsg = null;
+                                  });
+                                  return;
+                                }
                                 unawaited(
-                                  _runOp(l10n.setAIntLbLinked, () async {
-                                    final tok = _tokenCtrl.text.trim();
-                                    if (tok.isEmpty) {
-                                      throw StateError(tokenRequiredMsg);
-                                    }
-                                    await client.linkListenBrainz(token: tok);
-                                    if (mounted) _tokenCtrl.clear();
-                                  }),
+                                  _runOp(
+                                    l10n.setAIntLbLinked,
+                                    () => client.linkListenBrainz(token: tok),
+                                    onSuccess: _tokenCtrl.clear,
+                                  ),
                                 );
                               },
                         icon: const Icon(LucideIcons.link, size: 15),
@@ -496,10 +611,7 @@ class _IntegrationsSettingsSectionState
                     children: [
                       OutlinedButton.icon(
                         key: const Key('settings-integrations-mb-artist'),
-                        onPressed:
-                            _busy ||
-                                client == null ||
-                                st?.artistInfo.running == true
+                        onPressed: !canAct || st?.artistInfo.running == true
                             ? null
                             : () => unawaited(
                                 _runOp(
@@ -514,10 +626,7 @@ class _IntegrationsSettingsSectionState
                       ),
                       OutlinedButton.icon(
                         key: const Key('settings-integrations-mb-album'),
-                        onPressed:
-                            _busy ||
-                                client == null ||
-                                st?.albumInfo.running == true
+                        onPressed: !canAct || st?.albumInfo.running == true
                             ? null
                             : () => unawaited(
                                 _runOp(

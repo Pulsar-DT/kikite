@@ -120,8 +120,6 @@ Stream<SessionSseEvent> openSessionSseStream(
             return;
           }
           if (resp.statusCode != 200) {
-            watchdog?.cancel();
-            watchdog = null;
             unawaited(
               resp.stream
                   .listen((_) {}, onError: (Object _) {})
@@ -132,6 +130,9 @@ Stream<SessionSseEvent> openSessionSseStream(
               controller.addError(
                 SessionSseHttpException(resp.statusCode, uri: uri),
               );
+            }
+            cleanup();
+            if (!controller.isClosed) {
               await controller.close();
             }
             return;
@@ -155,9 +156,8 @@ Stream<SessionSseEvent> openSessionSseStream(
               controller.addError(err, st);
             },
             onDone: () {
-              watchdog?.cancel();
-              watchdog = null;
-              if (!cancelled && !controller.isClosed) {
+              cleanup();
+              if (!controller.isClosed) {
                 unawaited(controller.close());
               }
             },
@@ -192,13 +192,14 @@ Stream<SessionSseEvent> openSessionSseStream(
             cancelOnError: false,
           );
         } catch (err, st) {
-          watchdog?.cancel();
-          watchdog = null;
           if (cancelled && _isExpectedSseDisconnectError(err)) {
             return;
           }
           if (!cancelled && !controller.isClosed && controller.hasListener) {
             controller.addError(err, st);
+          }
+          cleanup();
+          if (!controller.isClosed) {
             await controller.close();
           }
         }

@@ -55,6 +55,15 @@ class VisualizerPlugin(
     private var pollActive: Boolean = false
 
     @Volatile
+    private var userRequestedStart: Boolean = false
+
+    @Volatile
+    private var hostStopped: Boolean = false
+
+    @Volatile
+    private var disposed: Boolean = false
+
+    @Volatile
     private var eventSink: EventChannel.EventSink? = null
 
     @Volatile
@@ -139,6 +148,30 @@ class VisualizerPlugin(
         KikiteAudioTap.install()
         methodChannel.setMethodCallHandler(this)
         eventChannel.setStreamHandler(this)
+        // Notify an already-running Dart isolate (e.g., MainActivity reopened
+        // onto a surviving cached FlutterEngine while audio is playing) so it
+        // cleanly re-subscribes to the EventChannel and restarts polling.
+        mainHandler.post {
+            if (!disposed) {
+                runCatching { methodChannel.invokeMethod("reattach", null) }
+            }
+        }
+    }
+
+    fun onHostStart() {
+        if (disposed) return
+        hostStopped = false
+        if (userRequestedStart && !pollActive) {
+            startPolling()
+        }
+    }
+
+    fun onHostStop() {
+        if (disposed) return
+        hostStopped = true
+        stopPolling()
+        lastEmitMs = 0L
+        resetDspPending = true
     }
 
     private fun startPolling() {
@@ -173,7 +206,10 @@ class VisualizerPlugin(
                 if (sessionId > 0) {
                     activeSessionId = sessionId
                 }
-                startPolling()
+                userRequestedStart = true
+                if (!hostStopped) {
+                    startPolling()
+                }
                 result.success("ok")
             }
             "pause" -> {
@@ -197,12 +233,14 @@ class VisualizerPlugin(
     }
 
     private fun pauseVisualizer() {
+        userRequestedStart = false
         stopPolling()
         lastEmitMs = 0L
         resetDspPending = true
     }
 
     private fun stopVisualizer() {
+        userRequestedStart = false
         stopPolling()
         activeSessionId = -1
         lastEmitMs = 0L
@@ -210,11 +248,18 @@ class VisualizerPlugin(
     }
 
     fun dispose(clearChannelHandlers: Boolean = true) {
+        disposed = true
         stopVisualizer()
         pollThread?.quitSafely()
         pollThread = null
         pollHandler = null
+        val sinkToEnd = eventSink
         eventSink = null
+        if (clearChannelHandlers && sinkToEnd != null) {
+            mainHandler.post {
+                runCatching { sinkToEnd.endOfStream() }
+            }
+        }
         if (clearChannelHandlers) {
             methodChannel.setMethodCallHandler(null)
             eventChannel.setStreamHandler(null)

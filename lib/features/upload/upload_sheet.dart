@@ -775,7 +775,7 @@ class _UploadDialogState extends ConsumerState<_UploadDialog> {
         item.statusDetail = null;
       });
 
-      final cancelClient = http.Client();
+      final cancelClient = client.createCancellableHttpClient();
       _activeCancelClient = cancelClient;
       var lastProgressTick = 0;
 
@@ -1896,7 +1896,7 @@ class _ManageUploadsPane extends ConsumerWidget {
                 ),
                 onTap: () {
                   Navigator.of(context).pop();
-                  context.push('/album/${alb.id}');
+                  context.push('/album/${Uri.encodeComponent(alb.id)}');
                 },
               ),
         ],
@@ -2047,7 +2047,9 @@ class _ShareUploadDialogState extends ConsumerState<_ShareUploadDialog> {
           if (mounted) setState(() => _doneCount++);
           continue;
         }
-        final uploadCancelClient = ownedHttp ? http.Client() : null;
+        final uploadCancelClient = ownedHttp
+            ? client.createCancellableHttpClient()
+            : null;
         _activeUploadCancelClient = uploadCancelClient;
         try {
           final dlResp = await downloader

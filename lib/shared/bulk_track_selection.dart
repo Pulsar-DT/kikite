@@ -282,7 +282,11 @@ class SelectableTrackRow extends ConsumerWidget {
                             track.albumId.isNotEmpty
                         ? () {
                             onNavigateAway?.call();
-                            unawaited(context.push('/album/${track.albumId}'));
+                            unawaited(
+                              context.push(
+                                '/album/${Uri.encodeComponent(track.albumId)}',
+                              ),
+                            );
                           }
                         : null,
                     onMenuPressed: showMenuAt,

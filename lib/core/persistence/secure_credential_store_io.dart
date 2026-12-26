@@ -351,10 +351,15 @@ class _EncryptedFileCredentialStore implements SecureCredentialStore {
     final tmp = File('${target.path}.tmp');
     await tmp.writeAsBytes(bytes, flush: true);
     await _chmodPosix(tmp.path, '0600');
-    if (await target.exists()) {
+    try {
+      await tmp.rename(target.path);
+    } on FileSystemException {
+      if (!Platform.isWindows || !await target.exists()) {
+        rethrow;
+      }
       await target.delete();
+      await tmp.rename(target.path);
     }
-    await tmp.rename(target.path);
   }
 
   static Future<void> _chmodPosix(String path, String mode) async {

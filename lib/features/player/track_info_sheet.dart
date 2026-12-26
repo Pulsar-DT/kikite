@@ -284,51 +284,92 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                           ),
                           if (t.formattedArtist.isNotEmpty) ...[
                             const SizedBox(height: 3),
-                            Text(
-                              t.formattedArtist,
-                              style: TextStyle(
-                                color: c.accent,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
+                            GestureDetector(
+                              onTap: (hasAccount &&
+                                      t.navigableArtists
+                                          .any((a) => a.id.isNotEmpty))
+                                  ? () => unawaited(
+                                        navigateToArtistOrPick(
+                                          context,
+                                          t.navigableArtists,
+                                          onBeforeNavigate: () {
+                                            if (Navigator.of(context)
+                                                .canPop()) {
+                                              Navigator.of(context).pop();
+                                            }
+                                            widget.onNavigateAway?.call();
+                                          },
+                                        ),
+                                      )
+                                  : null,
+                              child: Text(
+                                t.formattedArtist,
+                                style: TextStyle(
+                                  color: c.accent,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
                           if (t.album.isNotEmpty) ...[
                             const SizedBox(height: 2),
-                            Text(
-                              t.album,
-                              style: TextStyle(color: c.dim, fontSize: 12.5),
+                            GestureDetector(
+                              onTap: (hasAccount && t.albumId.isNotEmpty)
+                                  ? () {
+                                      final router = GoRouter.of(context);
+                                      Navigator.of(context).pop();
+                                      widget.onNavigateAway?.call();
+                                      unawaited(
+                                        router.push(
+                                          '/album/${Uri.encodeComponent(t.albumId)}',
+                                        ),
+                                      );
+                                    }
+                                  : null,
+                              child: Text(
+                                t.album,
+                                style: TextStyle(color: c.dim, fontSize: 12.5),
+                              ),
                             ),
                           ],
                           if (hasAccount) ...[
                             const SizedBox(height: 8),
                             Row(
                               children: [
-                                StarRatingBar(
-                                  rating: currentRating,
-                                  size: 20,
-                                  showClearButton: true,
-                                  onChanged: (next) async {
-                                    final prev = currentRating;
-                                    setState(() => _ratingOverride = next);
-                                    final ok = await submitItemRating(
-                                      context,
-                                      ref,
-                                      itemId: t.id,
-                                      rating: next,
-                                      isTrack: true,
-                                      albumId: t.albumId.isNotEmpty
-                                          ? t.albumId
-                                          : null,
-                                      artistId: t.artistId.isNotEmpty
-                                          ? t.artistId
-                                          : null,
-                                      showToast: false,
-                                    );
-                                    if (!ok && mounted) {
-                                      setState(() => _ratingOverride = prev);
-                                    }
-                                  },
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: StarRatingBar(
+                                      rating: currentRating,
+                                      size: 20,
+                                      showClearButton: true,
+                                      onChanged: (next) async {
+                                        final prev = currentRating;
+                                        setState(() => _ratingOverride = next);
+                                        final ok = await submitItemRating(
+                                          context,
+                                          ref,
+                                          itemId: t.id,
+                                          rating: next,
+                                          isTrack: true,
+                                          albumId: t.albumId.isNotEmpty
+                                              ? t.albumId
+                                              : null,
+                                          artistId: t.artistId.isNotEmpty
+                                              ? t.artistId
+                                              : null,
+                                          showToast: false,
+                                        );
+                                        if (!ok && mounted) {
+                                          setState(
+                                            () => _ratingOverride = prev,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ),
                                 ),
                                 const Spacer(),
                                 IconButton(
@@ -526,9 +567,14 @@ class _TrackInfoBodyState extends ConsumerState<_TrackInfoBody> {
                           contributors: entry.value,
                           canNavigate: hasAccount,
                           onArtistTap: (artistId) {
+                            final router = GoRouter.of(context);
                             Navigator.of(context).pop();
                             widget.onNavigateAway?.call();
-                            unawaited(context.push('/artist/$artistId'));
+                            unawaited(
+                              router.push(
+                                '/artist/${Uri.encodeComponent(artistId)}',
+                              ),
+                            );
                           },
                         ),
                       if (t.works.isNotEmpty)

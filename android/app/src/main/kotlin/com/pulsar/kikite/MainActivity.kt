@@ -34,12 +34,9 @@ class MainActivity : AudioServiceActivity() {
     private val deepLinkChannel = "kikite/deeplink"
     private val appIconChannel = "kikite/app_icon"
     private val castPermissionsChannel = "com.pulsar.kikite/cast_permissions"
-    private val mediaArtChannel = "com.pulsar.kikite/media_art"
     private val deviceInfoChannel = "kikite/device_info"
     private val batteryChannel = "com.pulsar.kikite/battery"
     private val notificationsChannel = "com.pulsar.kikite/notifications"
-    private val androidLifecycleChannel = "com.pulsar.kikite/android_lifecycle"
-    private val mediaWidgetChannel = "com.pulsar.kikite/media_widget"
     private val platformModeChannel = "com.pulsar.kikite/platform_mode"
     private val outputSwitcherChannel = "kikite/output_switcher"
     private val permissionsPrefsName = "kikite_permissions"
@@ -47,6 +44,7 @@ class MainActivity : AudioServiceActivity() {
     private val reqNearbyWifiDevices = 4102
     private val reqPostNotifications = 4103
     private var methodChannel: MethodChannel? = null
+    private val uiBoundChannels = mutableListOf<MethodChannel>()
     private var storageFolderPlugin: StorageFolderPlugin? = null
     private var visualizerPlugin: VisualizerPlugin? = null
     private var androidUpdaterPlugin: AndroidUpdaterPlugin? = null
@@ -72,7 +70,7 @@ class MainActivity : AudioServiceActivity() {
         // (e.g. SystemUI MediaBrowser kept AudioService alive), dispose that
         // stale engine before attaching so we start with a clean surface and
         // fresh LifecycleChannel instead of reattaching to a frozen engine.
-        if (detachedWhileIdle && !playbackActive && activeActivity?.get() == null) {
+        if (detachedWhileIdle && !playbackActive && !KikiteAudioTap.hasPlayingSink() && activeActivity?.get() == null) {
             detachedWhileIdle = false
             disposeCachedEngineAndIdleService()
         }
@@ -102,6 +100,16 @@ class MainActivity : AudioServiceActivity() {
             engine.lifecycleChannel.aWindowIsFocused()
             engine.lifecycleChannel.appIsResumed()
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visualizerPlugin?.onHostStart()
+    }
+
+    override fun onStop() {
+        visualizerPlugin?.onHostStop()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -179,25 +187,35 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         activeActivity = WeakReference(this)
         activeEngine = flutterEngine
+        if (KikiteAudioTap.hasPlayingSink()) {
+            playbackActive = true
+            detachedWhileIdle = false
+        }
         val dartAlreadyReady = isDartReady(flutterEngine)
         val launchLink = intent?.dataString
         val launchVoiceSearch = extractVoiceSearchQuery(intent)
 
-        methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, deepLinkChannel).apply {
-            setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "getInitialLink" -> {
-                        markDartReady(flutterEngine)
-                        result.success(initialLink)
-                        initialLink = null
-                    }
-                    "getPendingVoiceSearch" -> {
-                        markDartReady(flutterEngine)
-                        result.success(pendingVoiceSearch)
-                        pendingVoiceSearch = null
-                    }
-                    else -> result.notImplemented()
+        uiBoundChannels.clear()
+        fun registerUiChannel(name: String, handler: MethodChannel.MethodCallHandler): MethodChannel {
+            return MethodChannel(flutterEngine.dartExecutor.binaryMessenger, name).also { ch ->
+                ch.setMethodCallHandler(handler)
+                uiBoundChannels.add(ch)
+            }
+        }
+
+        methodChannel = registerUiChannel(deepLinkChannel) { call, result ->
+            when (call.method) {
+                "getInitialLink" -> {
+                    markDartReady(flutterEngine)
+                    result.success(initialLink)
+                    initialLink = null
                 }
+                "getPendingVoiceSearch" -> {
+                    markDartReady(flutterEngine)
+                    result.success(pendingVoiceSearch)
+                    pendingVoiceSearch = null
+                }
+                else -> result.notImplemented()
             }
         }
 
@@ -212,7 +230,7 @@ class MainActivity : AudioServiceActivity() {
             initialLink = launchLink
             pendingVoiceSearch = launchVoiceSearch
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, appIconChannel).setMethodCallHandler { call, result ->
+        registerUiChannel(appIconChannel) { call, result ->
             if (call.method == "setAccentIcon") {
                 val accentId = call.arguments as? String ?: "teal"
                 setAccentLauncherIcon(accentId)
@@ -221,38 +239,22 @@ class MainActivity : AudioServiceActivity() {
                 result.notImplemented()
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, castPermissionsChannel).setMethodCallHandler { call, result ->
+        registerUiChannel(castPermissionsChannel) { call, result ->
             if (call.method == "ensureNearbyWifiPermission") {
                 ensureNearbyWifiPermission(result)
             } else {
                 result.notImplemented()
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaArtChannel).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "setAllowedOrigins" -> {
-                    val rawOrigins = when (val args = call.arguments) {
-                        is List<*> -> args.filterIsInstance<String>()
-                        is Map<*, *> -> (args["origins"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                        else -> emptyList()
-                    }
-                    MediaItemContentProvider.setAllowedOrigins(applicationContext, rawOrigins)
-                    result.success(null)
-                }
-                "getArtAuthority" -> {
-                    result.success("${applicationContext.packageName}.media")
-                }
-                else -> result.notImplemented()
-            }
-        }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, deviceInfoChannel).setMethodCallHandler { call, result ->
+        bindBackgroundSafeChannels(flutterEngine, applicationContext)
+        registerUiChannel(deviceInfoChannel) { call, result ->
             if (call.method == "getDeviceName") {
                 result.success(resolveAndroidDeviceName())
             } else {
                 result.notImplemented()
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, batteryChannel).setMethodCallHandler { call, result ->
+        registerUiChannel(batteryChannel) { call, result ->
             when (call.method) {
                 "isIgnoringBatteryOptimizations" -> {
                     result.success(isIgnoringBatteryOptimizations())
@@ -263,7 +265,7 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, notificationsChannel).setMethodCallHandler { call, result ->
+        registerUiChannel(notificationsChannel) { call, result ->
             when (call.method) {
                 "isNotificationPermissionGranted" -> {
                     result.success(isNotificationPermissionGranted())
@@ -279,56 +281,13 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, androidLifecycleChannel).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "setPlaybackActive" -> {
-                    val playing = when (val args = call.arguments) {
-                        is Boolean -> args
-                        is Map<*, *> -> args["playing"] == true
-                        else -> false
-                    }
-                    playbackActive = playing
-                    if (playing) {
-                        detachedWhileIdle = false
-                    }
-                    result.success(null)
-                }
-                else -> result.notImplemented()
-            }
-        }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaWidgetChannel).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "updateWidget" -> {
-                    val args = call.arguments as? Map<*, *>
-                    if (args != null) {
-                        val hasTrack = args["hasTrack"] == true
-                        val title = args["title"] as? String ?: ""
-                        val artist = args["artist"] as? String ?: ""
-                        val album = args["album"] as? String ?: ""
-                        val playing = args["playing"] == true
-                        val artUri = args["artUri"] as? String
-                        KikiteMediaWidgetUpdater.updateState(
-                            context = applicationContext,
-                            hasTrack = hasTrack,
-                            title = title,
-                            artist = artist,
-                            album = album,
-                            playing = playing,
-                            artUri = artUri,
-                        )
-                    }
-                    result.success(null)
-                }
-                else -> result.notImplemented()
-            }
-        }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, platformModeChannel).setMethodCallHandler { call, result ->
+        registerUiChannel(platformModeChannel) { call, result ->
             when (call.method) {
                 "isTelevision" -> result.success(isTelevisionDevice())
                 else -> result.notImplemented()
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, outputSwitcherChannel).setMethodCallHandler { call, result ->
+        registerUiChannel(outputSwitcherChannel) { call, result ->
             when (call.method) {
                 "showOutputSwitcher" -> result.success(showSystemOutputSwitcher())
                 else -> result.notImplemented()
@@ -424,7 +383,13 @@ class MainActivity : AudioServiceActivity() {
         val isCurrentOwner = activeActivity?.get() === this
         if (isCurrentOwner) {
             activeActivity = null
+            for (channel in uiBoundChannels) {
+                channel.setMethodCallHandler(null)
+            }
         }
+        uiBoundChannels.clear()
+        methodChannel = null
+        activeEngine = null
         pendingNearbyWifiResult?.success(false)
         pendingNearbyWifiResult = null
         postNotificationsRequestInFlight = false
@@ -436,7 +401,8 @@ class MainActivity : AudioServiceActivity() {
         visualizerPlugin = null
         storageFolderPlugin?.dispose(clearChannelHandlers = isCurrentOwner)
         storageFolderPlugin = null
-        val shouldCleanIdleEngine = isCurrentOwner && !isChangingConfigurations && !playbackActive
+        val isPlayingNow = playbackActive || KikiteAudioTap.hasPlayingSink()
+        val shouldCleanIdleEngine = isCurrentOwner && !isChangingConfigurations && !isPlayingNow
         super.onDestroy()
         if (shouldCleanIdleEngine) {
             detachedWhileIdle = true
@@ -633,6 +599,10 @@ class MainActivity : AudioServiceActivity() {
     }
 
     companion object {
+        private const val MEDIA_ART_CHANNEL = "com.pulsar.kikite/media_art"
+        private const val ANDROID_LIFECYCLE_CHANNEL = "com.pulsar.kikite/android_lifecycle"
+        private const val MEDIA_WIDGET_CHANNEL = "com.pulsar.kikite/media_widget"
+
         private var activeActivity: WeakReference<MainActivity>? = null
 
         @Volatile
@@ -649,6 +619,79 @@ class MainActivity : AudioServiceActivity() {
 
         private fun markDartReady(engine: FlutterEngine) {
             dartReadyEngines.add(engine)
+        }
+
+        /**
+         * Registers channels that only need [applicationContext] and must keep
+         * serving background playback (Android Auto, widget, lifecycle sync)
+         * after [MainActivity] is destroyed, without capturing any Activity
+         * or Window reference.
+         */
+        private fun bindBackgroundSafeChannels(
+            flutterEngine: FlutterEngine,
+            appContext: Context,
+        ) {
+            val messenger = flutterEngine.dartExecutor.binaryMessenger
+            MethodChannel(messenger, MEDIA_ART_CHANNEL).setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setAllowedOrigins" -> {
+                        val rawOrigins = when (val args = call.arguments) {
+                            is List<*> -> args.filterIsInstance<String>()
+                            is Map<*, *> -> (args["origins"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                            else -> emptyList()
+                        }
+                        MediaItemContentProvider.setAllowedOrigins(appContext, rawOrigins)
+                        result.success(null)
+                    }
+                    "getArtAuthority" -> {
+                        result.success("${appContext.packageName}.media")
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+            MethodChannel(messenger, ANDROID_LIFECYCLE_CHANNEL).setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setPlaybackActive" -> {
+                        val playing = when (val args = call.arguments) {
+                            is Boolean -> args
+                            is Map<*, *> -> args["playing"] == true
+                            else -> false
+                        }
+                        playbackActive = playing
+                        if (playing) {
+                            detachedWhileIdle = false
+                        }
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+            MethodChannel(messenger, MEDIA_WIDGET_CHANNEL).setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "updateWidget" -> {
+                        val args = call.arguments as? Map<*, *>
+                        if (args != null) {
+                            val hasTrack = args["hasTrack"] == true
+                            val title = args["title"] as? String ?: ""
+                            val artist = args["artist"] as? String ?: ""
+                            val album = args["album"] as? String ?: ""
+                            val playing = args["playing"] == true
+                            val artUri = args["artUri"] as? String
+                            KikiteMediaWidgetUpdater.updateState(
+                                context = appContext,
+                                hasTrack = hasTrack,
+                                title = title,
+                                artist = artist,
+                                album = album,
+                                playing = playing,
+                                artUri = artUri,
+                            )
+                        }
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         }
     }
 }

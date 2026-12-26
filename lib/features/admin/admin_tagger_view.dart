@@ -16,23 +16,27 @@ class AdminTaggerTab extends StatefulWidget {
     required this.client,
     required this.status,
     required this.onRefresh,
+    this.onStatusUpdated,
   });
 
   final SubsonicClient client;
   final TaggerStatus? status;
   final Future<void> Function() onRefresh;
+  final ValueChanged<TaggerStatus>? onStatusUpdated;
 
   @override
   State<AdminTaggerTab> createState() => _AdminTaggerTabState();
 }
 
 class _AdminTaggerTabState extends State<AdminTaggerTab> {
+  TaggerStatus? _status;
   late TaggerConfig _draft;
   late TextEditingController _pathTemplateCtrl;
   bool _dirty = false;
   bool _saving = false;
   bool _installingAction = false;
   bool _previewing = false;
+  bool _installPollInFlight = false;
   List<String> _previewSamples = const [];
   String? _actionError;
   Timer? _installPollTimer;
@@ -40,7 +44,8 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
   @override
   void initState() {
     super.initState();
-    _draft = widget.status?.config ?? const TaggerConfig();
+    _status = widget.status;
+    _draft = _status?.config ?? const TaggerConfig();
     _pathTemplateCtrl = TextEditingController(text: _draft.pathTemplate);
     _syncInstallPoll();
   }
@@ -48,8 +53,11 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
   @override
   void didUpdateWidget(covariant AdminTaggerTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_dirty && widget.status != null) {
-      final nextCfg = widget.status!.config;
+    if (widget.status != oldWidget.status) {
+      _status = widget.status;
+    }
+    if (!_dirty && _status != null) {
+      final nextCfg = _status!.config;
       if (nextCfg.pathTemplate != _draft.pathTemplate) {
         _pathTemplateCtrl.text = nextCfg.pathTemplate;
       }
@@ -66,15 +74,40 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
   }
 
   void _syncInstallPoll() {
-    final installing = widget.status?.installing == true;
+    final installing = _status?.installing == true;
     if (installing && _installPollTimer == null) {
       _installPollTimer = Timer.periodic(
         const Duration(seconds: 3),
-        (_) => unawaited(widget.onRefresh()),
+        (_) => unawaited(_pollTaggerStatus()),
       );
     } else if (!installing && _installPollTimer != null) {
       _installPollTimer?.cancel();
       _installPollTimer = null;
+    }
+  }
+
+  Future<void> _pollTaggerStatus() async {
+    if (_installPollInFlight || !mounted) return;
+    _installPollInFlight = true;
+    try {
+      final next = await widget.client.getTaggerStatus();
+      if (!mounted) return;
+      setState(() {
+        _status = next;
+        if (!_dirty) {
+          final nextCfg = next.config;
+          if (nextCfg.pathTemplate != _draft.pathTemplate) {
+            _pathTemplateCtrl.text = nextCfg.pathTemplate;
+          }
+          _draft = nextCfg;
+        }
+      });
+      widget.onStatusUpdated?.call(next);
+      _syncInstallPoll();
+    } catch (_) {
+      // Background poll failure surfaces on manual refresh.
+    } finally {
+      _installPollInFlight = false;
     }
   }
 
@@ -183,7 +216,7 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final l10n = context.l10n;
-    final status = widget.status;
+    final status = _status;
     final presets = status?.presets ?? const <TaggerTemplatePreset>[];
 
     return ListView(

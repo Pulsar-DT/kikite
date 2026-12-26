@@ -433,7 +433,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                   trailing: l10n.miscStatsPlaysCount(stats.topArtists[i].playCount),
                   circular: true,
                   onTap: stats.topArtists[i].id.isNotEmpty
-                      ? () => context.push('/artist/${stats.topArtists[i].id}')
+                      ? () => context.push(
+                            '/artist/${Uri.encodeComponent(stats.topArtists[i].id)}',
+                          )
                       : null,
                   onContextMenu: stats.topArtists[i].id.isNotEmpty
                       ? (pos) => showArtistContextMenu(
@@ -467,7 +469,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                   subtitle: stats.topAlbums[i].artist,
                   trailing: l10n.miscStatsPlaysCount(stats.topAlbums[i].playCount),
                   onTap: stats.topAlbums[i].id.isNotEmpty
-                      ? () => context.push('/album/${stats.topAlbums[i].id}')
+                      ? () => context.push(
+                            '/album/${Uri.encodeComponent(stats.topAlbums[i].id)}',
+                          )
                       : null,
                   onContextMenu: stats.topAlbums[i].id.isNotEmpty
                       ? (pos) => showAlbumContextMenu(

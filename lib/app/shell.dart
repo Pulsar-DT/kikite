@@ -1991,9 +1991,13 @@ class _DesktopSidebar extends ConsumerWidget {
                         for (final pl in playlists)
                           _SidebarPlaylistItem(
                             playlist: pl,
-                            selected: currentPath == '/playlist/${pl.id}',
+                            selected:
+                                currentPath ==
+                                '/playlist/${Uri.encodeComponent(pl.id)}',
                             collapsed: true,
-                            onTap: () => context.push('/playlist/${pl.id}'),
+                            onTap: () => context.push(
+                              '/playlist/${Uri.encodeComponent(pl.id)}',
+                            ),
                           ),
                       ],
                     ],
@@ -2083,8 +2087,12 @@ class _DesktopSidebar extends ConsumerWidget {
                         for (final pl in playlists)
                           _SidebarPlaylistItem(
                             playlist: pl,
-                            selected: currentPath == '/playlist/${pl.id}',
-                            onTap: () => context.push('/playlist/${pl.id}'),
+                            selected:
+                                currentPath ==
+                                '/playlist/${Uri.encodeComponent(pl.id)}',
+                            onTap: () => context.push(
+                              '/playlist/${Uri.encodeComponent(pl.id)}',
+                            ),
                           ),
                     ],
                   ),

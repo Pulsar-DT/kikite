@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kikite/l10n/l10n.dart';
@@ -8,6 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/api/subsonic_models.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../shared/widgets/star_rating.dart';
 import '../../player/player_widgets.dart';
@@ -55,6 +57,12 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
     final l10n = context.l10n;
     final pb = ref.watch(playbackProvider);
     final track = pb.currentTrack;
+    final activeSrv = ref.watch(activeServerProvider);
+    final publicShare = ref.watch(publicShareSessionProvider);
+    final hasAccount =
+        track != null &&
+        activeSrv != null &&
+        !usesPublicShareFor(activeSrv, publicShare, track.id);
 
     final align = tile.infoAlign;
     final crossAlign = switch (align) {
@@ -124,9 +132,6 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
         final headerSize = (10.0 * scale * heightFactor).clamp(9.0, 14.0);
         final specsSize = (11.0 * scale * heightFactor).clamp(9.5, 15.0);
 
-        final artistNav = track.navigableArtists.isNotEmpty
-            ? track.navigableArtists.first
-            : null;
         final isStarred = track.starred.isNotEmpty;
 
         Widget buildTitleColumn() {
@@ -183,71 +188,40 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
           if (combine) {
             lines.add(const SizedBox(height: 2));
             lines.add(
-              GestureDetector(
-                onTap: artistNav != null && artistNav.id.isNotEmpty
-                    ? () {
-                        ref
-                            .read(playerSurfaceProvider.notifier)
-                            .collapseToMini();
-                        unawaited(context.push('/artist/${artistNav.id}'));
-                      }
-                    : null,
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: track.formattedArtist,
-                        style: TextStyle(
-                          color: tile.accentArtist
-                              ? tileColors.accent
-                              : tileColors.dim,
-                          fontWeight: tile.accentArtist
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                        ),
-                      ),
-                      TextSpan(
-                        text: ' · ${track.album}',
-                        style: TextStyle(color: tileColors.faint),
-                      ),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: textAlign,
-                  style: TextStyle(fontSize: artistSize, height: 1.2),
-                ),
+              _WorkspaceArtistAlbumText(
+                track: track,
+                showAlbum: true,
+                canNavigate: hasAccount,
+                accentArtist: tile.accentArtist,
+                artistAccentColor: tileColors.accent,
+                artistDimColor: tileColors.dim,
+                joinerColor: tileColors.faint,
+                albumColor: tileColors.faint,
+                fontSize: artistSize,
+                textAlign: textAlign,
+                onNavigateAway: () => ref
+                    .read(playerSurfaceProvider.notifier)
+                    .collapseToMini(),
               ),
             );
           } else {
             if (hasArtist && h >= 38) {
               lines.add(const SizedBox(height: 2));
               lines.add(
-                GestureDetector(
-                  onTap: artistNav != null && artistNav.id.isNotEmpty
-                      ? () {
-                          ref
-                              .read(playerSurfaceProvider.notifier)
-                              .collapseToMini();
-                          unawaited(context.push('/artist/${artistNav.id}'));
-                        }
-                      : null,
-                  child: Text(
-                    track.formattedArtist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: textAlign,
-                    style: TextStyle(
-                      fontSize: artistSize,
-                      fontWeight: tile.accentArtist
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      height: 1.2,
-                      color: tile.accentArtist
-                          ? tileColors.accent
-                          : tileColors.dim,
-                    ),
-                  ),
+                _WorkspaceArtistAlbumText(
+                  track: track,
+                  showAlbum: false,
+                  canNavigate: hasAccount,
+                  accentArtist: tile.accentArtist,
+                  artistAccentColor: tileColors.accent,
+                  artistDimColor: tileColors.dim,
+                  joinerColor: tileColors.faint,
+                  albumColor: tileColors.faint,
+                  fontSize: artistSize,
+                  textAlign: textAlign,
+                  onNavigateAway: () => ref
+                      .read(playerSurfaceProvider.notifier)
+                      .collapseToMini(),
                 ),
               );
             }
@@ -255,12 +229,12 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
               lines.add(const SizedBox(height: 1));
               lines.add(
                 GestureDetector(
-                  onTap: track.albumId.isNotEmpty
+                  onTap: (hasAccount && track.albumId.isNotEmpty)
                       ? () {
                           ref
                               .read(playerSurfaceProvider.notifier)
                               .collapseToMini();
-                          unawaited(context.push('/album/${track.albumId}'));
+                          unawaited(context.push('/album/${Uri.encodeComponent(track.albumId)}'));
                         }
                       : null,
                   child: Text(
@@ -427,6 +401,152 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Renders individually tappable multi-artist links (with non-accented joiners)
+/// and an optional independently tappable album link for [WorkspaceTrackInfoModule].
+class _WorkspaceArtistAlbumText extends StatefulWidget {
+  const _WorkspaceArtistAlbumText({
+    required this.track,
+    required this.showAlbum,
+    required this.canNavigate,
+    required this.accentArtist,
+    required this.artistAccentColor,
+    required this.artistDimColor,
+    required this.joinerColor,
+    required this.albumColor,
+    required this.fontSize,
+    required this.textAlign,
+    required this.onNavigateAway,
+  });
+
+  final Track track;
+  final bool showAlbum;
+  final bool canNavigate;
+  final bool accentArtist;
+  final Color artistAccentColor;
+  final Color artistDimColor;
+  final Color joinerColor;
+  final Color albumColor;
+  final double fontSize;
+  final TextAlign textAlign;
+  final VoidCallback onNavigateAway;
+
+  @override
+  State<_WorkspaceArtistAlbumText> createState() =>
+      _WorkspaceArtistAlbumTextState();
+}
+
+class _WorkspaceArtistAlbumTextState extends State<_WorkspaceArtistAlbumText> {
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  void _clearRecognizers() {
+    for (final rec in _recognizers) {
+      rec.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _clearRecognizers();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _clearRecognizers();
+    final track = widget.track;
+    final artists = track.navigableArtists;
+    final joinerStyle = TextStyle(
+      color: widget.joinerColor,
+      fontWeight: FontWeight.w500,
+    );
+    final spans = <InlineSpan>[];
+
+    if (artists.isNotEmpty) {
+      for (var i = 0; i < artists.length; i++) {
+        final a = artists[i];
+        final canTap = widget.canNavigate && a.id.isNotEmpty;
+        TapGestureRecognizer? rec;
+        if (canTap) {
+          rec = TapGestureRecognizer()
+            ..onTap = () {
+              widget.onNavigateAway();
+              unawaited(context.push('/artist/${Uri.encodeComponent(a.id)}'));
+            };
+          _recognizers.add(rec);
+        }
+        spans.add(
+          TextSpan(
+            text: a.name.isNotEmpty ? a.name : track.formattedArtist,
+            style: TextStyle(
+              color: (widget.accentArtist && canTap)
+                  ? widget.artistAccentColor
+                  : widget.artistDimColor,
+              fontWeight: (widget.accentArtist && canTap)
+                  ? FontWeight.w600
+                  : FontWeight.w500,
+            ),
+            recognizer: rec,
+          ),
+        );
+        if (i < artists.length - 1) {
+          final isSecondToLast = i == artists.length - 2;
+          spans.add(
+            TextSpan(
+              text: isSecondToLast ? ' & ' : ', ',
+              style: joinerStyle,
+            ),
+          );
+        }
+      }
+    } else if (track.formattedArtist.isNotEmpty) {
+      spans.add(
+        TextSpan(
+          text: track.formattedArtist,
+          style: TextStyle(
+            color: widget.artistDimColor,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      );
+    }
+
+    if (widget.showAlbum && track.album.isNotEmpty) {
+      if (spans.isNotEmpty) {
+        spans.add(TextSpan(text: ' · ', style: joinerStyle));
+      }
+      TapGestureRecognizer? albumRec;
+      if (widget.canNavigate && track.albumId.isNotEmpty) {
+        albumRec = TapGestureRecognizer()
+          ..onTap = () {
+            widget.onNavigateAway();
+            unawaited(context.push('/album/${Uri.encodeComponent(track.albumId)}'));
+          };
+        _recognizers.add(albumRec);
+      }
+      spans.add(
+        TextSpan(
+          text: track.album,
+          style: TextStyle(
+            color: widget.albumColor,
+            fontWeight: FontWeight.w500,
+          ),
+          recognizer: albumRec,
+        ),
+      );
+    }
+
+    if (spans.isEmpty) return const SizedBox.shrink();
+    return Text.rich(
+      TextSpan(children: spans),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: widget.textAlign,
+      style: TextStyle(fontSize: widget.fontSize, height: 1.2),
     );
   }
 }

@@ -77,6 +77,10 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
   }
 
   String _resolveInitialServerUrl() {
+    final webCfg = ref.read(webSettingsProvider);
+    if (webCfg.serverLock) {
+      return normalizeServerUrl(webCfg.effectiveServerUrl);
+    }
     final param = widget.serverUrl?.trim() ?? '';
     if (param.isNotEmpty) return normalizeServerUrl(param);
     if (kIsWeb) {
@@ -85,15 +89,16 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
         return normalizeServerUrl(origin);
       }
     }
-    final webDefault = ref.read(webSettingsProvider).effectiveServerUrl.trim();
+    final webDefault = webCfg.effectiveServerUrl.trim();
     if (webDefault.isNotEmpty) return normalizeServerUrl(webDefault);
     return '';
   }
 
   Future<void> _loadInviteInfo({String? overrideServer}) async {
-    final targetServer = normalizeServerUrl(
-      overrideServer ?? _effectiveServerUrl,
-    );
+    final webCfg = ref.read(webSettingsProvider);
+    final targetServer = webCfg.serverLock
+        ? normalizeServerUrl(webCfg.effectiveServerUrl)
+        : normalizeServerUrl(overrideServer ?? _effectiveServerUrl);
     if (targetServer.isEmpty) {
       setState(() {
         _loading = false;
@@ -169,8 +174,12 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
     });
 
     try {
+      final webCfg = ref.read(webSettingsProvider);
+      final targetServerUrl = webCfg.serverLock
+          ? normalizeServerUrl(webCfg.effectiveServerUrl)
+          : _effectiveServerUrl;
       final account = await SubsonicClient.acceptOnzokuInvite(
-        _effectiveServerUrl,
+        targetServerUrl,
         token: widget.token,
         password: password,
         newUsername: newUsername != info.username ? newUsername : null,
@@ -181,7 +190,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
       final finalUsername = account.username.isNotEmpty
           ? account.username
           : newUsername;
-      final normalizedUrl = normalizeServerUrl(_effectiveServerUrl);
+      final normalizedUrl = normalizeServerUrl(targetServerUrl);
       final existingServers = ref.read(serversProvider).servers;
       ServerConfig? existingMatch;
       for (final s in existingServers) {
@@ -239,6 +248,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
     final l10n = context.l10n;
     final info = _info;
     final isReset = info?.isReset == true;
+    final isServerLocked = ref.watch(webSettingsProvider).serverLock;
 
     return Scaffold(
       backgroundColor: c.bg,
@@ -336,7 +346,7 @@ class _InviteAcceptScreenState extends ConsumerState<InviteAcceptScreen> {
                           style: TextStyle(color: c.err, fontSize: 13),
                         ),
                       ),
-                      if (_effectiveServerUrl.isEmpty) ...[
+                      if (_effectiveServerUrl.isEmpty && !isServerLocked) ...[
                         const SizedBox(height: AppTokens.spaceMd),
                         TextField(
                           controller: _serverCtrl,

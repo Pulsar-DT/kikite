@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -99,7 +100,18 @@ class _IoCoverDiskCache implements CoverDiskCache {
 
   static const _fileExt = '.img';
   static const _fetchTimeout = Duration(seconds: 15);
+  static const int maxCoverBytes = 20 * 1024 * 1024;
   static const List<int> sizeBuckets = CoverDiskCache.sizeBuckets;
+
+  static bool _isDisallowedContentType(String contentType) {
+    if (contentType.isEmpty) return false;
+    if (contentType.startsWith('text/')) return true;
+    return contentType == 'application/json' ||
+        contentType == 'application/xml' ||
+        contentType == 'application/xhtml+xml' ||
+        contentType.endsWith('+json') ||
+        contentType.endsWith('+xml');
+  }
 
   int _maxBytes;
 
@@ -409,15 +421,49 @@ class _IoCoverDiskCache implements CoverDiskCache {
       }
     }
 
+    File? tmpFile;
     try {
-      final resp = await _httpClient.get(uri).timeout(_fetchTimeout);
-      if (_disposed || resp.statusCode != 200 || resp.bodyBytes.isEmpty) {
+      final req = http.Request('GET', uri);
+      final streamed = await _httpClient.send(req).timeout(_fetchTimeout);
+      if (_disposed || streamed.statusCode != 200) {
+        unawaited(
+          streamed.stream.listen((_) {}, onError: (_) {}).cancel(),
+        );
         return null;
       }
-      final bytes = resp.bodyBytes;
+      final contentType = (streamed.headers['content-type'] ?? '')
+          .split(';')
+          .first
+          .trim()
+          .toLowerCase();
+      if (_isDisallowedContentType(contentType)) {
+        unawaited(
+          streamed.stream.listen((_) {}, onError: (_) {}).cancel(),
+        );
+        return null;
+      }
+      final contentLength = streamed.contentLength;
+      if (contentLength != null && contentLength > maxCoverBytes) {
+        unawaited(
+          streamed.stream.listen((_) {}, onError: (_) {}).cancel(),
+        );
+        return null;
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in streamed.stream.timeout(_fetchTimeout)) {
+        if (_disposed) return null;
+        if (builder.length + chunk.length > maxCoverBytes) {
+          return null;
+        }
+        builder.add(chunk);
+      }
+      final bytes = builder.takeBytes();
+      if (_disposed || bytes.isEmpty) {
+        return null;
+      }
       final targetPath = _filePathForKey(dirPath, key);
       final tmpPath = '$targetPath.tmp.${++_tmpCounter}';
-      final tmpFile = File(tmpPath);
+      tmpFile = File(tmpPath);
       await tmpFile.writeAsBytes(bytes, flush: true);
 
       final targetFile = File(targetPath);
@@ -425,6 +471,7 @@ class _IoCoverDiskCache implements CoverDiskCache {
         await targetFile.delete();
       }
       await tmpFile.rename(targetPath);
+      tmpFile = null;
 
       final now = _now();
       try {
@@ -448,6 +495,13 @@ class _IoCoverDiskCache implements CoverDiskCache {
       }
       return targetPath;
     } catch (_) {
+      if (tmpFile != null) {
+        try {
+          if (await tmpFile.exists()) {
+            await tmpFile.delete();
+          }
+        } catch (_) {}
+      }
       return null;
     }
   }

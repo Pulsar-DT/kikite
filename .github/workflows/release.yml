@@ -92,15 +92,16 @@ jobs:
           KEY_ALIAS: ${{ secrets.KIKITE_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.KIKITE_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/kikite-release.jks"
-            echo "KIKITE_KEYSTORE_PATH=$RUNNER_TEMP/kikite-release.jks" >> "$GITHUB_ENV"
-            echo "KIKITE_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
-            echo "KIKITE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "KIKITE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
-          else
-            echo "ORG_GRADLE_PROJECT_kikiteAllowDebugReleaseSigning=true" >> "$GITHUB_ENV"
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Missing Android signing secrets"
+            exit 1
           fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/kikite-release.jks"
+          chmod 600 "$RUNNER_TEMP/kikite-release.jks"
+          echo "KIKITE_KEYSTORE_PATH=$RUNNER_TEMP/kikite-release.jks" >> "$GITHUB_ENV"
+          echo "KIKITE_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+          echo "KIKITE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "KIKITE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
       - env:
           KIKITE_MB_OAUTH_CLIENT_ID: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_ID }}
           KIKITE_MB_OAUTH_CLIENT_SECRET: ${{ secrets.KIKITE_MB_OAUTH_CLIENT_SECRET }}
@@ -112,6 +113,9 @@ jobs:
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/kikite-android-arm64.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/kikite-android-armv7.apk"
+      - name: Clean up Android keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kikite-release.jks"
       - uses: actions/upload-artifact@v7
         with:
           name: dist-android

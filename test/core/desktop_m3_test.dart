@@ -152,7 +152,7 @@ void main() {
           .returnValues
           .first
           .asStringVariantDict();
-      expect(rootProps['DesktopEntry'], const DBusString('kikite'));
+      expect(rootProps['DesktopEntry'], const DBusString('com.pulsar.kikite'));
       expect(rootProps['Identity'], const DBusString('Kikite'));
       expect(
         rootProps['SupportedUriSchemes'],

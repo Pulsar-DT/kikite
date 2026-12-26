@@ -72,6 +72,13 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
     final l10n = context.l10n;
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
+    final displayType = const [0, 1, 2].contains(settings.discordDisplayType)
+        ? settings.discordDisplayType
+        : 0;
+    final activityType =
+        const [0, 2, 3, 5].contains(settings.discordActivityType)
+        ? settings.discordActivityType
+        : 2;
 
     return SettingsEditorialList(
       subheading: l10n.settingsDesktopRichPresenceHeading,
@@ -105,7 +112,8 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
             subtitle: l10n.settingsDiscordStatusDisplaySubtitle,
             desktopControlWidth: 240,
             control: DropdownButtonFormField<int>(
-              initialValue: settings.discordDisplayType,
+              key: ValueKey('desktop-discord-display-$displayType'),
+              initialValue: displayType,
               decoration: const InputDecoration(
                 isDense: true,
                 contentPadding: EdgeInsets.symmetric(
@@ -139,7 +147,8 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
             subtitle: l10n.settingsActivityTypeSubtitle,
             desktopControlWidth: 240,
             control: DropdownButtonFormField<int>(
-              initialValue: settings.discordActivityType,
+              key: ValueKey('desktop-discord-activity-$activityType'),
+              initialValue: activityType,
               decoration: const InputDecoration(
                 isDense: true,
                 contentPadding: EdgeInsets.symmetric(
@@ -183,6 +192,9 @@ class _DesktopDiscordRpcSection extends ConsumerWidget {
             },
             desktopControlWidth: 240,
             control: DropdownButtonFormField<DiscordImagePriority>(
+              key: ValueKey(
+                'desktop-discord-image-priority-${settings.discordImagePriority.name}',
+              ),
               initialValue: settings.discordImagePriority,
               isExpanded: true,
               decoration: const InputDecoration(
@@ -249,10 +261,12 @@ class _ServerDiscordPresenceSectionState
   bool _copiedSnippet = false;
   String? _loadError;
   String? _loadedServerId;
+  int _loadSeq = 0;
 
   @override
   void initState() {
     super.initState();
+    _loadedServerId = ref.read(activeServerProvider)?.id;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_load());
     });
@@ -260,6 +274,7 @@ class _ServerDiscordPresenceSectionState
 
   @override
   void dispose() {
+    _loadSeq++;
     _tokenCtrl.dispose();
     super.dispose();
   }
@@ -309,6 +324,7 @@ class _ServerDiscordPresenceSectionState
   }
 
   Future<void> _editClientId(String currentId) async {
+    final serverId = ref.read(activeServerProvider)?.id;
     final saved = await showDialog<String>(
       context: context,
       builder: (dialogCtx) => DiscordClientIdDialog(
@@ -316,7 +332,9 @@ class _ServerDiscordPresenceSectionState
         title: dialogCtx.l10n.settingsDiscordAppClientId,
       ),
     );
-    if (saved != null && mounted) {
+    if (saved != null &&
+        mounted &&
+        ref.read(activeServerProvider)?.id == serverId) {
       final trimmed = saved.trim();
       await _update(
         clientId: trimmed.isEmpty ? DiscordRpcConfig.defaultClientId : trimmed,
@@ -324,34 +342,45 @@ class _ServerDiscordPresenceSectionState
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool serverChanged = false}) async {
+    final seq = ++_loadSeq;
     final srv = ref.read(activeServerProvider);
     final client = ref.read(subsonicClientProvider);
+    final changed = serverChanged || srv?.id != _loadedServerId;
     _loadedServerId = srv?.id;
+    if (changed) {
+      _tokenCtrl.clear();
+    }
     if (srv == null || !srv.isOnzoku || client == null) {
       if (mounted) {
         setState(() {
           _loading = false;
+          _saving = false;
           _config = null;
+          _loadError = null;
         });
       }
       return;
     }
     if (mounted) {
       setState(() {
+        if (changed) {
+          _config = null;
+        }
         _loading = true;
+        _saving = false;
         _loadError = null;
       });
     }
     try {
       final cfg = await client.getOnzokuDiscordPresence();
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _config = cfg;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
         _loadError = e is SubsonicException ? e.message : '$e';
@@ -372,7 +401,9 @@ class _ServerDiscordPresenceSectionState
   }) async {
     final client = ref.read(subsonicClientProvider);
     if (client == null || _saving) return;
+    final seq = ++_loadSeq;
     setState(() {
+      _loading = false;
       _saving = true;
       _loadError = null;
     });
@@ -388,33 +419,37 @@ class _ServerDiscordPresenceSectionState
         imagePriority: imagePriority,
         clientId: clientId,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       if (token != null) {
         _tokenCtrl.clear();
       }
       setState(() {
         _config = updated;
-        _saving = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
-        _saving = false;
         _loadError = e is SubsonicException ? e.message : '$e';
       });
+    } finally {
+      if (mounted && seq == _loadSeq) {
+        setState(() => _saving = false);
+      }
     }
   }
 
   Future<void> _removeToken() async {
     final client = ref.read(subsonicClientProvider);
     if (client == null || _saving) return;
+    final seq = ++_loadSeq;
     setState(() {
+      _loading = false;
       _saving = true;
       _loadError = null;
     });
     try {
       await client.deleteOnzokuDiscordPresence();
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       _tokenCtrl.clear();
       setState(() {
         final prev = _config ?? const OnzokuDiscordPresenceConfig();
@@ -424,14 +459,16 @@ class _ServerDiscordPresenceSectionState
           status: 'disabled',
           lastError: '',
         );
-        _saving = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
-        _saving = false;
         _loadError = e is SubsonicException ? e.message : '$e';
       });
+    } finally {
+      if (mounted && seq == _loadSeq) {
+        setState(() => _saving = false);
+      }
     }
   }
 
@@ -447,9 +484,18 @@ class _ServerDiscordPresenceSectionState
     final l10n = context.l10n;
     final hPad = SettingsLayoutScope.rowHorizontalPadding(context);
     final srv = ref.watch(activeServerProvider);
-    if (srv != null && srv.id != _loadedServerId) {
+    if (srv?.id != _loadedServerId) {
+      _loadSeq++;
+      _loadedServerId = srv?.id;
+      _config = null;
+      _loadError = null;
+      _loading = srv != null && srv.isOnzoku;
+      _saving = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_load());
+        if (mounted) {
+          _tokenCtrl.clear();
+          unawaited(_load(serverChanged: true));
+        }
       });
     }
 
@@ -636,7 +682,7 @@ class _ServerDiscordPresenceSectionState
                         key: const Key('settings-server-discord-token-field'),
                         controller: _tokenCtrl,
                         obscureText: _obscureToken,
-                        enabled: !_saving,
+                        enabled: !controlsDisabled,
                         autocorrect: false,
                         enableSuggestions: false,
                         decoration: InputDecoration(
@@ -664,14 +710,14 @@ class _ServerDiscordPresenceSectionState
                     const SizedBox(width: 8),
                     OutlinedButton(
                       key: const Key('settings-server-discord-paste-button'),
-                      onPressed: _saving
+                      onPressed: controlsDisabled
                           ? null
                           : () => unawaited(_pasteTokenFromClipboard()),
                       child: Text(l10n.setBPaste),
                     ),
                     const SizedBox(width: 8),
                     FilledButton.tonal(
-                      onPressed: _saving ? null : _saveManualToken,
+                      onPressed: controlsDisabled ? null : _saveManualToken,
                       child: Text(l10n.commonSave),
                     ),
                   ],
@@ -779,6 +825,9 @@ class _ServerDiscordPresenceSectionState
             subtitle: l10n.settingsDiscordStatusDisplaySubtitle,
             desktopControlWidth: 240,
             control: DropdownButtonFormField<int>(
+              key: ValueKey(
+                'server-discord-display-$_loadedServerId-${cfg.displayType}',
+              ),
               initialValue: const [0, 1, 2].contains(cfg.displayType)
                   ? cfg.displayType
                   : 0,
@@ -817,6 +866,9 @@ class _ServerDiscordPresenceSectionState
             subtitle: l10n.settingsActivityTypeSubtitle,
             desktopControlWidth: 240,
             control: DropdownButtonFormField<int>(
+              key: ValueKey(
+                'server-discord-activity-$_loadedServerId-${cfg.activityType}',
+              ),
               initialValue: const [0, 2, 3, 5].contains(cfg.activityType)
                   ? cfg.activityType
                   : 2,
@@ -865,6 +917,9 @@ class _ServerDiscordPresenceSectionState
             },
             desktopControlWidth: 240,
             control: DropdownButtonFormField<DiscordImagePriority>(
+              key: ValueKey(
+                'server-discord-image-priority-$_loadedServerId-${imagePriority.name}',
+              ),
               initialValue: imagePriority,
               isExpanded: true,
               decoration: const InputDecoration(
@@ -937,12 +992,15 @@ class _DiscordQrLoginDialog extends StatefulWidget {
 }
 
 class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
+  static const int _maxConsecutivePollErrors = 3;
+
   OnzokuDiscordQrSession? _session;
   bool _starting = true;
   String? _error;
   Timer? _pollTimer;
   bool _polling = false;
   bool _completed = false;
+  int _consecutivePollErrors = 0;
 
   @override
   void initState() {
@@ -974,6 +1032,7 @@ class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
   Future<void> _start() async {
     _pollTimer?.cancel();
     _pollTimer = null;
+    _consecutivePollErrors = 0;
     final previous = _session;
     _session = null;
     _cancelSessionIfActive(previous);
@@ -1010,6 +1069,21 @@ class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
     }
   }
 
+  bool _isTerminalPollError(Object error) {
+    if (error is SubsonicException) {
+      if (error.isAuthError || error.isPermissionError) return true;
+      if (error.code == 70 ||
+          error.code == 400 ||
+          error.code == 401 ||
+          error.code == 403 ||
+          error.code == 404 ||
+          error.code == 410) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> _poll() async {
     final sess = _session;
     if (_polling || _completed || sess == null || sess.sessionId.isEmpty) {
@@ -1019,6 +1093,7 @@ class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
     try {
       final next = await widget.client.getOnzokuDiscordQrStatus(sess.sessionId);
       if (!mounted || _session?.sessionId != sess.sessionId) return;
+      _consecutivePollErrors = 0;
       setState(() {
         _session = next;
         _error = next.error.isNotEmpty ? next.error : null;
@@ -1036,6 +1111,12 @@ class _DiscordQrLoginDialogState extends State<_DiscordQrLoginDialog> {
       }
     } catch (e) {
       if (!mounted || _session?.sessionId != sess.sessionId) return;
+      _consecutivePollErrors++;
+      if (_isTerminalPollError(e) ||
+          _consecutivePollErrors >= _maxConsecutivePollErrors) {
+        _pollTimer?.cancel();
+        _pollTimer = null;
+      }
       setState(() {
         _error = e is SubsonicException ? e.message : '$e';
       });

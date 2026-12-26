@@ -135,9 +135,11 @@ class _SaveAsPlaylistDialogState extends ConsumerState<_SaveAsPlaylistDialog> {
                     ref.invalidate(homeFeedProvider);
                     ref.invalidate(libraryOverviewProvider);
                     if (context.mounted) Navigator.of(context).pop();
-                    widget.messenger.showSnackBar(
-                      SnackBar(content: Text(l10n.miscSavedPlaylist(name))),
-                    );
+                    if (widget.messenger.mounted) {
+                      widget.messenger.showSnackBar(
+                        SnackBar(content: Text(l10n.miscSavedPlaylist(name))),
+                      );
+                    }
                   } catch (e) {
                     if (mounted) {
                       setState(() {
@@ -362,25 +364,31 @@ class _CreateShareDialogState extends ConsumerState<_CreateShareDialog> {
                     if (!mounted) return;
                     ref.invalidate(sharesProvider);
                     if (context.mounted) Navigator.of(context).pop();
-                    widget.messenger?.showSnackBar(
-                      SnackBar(
-                        content: Text(l10n.miscCopiedShareUrl(shareUrl)),
-                      ),
-                    );
+                    if (widget.messenger?.mounted == true) {
+                      widget.messenger!.showSnackBar(
+                        SnackBar(
+                          content: Text(l10n.miscCopiedShareUrl(shareUrl)),
+                        ),
+                      );
+                    }
                   } on SubsonicException catch (e) {
                     if (mounted) setState(() => _saving = false);
-                    widget.messenger?.showSnackBar(
-                      SnackBar(
-                        content: Text(l10n.miscShareFailed(e.message)),
-                      ),
-                    );
+                    if (widget.messenger?.mounted == true) {
+                      widget.messenger!.showSnackBar(
+                        SnackBar(
+                          content: Text(l10n.miscShareFailed(e.message)),
+                        ),
+                      );
+                    }
                   } catch (e) {
                     if (mounted) setState(() => _saving = false);
-                    widget.messenger?.showSnackBar(
-                      SnackBar(
-                        content: Text(l10n.miscShareFailed(e.toString())),
-                      ),
-                    );
+                    if (widget.messenger?.mounted == true) {
+                      widget.messenger!.showSnackBar(
+                        SnackBar(
+                          content: Text(l10n.miscShareFailed(e.toString())),
+                        ),
+                      );
+                    }
                   }
                 },
         ),
@@ -704,11 +712,13 @@ Future<void> _showShareQrDialog(
           TextButton.icon(
             onPressed: () {
               unawaited(Clipboard.setData(ClipboardData(text: shareUrl)));
-              messenger?.showSnackBar(
-                SnackBar(
-                  content: Text(dialogCtx.l10n.miscCopiedShareUrl(shareUrl)),
-                ),
-              );
+              if (messenger?.mounted == true) {
+                messenger!.showSnackBar(
+                  SnackBar(
+                    content: Text(dialogCtx.l10n.miscCopiedShareUrl(shareUrl)),
+                  ),
+                );
+              }
             },
             icon: const Icon(LucideIcons.copy, size: 14),
             label: Text(dialogCtx.l10n.sharesCopyUrl),
@@ -917,25 +927,31 @@ class _EditShareDialogState extends ConsumerState<_EditShareDialog> {
                     if (!mounted) return;
                     ref.invalidate(sharesProvider);
                     if (context.mounted) Navigator.of(context).pop();
-                    widget.messenger.showSnackBar(
-                      SnackBar(content: Text(updatedLabel)),
-                    );
+                    if (widget.messenger.mounted) {
+                      widget.messenger.showSnackBar(
+                        SnackBar(content: Text(updatedLabel)),
+                      );
+                    }
                   } on SubsonicException catch (e) {
                     if (mounted) setState(() => _saving = false);
-                    widget.messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(l10n.miscFailedToUpdateShare(e.message)),
-                      ),
-                    );
+                    if (widget.messenger.mounted) {
+                      widget.messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(l10n.miscFailedToUpdateShare(e.message)),
+                        ),
+                      );
+                    }
                   } catch (e) {
                     if (mounted) setState(() => _saving = false);
-                    widget.messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          l10n.miscFailedToUpdateShare(e.toString()),
+                    if (widget.messenger.mounted) {
+                      widget.messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            l10n.miscFailedToUpdateShare(e.toString()),
+                          ),
                         ),
-                      ),
-                    );
+                      );
+                    }
                   }
                 },
           child: Text(_saving ? l10n.miscSavingEllipsis : l10n.commonSave),

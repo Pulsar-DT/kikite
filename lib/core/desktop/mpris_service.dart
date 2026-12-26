@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import '../api/subsonic_models.dart';
 import '../audio/queue_engine.dart';
 import 'desktop_media_controls.dart';
+import 'linux_portal_plugins.dart';
 
 const Set<String> _sensitiveArtQueryKeys = {
   'p',
@@ -251,21 +252,80 @@ class LinuxMprisService implements DesktopMediaControls {
   @override
   Future<void> start() async {
     if (_started || _disposed || kIsWeb || !Platform.isLinux) return;
+    DBusClient? client;
+    _MprisDBusObject? obj;
+    var registered = false;
+    var nameRequested = false;
     try {
-      final client = DBusClient.session();
-      final obj = _MprisDBusObject(this);
+      client = DBusClient.session();
+      obj = _MprisDBusObject(this);
       await client.registerObject(obj);
+      registered = true;
+      if (_disposed) {
+        await _closeUnpublishedClient(
+          client,
+          obj: obj,
+          registered: registered,
+          nameRequested: nameRequested,
+        );
+        return;
+      }
       await client.requestName(
         busName,
         flags: {DBusRequestNameFlag.replaceExisting},
       );
+      nameRequested = true;
+      if (_disposed) {
+        await _closeUnpublishedClient(
+          client,
+          obj: obj,
+          registered: registered,
+          nameRequested: nameRequested,
+        );
+        return;
+      }
       _client = client;
       _object = obj;
       _started = true;
     } catch (e) {
       // Session D-Bus may be unavailable inside headless containers or tests.
       _logMprisDebug('Session D-Bus unavailable; MPRIS disabled: $e');
+      if (client != null && !identical(_client, client)) {
+        await _closeUnpublishedClient(
+          client,
+          obj: obj,
+          registered: registered,
+          nameRequested: nameRequested,
+        );
+      }
       await _cleanupClient();
+    }
+  }
+
+  Future<void> _closeUnpublishedClient(
+    DBusClient client, {
+    _MprisDBusObject? obj,
+    required bool registered,
+    required bool nameRequested,
+  }) async {
+    if (registered && obj != null) {
+      try {
+        await client.unregisterObject(obj);
+      } catch (e) {
+        _logMprisDebug('Ignoring error unregistering MPRIS object: $e');
+      }
+    }
+    if (nameRequested) {
+      try {
+        await client.releaseName(busName);
+      } catch (e) {
+        _logMprisDebug('Ignoring error releasing MPRIS bus name: $e');
+      }
+    }
+    try {
+      await client.close();
+    } catch (e) {
+      _logMprisDebug('Ignoring error closing MPRIS D-Bus client: $e');
     }
   }
 
@@ -730,7 +790,7 @@ class _MprisDBusObject extends DBusObject {
     'CanRaise': const DBusBoolean(true),
     'HasTrackList': const DBusBoolean(false),
     'Identity': const DBusString('Kikite'),
-    'DesktopEntry': const DBusString('kikite'),
+    'DesktopEntry': const DBusString(kKikiteLinuxApplicationId),
     'SupportedUriSchemes': DBusArray.string(
       LinuxMprisService.supportedUriSchemes,
     ),

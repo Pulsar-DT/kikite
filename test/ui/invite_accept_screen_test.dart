@@ -7,9 +7,11 @@ import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:kikite/app/providers.dart';
+import 'package:kikite/app/router.dart';
 import 'package:kikite/core/persistence/app_database.dart';
 import 'package:kikite/core/theme/app_theme.dart';
 import 'package:kikite/core/theme/tokens.dart';
+import 'package:kikite/core/web/web_settings.dart';
 import 'package:kikite/features/auth/invite_accept_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -342,5 +344,80 @@ void main() {
         }, () => mockClient);
       },
     );
+
+    testWidgets(
+      'ignores widget.serverUrl and disables manual URL editing when serverLock is true',
+      (tester) async {
+        final db = AppDatabase(NativeDatabase.memory());
+        final fakePlayer = FakePlayerService();
+        addTearDown(db.close);
+        addTearDown(fakePlayer.dispose);
+
+        final requestedHosts = <String>[];
+        final mockClient = MockClient((req) async {
+          requestedHosts.add(req.url.host);
+          return http.Response(
+            jsonEncode({
+              'invite': {
+                'username': 'lockeduser',
+                'email': '',
+                'kind': 'invite',
+                'serverName': 'Locked Server',
+              },
+            }),
+            200,
+          );
+        });
+
+        await http.runWithClient(() async {
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                appDatabaseProvider.overrideWithValue(db),
+                playerServiceProvider.overrideWithValue(fakePlayer),
+                webSettingsProvider.overrideWithValue(
+                  const WebRuntimeSettings(
+                    serverUrl: 'https://locked.example.com',
+                    serverLock: true,
+                  ),
+                ),
+              ],
+              child: MaterialApp(
+                theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+                home: const InviteAcceptScreen(
+                  token: 'locked-tok',
+                  serverUrl: 'https://evil.attacker.com',
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(requestedHosts, ['locked.example.com']);
+          expect(find.text('Assigned account: lockeduser'), findsOneWidget);
+        }, () => mockClient);
+      },
+    );
+
+    test('sanitizeInviteServerParam allows only http/https with non-empty host and empty userInfo', () {
+      expect(
+        sanitizeInviteServerParam('https://music.example.com:4100'),
+        'https://music.example.com:4100',
+      );
+      expect(
+        sanitizeInviteServerParam('  http://192.168.1.5:4100/sub  '),
+        'http://192.168.1.5:4100/sub',
+      );
+      expect(sanitizeInviteServerParam(null), isNull);
+      expect(sanitizeInviteServerParam(''), isNull);
+      expect(sanitizeInviteServerParam('javascript:alert(1)'), isNull);
+      expect(sanitizeInviteServerParam('file:///etc/passwd'), isNull);
+      expect(sanitizeInviteServerParam('ftp://music.example.com'), isNull);
+      expect(sanitizeInviteServerParam('https://'), isNull);
+      expect(
+        sanitizeInviteServerParam('https://user:pass@music.example.com'),
+        isNull,
+      );
+    });
   });
 }

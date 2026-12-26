@@ -262,18 +262,18 @@ struct WindowsMediaControls::Impl {
     smtc->put_PlaybackStatus(
         ABI::Windows::Media::MediaPlaybackStatus_Closed);
 
-    HWND target_hwnd = hwnd;
+    std::weak_ptr<AsyncBridge> weak_bridge = bridge;
     auto handler = Microsoft::WRL::Callback<
         ABI::Windows::Foundation::ITypedEventHandler<
             ABI::Windows::Media::SystemMediaTransportControls*,
             ABI::Windows::Media::
                 SystemMediaTransportControlsButtonPressedEventArgs*>>(
-        [target_hwnd](
+        [weak_bridge](
             ABI::Windows::Media::ISystemMediaTransportControls*,
             ABI::Windows::Media::
                 ISystemMediaTransportControlsButtonPressedEventArgs* args)
             -> HRESULT {
-          if (args == nullptr || target_hwnd == nullptr) return S_OK;
+          if (args == nullptr) return S_OK;
           ABI::Windows::Media::SystemMediaTransportControlsButton button;
           if (FAILED(args->get_Button(&button))) return S_OK;
 
@@ -302,7 +302,20 @@ struct WindowsMediaControls::Impl {
             default:
               return S_OK;
           }
-          PostMessage(target_hwnd, kMediaControlCommandMessage,
+          auto locked_bridge = weak_bridge.lock();
+          if (!locked_bridge || locked_bridge->disposed.load()) {
+            return S_OK;
+          }
+          HWND post_hwnd = nullptr;
+          {
+            std::lock_guard<std::mutex> lock(locked_bridge->mutex);
+            if (locked_bridge->disposed.load() ||
+                locked_bridge->hwnd == nullptr) {
+              return S_OK;
+            }
+            post_hwnd = locked_bridge->hwnd;
+          }
+          PostMessage(post_hwnd, kMediaControlCommandMessage,
                       static_cast<WPARAM>(cmd), 0);
           return S_OK;
         });
@@ -314,7 +327,6 @@ struct WindowsMediaControls::Impl {
     Microsoft::WRL::ComPtr<ABI::Windows::Media::ISystemMediaTransportControls2>
         smtc2;
     if (SUCCEEDED(smtc.As(&smtc2)) && smtc2) {
-      std::weak_ptr<AsyncBridge> weak_bridge = bridge;
       auto seek_handler = Microsoft::WRL::Callback<
           ABI::Windows::Foundation::ITypedEventHandler<
               ABI::Windows::Media::SystemMediaTransportControls*,

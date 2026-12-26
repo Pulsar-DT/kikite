@@ -3,10 +3,11 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 
 import '../../core/api/subsonic_client.dart';
 import '../../core/api/subsonic_models.dart';
@@ -131,8 +132,9 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
         }
         return;
       }
-      final loc = await getSaveLocation(suggestedName: 'onzoku.log');
-      if (loc != null) {
+      if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
+        final loc = await getSaveLocation(suggestedName: 'onzoku.log');
+        if (loc == null) return;
         await File(loc.path).writeAsString(text);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -141,7 +143,27 @@ class _AdminLogsTabState extends State<AdminLogsTab> {
         }
         return;
       }
-      await Clipboard.setData(ClipboardData(text: text));
+      if (Platform.isAndroid || Platform.isIOS) {
+        final tempDir = await getTemporaryDirectory();
+        final file = File('${tempDir.path}/onzoku.log');
+        await file.writeAsString(text);
+
+        Rect? shareOrigin;
+        if (mounted) {
+          final box = context.findRenderObject() as RenderBox?;
+          if (box != null && box.hasSize) {
+            shareOrigin = box.localToGlobal(Offset.zero) & box.size;
+          }
+        }
+
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(file.path, mimeType: 'text/plain')],
+            subject: 'onzoku.log',
+            sharePositionOrigin: shareOrigin,
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

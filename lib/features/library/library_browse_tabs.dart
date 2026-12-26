@@ -128,7 +128,8 @@ class _PaginatedAlbumGrid extends ConsumerWidget {
                     return AlbumCard(
                       album: al,
                       coverSize: itemWidth,
-                      onTap: () => context.push('/album/${al.id}'),
+                      onTap: () =>
+                          context.push('/album/${Uri.encodeComponent(al.id)}'),
                       onPlay: () => unawaited(
                         playAlbumById(
                           context,

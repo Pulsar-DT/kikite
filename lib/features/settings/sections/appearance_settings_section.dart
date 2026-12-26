@@ -147,50 +147,55 @@ class AppearanceSettingsSection extends ConsumerWidget {
           title: l10n.settingsLanguage,
           subtitle: l10n.settingsLanguageSubtitle,
           desktopControlWidth: 260,
-          control: DropdownButtonFormField<String>(
+          control: KeyedSubtree(
             key: const Key('settings-appearance-language'),
-            initialValue: selectedLocaleCode ?? '',
-            isExpanded: true,
-            decoration: InputDecoration(
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 10,
+            child: DropdownButtonFormField<String>(
+              key: ValueKey(
+                'settings-appearance-language-${selectedLocaleCode ?? ''}',
               ),
-              filled: true,
-              fillColor: c.card,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                borderSide: BorderSide(color: c.line),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                borderSide: BorderSide(color: c.line),
-              ),
-            ),
-            items: [
-              DropdownMenuItem<String>(
-                value: '',
-                child: Text(
-                  '${l10n.languageSystem} (${systemResolvedLocaleNativeLabel()})',
-                  overflow: TextOverflow.ellipsis,
+              initialValue: selectedLocaleCode ?? '',
+              isExpanded: true,
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                filled: true,
+                fillColor: c.card,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  borderSide: BorderSide(color: c.line),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  borderSide: BorderSide(color: c.line),
                 ),
               ),
-              for (final opt in kSupportedAppLocales)
+              items: [
                 DropdownMenuItem<String>(
-                  value: opt.code,
+                  value: '',
                   child: Text(
-                    opt.nativeLabel,
+                    '${l10n.languageSystem} (${systemResolvedLocaleNativeLabel()})',
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-            ],
-            onChanged: (value) => unawaited(
-              ref
-                  .read(settingsProvider.notifier)
-                  .setAppLocale(
-                    (value == null || value.isEmpty) ? null : value,
+                for (final opt in kSupportedAppLocales)
+                  DropdownMenuItem<String>(
+                    value: opt.code,
+                    child: Text(
+                      opt.nativeLabel,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
+              ],
+              onChanged: (value) => unawaited(
+                ref
+                    .read(settingsProvider.notifier)
+                    .setAppLocale(
+                      (value == null || value.isEmpty) ? null : value,
+                    ),
+              ),
             ),
           ),
         ),

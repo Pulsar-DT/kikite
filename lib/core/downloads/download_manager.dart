@@ -832,6 +832,9 @@ class DownloadManager {
           syncingCollections: _state.syncingCollections,
         ),
       );
+      if (!_isPaused && _pendingQueue.isNotEmpty) {
+        _schedulePump();
+      }
       return;
     }
 
@@ -1037,7 +1040,14 @@ class DownloadManager {
     final preset = _getQualityPreset();
     final serverProfile = _getServerTranscodeProfile?.call();
     final mobileServerProfile = _getMobileServerTranscodeProfile?.call();
-    final onWifi = mobileServerProfile == null ? true : await _isOnWifi();
+    var onWifi = true;
+    if (mobileServerProfile != null) {
+      try {
+        onWifi = await _isOnWifi();
+      } catch (_) {
+        onWifi = false;
+      }
+    }
     if (_disposed || _bindEpoch != epoch) return 0;
     final effectiveProfile = !onWifi ? mobileServerProfile : serverProfile;
     final batchRows = <DownloadedTracksCompanion>[];
@@ -1293,12 +1303,27 @@ class DownloadManager {
           } catch (_) {}
         }
       }
+      final latestRow = await _db.getDownloadedTrack(srv.id, track.id);
       await _db.deleteDownloadedTrack(srv.id, track.id);
-      if (activeTargetPath != null && activeTargetPath.isNotEmpty) {
-        await DownloadStorage.deleteFileQuietly(activeTargetPath);
+      final localPaths = <String>{
+        if (activeTargetPath != null && activeTargetPath.isNotEmpty)
+          activeTargetPath,
+        if (existing != null && existing.localPath.isNotEmpty)
+          existing.localPath,
+        if (latestRow != null && latestRow.localPath.isNotEmpty)
+          latestRow.localPath,
+      };
+      for (final localPath in localPaths) {
+        await DownloadStorage.deleteFileQuietly(localPath);
       }
-      if (existing != null && existing.localPath.isNotEmpty) {
-        await DownloadStorage.deleteFileQuietly(existing.localPath);
+      final coverPaths = <String>{
+        if (existing?.coverPath != null && existing!.coverPath!.isNotEmpty)
+          existing.coverPath!,
+        if (latestRow?.coverPath != null && latestRow!.coverPath!.isNotEmpty)
+          latestRow.coverPath!,
+      };
+      for (final coverPath in coverPaths) {
+        await _pruneOrphanedCover(srv.id, coverPath);
       }
     }
     await _refreshFromDb(srv.id);
@@ -1349,13 +1374,26 @@ class DownloadManager {
         '[downloads] Cancelled queued download "${entry?.track.title ?? trackId}" ($trackId)',
       );
     }
+    final latestRow = await _db.getDownloadedTrack(srv.id, trackId);
     await _db.deleteDownloadedTrack(srv.id, trackId);
-    if (activeTargetPath != null && activeTargetPath.isNotEmpty) {
-      await DownloadStorage.deleteFileQuietly(activeTargetPath);
+    final localPaths = <String>{
+      if (activeTargetPath != null && activeTargetPath.isNotEmpty)
+        activeTargetPath,
+      if (entry != null && entry.localPath.isNotEmpty) entry.localPath,
+      if (latestRow != null && latestRow.localPath.isNotEmpty)
+        latestRow.localPath,
+    };
+    for (final localPath in localPaths) {
+      await DownloadStorage.deleteFileQuietly(localPath);
     }
-    if (entry != null) {
-      await DownloadStorage.deleteFileQuietly(entry.localPath);
-      await _pruneOrphanedCover(srv.id, entry.coverPath);
+    final coverPaths = <String>{
+      if (entry?.coverPath != null && entry!.coverPath!.isNotEmpty)
+        entry.coverPath!,
+      if (latestRow?.coverPath != null && latestRow!.coverPath!.isNotEmpty)
+        latestRow.coverPath!,
+    };
+    for (final coverPath in coverPaths) {
+      await _pruneOrphanedCover(srv.id, coverPath);
     }
     await _refreshFromDb(srv.id);
   }
@@ -1378,7 +1416,7 @@ class DownloadManager {
       referencedElsewhere.addAll(c.trackIds);
     }
     final trackIdsToDelete = <String>[];
-    final localPathsToDelete = <String>[];
+    final localPathsToDelete = <String>{};
     final coverPathsToCheck = <String>{};
     final cancelledFutures = <Future<void>>[];
     for (final tid in container.trackIds) {
@@ -1423,6 +1461,18 @@ class DownloadManager {
       } catch (_) {}
     }
     if (trackIdsToDelete.isNotEmpty) {
+      for (final tid in trackIdsToDelete) {
+        final latestRow = await _db.getDownloadedTrack(srv.id, tid);
+        if (latestRow != null) {
+          if (latestRow.localPath.isNotEmpty) {
+            localPathsToDelete.add(latestRow.localPath);
+          }
+          final cp = latestRow.coverPath;
+          if (cp != null && cp.isNotEmpty) {
+            coverPathsToCheck.add(cp);
+          }
+        }
+      }
       await _db.deleteDownloadedTracks(srv.id, trackIdsToDelete);
       for (final localPath in localPathsToDelete) {
         await DownloadStorage.deleteFileQuietly(localPath);
@@ -1501,6 +1551,8 @@ class DownloadManager {
         containers: _state.containers,
         backfillingLyrics: _state.backfillingLyrics,
         waitingForWifi: _state.waitingForWifi,
+        isPaused: _isPaused,
+        syncingCollections: _state.syncingCollections,
       ),
     );
   }
@@ -1771,6 +1823,11 @@ class DownloadManager {
 
   void _startNextQueuedTransfers() {
     if (_disposed || _isPaused || !DownloadStorage.isSupported) return;
+    if (_pendingQueue.isEmpty) return;
+    if (_getServer() == null || _getClient() == null) {
+      _scheduleClientRetry();
+      return;
+    }
     while (_activeTokens.length < maxConcurrent && _pendingQueue.isNotEmpty) {
       final trackId = _pendingQueue.removeAt(0);
       if (_activeTokens.containsKey(trackId)) continue;
@@ -1786,7 +1843,9 @@ class DownloadManager {
         if (identical(_activeFutures[trackId], runFuture)) {
           _activeFutures.remove(trackId);
         }
-        _schedulePump();
+        if (_clientRetryTimer == null) {
+          _schedulePump();
+        }
       });
       _activeFutures[trackId] = runFuture;
       unawaited(runFuture);
@@ -1846,6 +1905,9 @@ class DownloadManager {
         status: 'failed',
         errorMessage: 'Invalid stream URL',
       );
+      if (!isStale()) {
+        await _refreshFromDb(serverId);
+      }
       return;
     }
 
@@ -1900,6 +1962,8 @@ class DownloadManager {
     var lastUiProgressEmit = DateTime.fromMillisecondsSinceEpoch(0);
     var lastDbProgressWrite = DateTime.fromMillisecondsSinceEpoch(0);
     Future<void>? inFlightProgressWrite;
+    String? createdSafUri;
+    var completedInDb = false;
     try {
       final res = await DownloadStorage.downloadToFile(
         client: httpClient,
@@ -1962,6 +2026,9 @@ class DownloadManager {
             relativePath: relativePath,
             tempFilePath: res.finalPath,
           );
+          if (resolvedFinalPath.isNotEmpty) {
+            createdSafUri = resolvedFinalPath;
+          }
         } finally {
           await DownloadStorage.deleteFileQuietly(res.finalPath);
         }
@@ -2066,6 +2133,7 @@ class DownloadManager {
         coverPath: coverPath,
         lyricsJson: lyricsJson,
       );
+      completedInDb = true;
       if (isStale()) return;
       _logger?.info(
         '[downloads] Completed "${track.title}" (${track.id}, ${res.bytes} bytes)',
@@ -2090,6 +2158,9 @@ class DownloadManager {
       if (isStale()) return;
       await _refreshFromDb(serverId);
     } finally {
+      if (!completedInDb && createdSafUri != null && createdSafUri.isNotEmpty) {
+        await DownloadStorage.deleteFileQuietly(createdSafUri);
+      }
       if (_activeTargetPaths[track.id] == downloadTargetPath) {
         _activeTargetPaths.remove(track.id);
       }

@@ -275,21 +275,62 @@ class LinuxSniTrayService {
     if (_disposed || kIsWeb || !Platform.isLinux) return false;
 
     DBusClient? client;
+    _SniItemDBusObject? itemObj;
+    _DbusMenuDBusObject? menuObj;
+    var itemRegistered = false;
+    var menuRegistered = false;
+    String? ownedName;
+
+    Future<void> cleanupUnpublished() async {
+      final activeClient = client;
+      if (activeClient == null || identical(_client, activeClient)) return;
+      if (itemRegistered && itemObj != null) {
+        try {
+          await activeClient.unregisterObject(itemObj);
+        } catch (_) {}
+      }
+      if (menuRegistered && menuObj != null) {
+        try {
+          await activeClient.unregisterObject(menuObj);
+        } catch (_) {}
+      }
+      final activeOwnedName = ownedName;
+      if (activeOwnedName != null &&
+          activeOwnedName.startsWith('org.kde.StatusNotifierItem-')) {
+        try {
+          await activeClient.releaseName(activeOwnedName);
+        } catch (_) {}
+      }
+      try {
+        await activeClient.close();
+      } catch (_) {}
+    }
+
     try {
       client = DBusClient.session();
       final hasWatcher = await client.nameHasOwner(watcherBusName);
       if (!hasWatcher || _disposed) {
-        await client.close();
+        await cleanupUnpublished();
         return false;
       }
 
       final seq = ++_instanceCounter;
       final requestedName = 'org.kde.StatusNotifierItem-$pid-$seq';
-      final itemObj = _SniItemDBusObject(this);
-      final menuObj = _DbusMenuDBusObject(this);
+      itemObj = _SniItemDBusObject(this);
+      menuObj = _DbusMenuDBusObject(this);
 
       await client.registerObject(itemObj);
+      itemRegistered = true;
+      if (_disposed) {
+        await cleanupUnpublished();
+        return false;
+      }
       await client.registerObject(menuObj);
+      menuRegistered = true;
+      if (_disposed) {
+        await cleanupUnpublished();
+        return false;
+      }
 
       String serviceName = requestedName;
       try {
@@ -297,40 +338,55 @@ class LinuxSniTrayService {
           requestedName,
           flags: {DBusRequestNameFlag.replaceExisting},
         );
-        if (reply != DBusRequestNameReply.primaryOwner &&
-            reply != DBusRequestNameReply.alreadyOwner) {
+        if (reply == DBusRequestNameReply.primaryOwner ||
+            reply == DBusRequestNameReply.alreadyOwner) {
+          ownedName = requestedName;
+        } else {
           serviceName = client.uniqueName;
         }
       } catch (_) {
         serviceName = client.uniqueName;
       }
+      if (_disposed) {
+        await cleanupUnpublished();
+        return false;
+      }
 
       await _registerWithWatcher(client, serviceName);
+      if (_disposed) {
+        await cleanupUnpublished();
+        return false;
+      }
 
-      _client = client;
+      final activeClient = client;
+      _client = activeClient;
       _itemObject = itemObj;
       _menuObject = menuObj;
       _busName = serviceName;
       _running = true;
 
-      _ownerSub = client.nameOwnerChanged.listen((event) {
+      _ownerSub = activeClient.nameOwnerChanged.listen((event) {
         if (event.name == watcherBusName &&
             event.newOwner != null &&
             event.newOwner!.isNotEmpty &&
             _running &&
             !_disposed) {
-          unawaited(_registerWithWatcher(client!, serviceName));
+          unawaited(
+            _registerWithWatcher(activeClient, serviceName).catchError((
+              Object e,
+            ) {
+              _logSniDebug(
+                'Re-registration with StatusNotifierWatcher failed: $e',
+              );
+            }),
+          );
         }
       });
 
       return true;
     } catch (e) {
       _logSniDebug('StatusNotifierItem unavailable; falling back: $e');
-      if (client != null) {
-        try {
-          await client.close();
-        } catch (_) {}
-      }
+      await cleanupUnpublished();
       await stop();
       return false;
     }

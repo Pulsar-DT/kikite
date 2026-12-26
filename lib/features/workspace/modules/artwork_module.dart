@@ -153,6 +153,12 @@ class WorkspaceArtworkModule extends ConsumerWidget {
     );
     final track = pb.track;
     final playing = pb.playing;
+    final activeSrv = ref.watch(activeServerProvider);
+    final publicShare = ref.watch(publicShareSessionProvider);
+    final hasAccount =
+        track != null &&
+        activeSrv != null &&
+        !usesPublicShareFor(activeSrv, publicShare, track.id);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -232,9 +238,25 @@ class WorkspaceArtworkModule extends ConsumerWidget {
           );
         }
 
-        final artistNav = track.navigableArtists.isNotEmpty
-            ? track.navigableArtists.first
-            : null;
+        final hasNavigableArtist =
+            hasAccount && track.navigableArtists.any((a) => a.id.isNotEmpty);
+        final canNavigateAlbum = hasAccount && track.albumId.isNotEmpty;
+
+        void openArtist() => unawaited(
+          navigateToArtistOrPick(
+            context,
+            track.navigableArtists,
+            onBeforeNavigate: () =>
+                ref.read(playerSurfaceProvider.notifier).collapseToMini(),
+          ),
+        );
+
+        void openAlbum() {
+          ref.read(playerSurfaceProvider.notifier).collapseToMini();
+          unawaited(
+            context.push('/album/${Uri.encodeComponent(track.albumId)}'),
+          );
+        }
 
         // Title-only typography mode.
         if (titleStyle == 'title_only') {
@@ -244,56 +266,83 @@ class WorkspaceArtworkModule extends ConsumerWidget {
           );
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        track.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: ((h >= 110 ? 18.0 : 14.0) * titleOnlyScale)
-                              .clamp(14.0, 28.0),
-                          fontWeight: FontWeight.w700,
-                          color: c.text,
-                        ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: math.max(24.0, w - 28.0),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              track.title,
+                              maxLines: h >= 115 ? 2 : 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: ((h >= 110 ? 18.0 : 14.0) *
+                                        titleOnlyScale)
+                                    .clamp(14.0, 28.0),
+                                fontWeight: FontWeight.w700,
+                                color: c.text,
+                              ),
+                            ),
+                          ),
+                          if (track.isExplicit) ...[
+                            const SizedBox(width: 6),
+                            const ExplicitBadge(compact: true),
+                          ],
+                        ],
                       ),
-                    ),
-                    if (track.isExplicit) ...[
-                      const SizedBox(width: 6),
-                      const ExplicitBadge(compact: true),
+                      if (track.formattedArtist.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        GestureDetector(
+                          onTap: hasNavigableArtist ? openArtist : null,
+                          child: Text(
+                            track.formattedArtist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: (13.0 * titleOnlyScale).clamp(
+                                13.0,
+                                20.0,
+                              ),
+                              color: c.dim,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (h >= 96 && track.album.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        GestureDetector(
+                          onTap: canNavigateAlbum ? openAlbum : null,
+                          child: Text(
+                            track.album,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: (11.0 * titleOnlyScale).clamp(
+                                11.0,
+                                17.0,
+                              ),
+                              color: c.faint,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-                if (track.formattedArtist.isNotEmpty) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    track.formattedArtist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: (13.0 * titleOnlyScale).clamp(13.0, 20.0),
-                      color: c.dim,
-                    ),
-                  ),
-                ],
-                if (h >= 96 && track.album.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    track.album,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: (11.0 * titleOnlyScale).clamp(11.0, 17.0),
-                      color: c.faint,
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           );
         }
@@ -379,16 +428,22 @@ class WorkspaceArtworkModule extends ConsumerWidget {
                           ],
                         ),
                         if (track.formattedArtist.isNotEmpty)
-                          Text(
-                            track.formattedArtist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: isCircular
-                                ? TextAlign.center
-                                : TextAlign.start,
-                            style: TextStyle(
-                              fontSize: (11.0 * overlayScale).clamp(11.0, 17.0),
-                              color: Colors.white.withValues(alpha: 0.78),
+                          GestureDetector(
+                            onTap: hasNavigableArtist ? openArtist : null,
+                            child: Text(
+                              track.formattedArtist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: isCircular
+                                  ? TextAlign.center
+                                  : TextAlign.start,
+                              style: TextStyle(
+                                fontSize: (11.0 * overlayScale).clamp(
+                                  11.0,
+                                  17.0,
+                                ),
+                                color: Colors.white.withValues(alpha: 0.78),
+                              ),
                             ),
                           ),
                       ],
@@ -453,16 +508,7 @@ class WorkspaceArtworkModule extends ConsumerWidget {
                       if (track.formattedArtist.isNotEmpty) ...[
                         const SizedBox(height: 2),
                         GestureDetector(
-                          onTap: artistNav != null && artistNav.id.isNotEmpty
-                              ? () {
-                                  ref
-                                      .read(playerSurfaceProvider.notifier)
-                                      .collapseToMini();
-                                  unawaited(
-                                    context.push('/artist/${artistNav.id}'),
-                                  );
-                                }
-                              : null,
+                          onTap: hasNavigableArtist ? openArtist : null,
                           child: Text(
                             track.formattedArtist,
                             maxLines: 1,
@@ -477,16 +523,7 @@ class WorkspaceArtworkModule extends ConsumerWidget {
                       if (h >= 110 && track.album.isNotEmpty) ...[
                         const SizedBox(height: 2),
                         GestureDetector(
-                          onTap: track.albumId.isNotEmpty
-                              ? () {
-                                  ref
-                                      .read(playerSurfaceProvider.notifier)
-                                      .collapseToMini();
-                                  unawaited(
-                                    context.push('/album/${track.albumId}'),
-                                  );
-                                }
-                              : null,
+                          onTap: canNavigateAlbum ? openAlbum : null,
                           child: Text(
                             track.album,
                             maxLines: 1,
@@ -515,18 +552,21 @@ class WorkspaceArtworkModule extends ConsumerWidget {
             .clamp(44.0, 340.0 * uiScale);
 
         return Padding(
-          padding: const EdgeInsets.all(10),
+          padding: EdgeInsets.all(h < 115 ? 6 : 10),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Flexible(
-                child: _buildShapedArtwork(
-                  coverIdOrUrl: track.coverArt,
-                  size: artSize,
-                  playing: playing,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: _buildShapedArtwork(
+                    coverIdOrUrl: track.coverArt,
+                    size: artSize,
+                    playing: playing,
+                  ),
                 ),
               ),
-              const SizedBox(height: 8),
+              SizedBox(height: h < 115 ? 4 : 8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -551,14 +591,7 @@ class WorkspaceArtworkModule extends ConsumerWidget {
               ),
               if (track.formattedArtist.isNotEmpty)
                 GestureDetector(
-                  onTap: artistNav != null && artistNav.id.isNotEmpty
-                      ? () {
-                          ref
-                              .read(playerSurfaceProvider.notifier)
-                              .collapseToMini();
-                          unawaited(context.push('/artist/${artistNav.id}'));
-                        }
-                      : null,
+                  onTap: hasNavigableArtist ? openArtist : null,
                   child: Text(
                     track.formattedArtist,
                     maxLines: 1,
@@ -572,14 +605,7 @@ class WorkspaceArtworkModule extends ConsumerWidget {
                 ),
               if (showAlbum)
                 GestureDetector(
-                  onTap: track.albumId.isNotEmpty
-                      ? () {
-                          ref
-                              .read(playerSurfaceProvider.notifier)
-                              .collapseToMini();
-                          unawaited(context.push('/album/${track.albumId}'));
-                        }
-                      : null,
+                  onTap: canNavigateAlbum ? openAlbum : null,
                   child: Text(
                     track.album,
                     maxLines: 1,

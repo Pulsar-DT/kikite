@@ -2190,7 +2190,9 @@ Future<void> showTrackContextMenuAt({
     case 'album':
       if (context.mounted && track.albumId.isNotEmpty) {
         onNavigateAway?.call();
-        unawaited(context.push('/album/${track.albumId}'));
+        unawaited(
+          context.push('/album/${Uri.encodeComponent(track.albumId)}'),
+        );
       }
     case 'artist':
       if (context.mounted && track.navigableArtists.any((a) => a.id.isNotEmpty)) {
@@ -2264,7 +2266,8 @@ class PlayableTrackRow extends ConsumerWidget {
         onAddToQueue: () => ctrl.addToQueue([track]),
         onOpenAlbum:
             hasAccount && includeAlbumAction && track.albumId.isNotEmpty
-            ? () => context.push('/album/${track.albumId}')
+            ? () =>
+                  context.push('/album/${Uri.encodeComponent(track.albumId)}')
             : null,
         onMenuPressed: showMenuAt,
       ),
@@ -2421,7 +2424,7 @@ Future<void> showAlbumContextMenu(
   if (selected == 'open') {
     if (context.mounted) {
       onNavigateAway?.call();
-      unawaited(context.push('/album/${album.id}'));
+      unawaited(context.push('/album/${Uri.encodeComponent(album.id)}'));
     }
     return;
   }
@@ -2554,7 +2557,9 @@ Future<void> showPlaylistContextMenu(
   );
   if (selected == null) return;
   if (selected == 'open') {
-    if (context.mounted) unawaited(context.push('/playlist/${playlist.id}'));
+    if (context.mounted) {
+      unawaited(context.push('/playlist/${Uri.encodeComponent(playlist.id)}'));
+    }
     return;
   }
   if (selected == 'download' && isPlaylistSaved) {
@@ -2605,6 +2610,28 @@ Future<void> showPlaylistContextMenu(
   }
 }
 
+void _invalidatePlaylistCachesWithContainer(
+  ProviderContainer container, {
+  String? playlistId,
+}) {
+  final srv = container.read(activeServerProvider);
+  if (srv != null) {
+    final cache = container.read(serverCacheProvider);
+    cache.invalidate(srv.id, 'playlists');
+    cache.invalidate(srv.id, 'homeFeed');
+    cache.invalidate(srv.id, 'libraryOverview');
+    if (playlistId != null && playlistId.isNotEmpty) {
+      cache.invalidate(srv.id, 'playlist::$playlistId');
+    }
+  }
+  unawaited(container.read(playlistsProvider.notifier).revalidate());
+  unawaited(container.read(homeFeedProvider.notifier).revalidate());
+  unawaited(container.read(libraryOverviewProvider.notifier).revalidate());
+  if (playlistId != null && playlistId.isNotEmpty) {
+    container.invalidate(playlistDetailProvider(playlistId));
+  }
+}
+
 /// Edits a regular playlist or smart playlist (`smart:*`) via the appropriate API.
 Future<void> editPlaylistOrSmart(
   BuildContext context,
@@ -2615,6 +2642,7 @@ Future<void> editPlaylistOrSmart(
     await showEditPlaylistDialog(context, ref, playlist);
     return;
   }
+  final container = ProviderScope.containerOf(context, listen: false);
   final client = ref.read(subsonicClientProvider);
   if (client == null) return;
   try {
@@ -2631,7 +2659,7 @@ Future<void> editPlaylistOrSmart(
       return;
     }
     await showSmartPlaylistDialog(context, ref, existing: existing);
-    invalidatePlaylistCaches(ref, playlistId: playlist.id);
+    _invalidatePlaylistCachesWithContainer(container, playlistId: playlist.id);
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -2652,6 +2680,7 @@ Future<bool> deletePlaylistOrSmart(
   if (!playlist.id.startsWith('smart:')) {
     return confirmDeletePlaylist(context, ref, playlist);
   }
+  final container = ProviderScope.containerOf(context, listen: false);
   final c = context.colors;
   final confirmed = await showDialog<bool>(
     context: context,
@@ -2676,12 +2705,12 @@ Future<bool> deletePlaylistOrSmart(
     ),
   );
   if (confirmed != true) return false;
-  final client = ref.read(subsonicClientProvider);
+  final client = container.read(subsonicClientProvider);
   if (client == null) return false;
   try {
     final rawId = playlist.id.substring('smart:'.length);
     await client.deleteSmartPlaylist(rawId);
-    invalidatePlaylistCaches(ref, playlistId: playlist.id);
+    _invalidatePlaylistCachesWithContainer(container, playlistId: playlist.id);
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text(context.l10n.plrDeletedPlaylist(playlist.name))),
@@ -2808,7 +2837,7 @@ Future<void> showArtistContextMenu(
   if (selected == 'open') {
     if (context.mounted) {
       onNavigateAway?.call();
-      unawaited(context.push('/artist/${artist.id}'));
+      unawaited(context.push('/artist/${Uri.encodeComponent(artist.id)}'));
     }
     return;
   }
@@ -2842,6 +2871,7 @@ Future<void> showArtistContextMenu(
       totalTracks += remainingTop.length;
     }
     if (totalTracks == 0) {
+      if (!context.mounted) return;
       final fallback = await resolveArtistAllTracks(ref, bundle);
       if (fallback.isNotEmpty) {
         await dm.enqueueTracks(fallback);
@@ -2892,6 +2922,8 @@ Future<void> showQueueItemContextMenu(
   final canMoveUp = index > 0 && index > currentIndex + 1;
   final starred = hasAccount && isTrackStarred(ref, track);
   final pbSnapshot = ref.read(playbackProvider);
+  final ctrl = ref.read(playbackControllerProvider);
+  final surfaceNotifier = ref.read(playerSurfaceProvider.notifier);
   final canBookmark =
       hasAccount &&
       !track.id.startsWith('radio:') &&
@@ -2987,7 +3019,6 @@ Future<void> showQueueItemContextMenu(
     ],
   );
   if (selected == null) return;
-  final ctrl = ref.read(playbackControllerProvider);
   switch (selected) {
     case 'jump':
       await ctrl.jumpToQueueIndex(index);
@@ -3021,8 +3052,17 @@ Future<void> showQueueItemContextMenu(
           track,
           onNavigateAway: () {
             onBeforeNavigate?.call();
-            ref.read(playerSurfaceProvider.notifier).collapseToMini();
+            surfaceNotifier.collapseToMini();
           },
+        );
+      }
+    case 'bookmark':
+      if (context.mounted) {
+        await showSaveBookmarkDialog(
+          context,
+          ref,
+          track: track,
+          position: ref.read(playbackProvider).position,
         );
       }
     case 'radio':
@@ -3056,8 +3096,8 @@ Future<void> showQueueItemContextMenu(
       if (context.mounted && track.albumId.isNotEmpty) {
         final router = GoRouter.of(context);
         onBeforeNavigate?.call();
-        ref.read(playerSurfaceProvider.notifier).collapseToMini();
-        unawaited(router.push('/album/${track.albumId}'));
+        surfaceNotifier.collapseToMini();
+        unawaited(router.push('/album/${Uri.encodeComponent(track.albumId)}'));
       }
     case 'artist':
       if (context.mounted && track.navigableArtists.any((a) => a.id.isNotEmpty)) {
@@ -3066,7 +3106,7 @@ Future<void> showQueueItemContextMenu(
           track.navigableArtists,
           onBeforeNavigate: () {
             onBeforeNavigate?.call();
-            ref.read(playerSurfaceProvider.notifier).collapseToMini();
+            surfaceNotifier.collapseToMini();
           },
         );
       }

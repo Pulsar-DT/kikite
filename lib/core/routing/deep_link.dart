@@ -140,6 +140,19 @@ String? _validHttpServerUrl(String? raw) {
   return trimmed;
 }
 
+String _buildEncodedRoute(
+  String prefix,
+  String rawSegment, [
+  Map<String, String>? queryParameters,
+]) {
+  final encodedSegment = Uri.encodeComponent(rawSegment);
+  if (queryParameters == null || queryParameters.isEmpty) {
+    return '/$prefix/$encodedSegment';
+  }
+  final query = Uri(queryParameters: queryParameters).query;
+  return '/$prefix/$encodedSegment?$query';
+}
+
 /// Parses incoming `kikite://` / `kikitedev://` / `onzoku://` /
 /// `onzokudev://` URIs, as well as Web `https://host/?deeplink=...` wrappers,
 /// into in-app navigation targets.
@@ -178,16 +191,12 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
         host: uri.host,
         port: uri.hasPort ? uri.port : null,
       ).toString();
-      final shareId = Uri.encodeComponent(rawShareId);
       final qp = <String, String>{
         ...uri.queryParameters,
         if (!uri.queryParameters.containsKey('server')) 'server': serverOrigin,
       };
       return NavigateRouteDeepLink(
-        Uri(
-          path: '/share/$shareId',
-          queryParameters: qp.isEmpty ? null : qp,
-        ).toString(),
+        _buildEncodedRoute('share', rawShareId, qp),
       );
     }
     if (segments.length >= 2 &&
@@ -401,13 +410,8 @@ DeepLinkAction? parseDeepLinkUri(Uri uri, {int depth = 0}) {
             rawShareId.contains(r'\')) {
           return null;
         }
-        final shareId = Uri.encodeComponent(rawShareId);
         return NavigateRouteDeepLink(
-          Uri(
-            path: '/share/$shareId',
-            queryParameters:
-                uri.queryParameters.isEmpty ? null : uri.queryParameters,
-          ).toString(),
+          _buildEncodedRoute('share', rawShareId, uri.queryParameters),
         );
       }
       return null;
@@ -544,14 +548,12 @@ Uri buildKikiteInviteDeepLinkUri({
 /// Builds the in-app GoRouter location `/invite/<token>?server=...` for an
 /// [AcceptInviteDeepLink].
 String inviteRouteForDeepLink(AcceptInviteDeepLink action) {
-  final encodedToken = Uri.encodeComponent(action.token);
   final server = action.server?.trim();
-  return Uri(
-    path: '/invite/$encodedToken',
-    queryParameters: (server != null && server.isNotEmpty)
-        ? {'server': server}
-        : null,
-  ).toString();
+  return _buildEncodedRoute(
+    'invite',
+    action.token,
+    (server != null && server.isNotEmpty) ? {'server': server} : null,
+  );
 }
 
 /// Builds a lightweight [ServerConfig] prefill from an [AddServerDeepLink].

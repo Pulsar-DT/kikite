@@ -49,6 +49,25 @@ void main() {
       expect(portalSenderSegment('plain.name'), 'plain_name');
     });
 
+    test('buildPortalRequestPath formats valid paths and rejects empty sender/token', () {
+      expect(
+        buildPortalRequestPath(':1.42', 'kikite_123').value,
+        '/org/freedesktop/portal/desktop/request/1_42/kikite_123',
+      );
+      expect(
+        () => buildPortalRequestPath('', 'kikite_123'),
+        throwsArgumentError,
+      );
+      expect(
+        () => buildPortalRequestPath(':', 'kikite_123'),
+        throwsArgumentError,
+      );
+      expect(
+        () => buildPortalRequestPath(':1.42', ''),
+        throwsArgumentError,
+      );
+    });
+
     test('decodePortalFileUri decodes percent-encoded file paths', () {
       expect(
         decodePortalFileUri('file:///home/rain/Music/My%20Album/01%20Song.flac'),
@@ -107,6 +126,65 @@ void main() {
           )
           .toList();
       expect(allRules, [(0, '*')]);
+    });
+
+    test('parsePortalFileChooserResponse handles valid, cancelled, and malformed payloads', () {
+      expect(
+        parsePortalFileChooserResponse([
+          const DBusUint32(0),
+          DBusDict.stringVariant({
+            'uris': DBusArray.string(const [
+              'file:///home/rain/Music/a%20b.flac',
+              'https://example.com/ignored',
+            ]),
+          }),
+        ]),
+        ['/home/rain/Music/a b.flac'],
+      );
+
+      // Cancelled (non-zero response code)
+      expect(
+        parsePortalFileChooserResponse([
+          const DBusUint32(1),
+          DBusDict.stringVariant({
+            'uris': DBusArray.string(const ['file:///home/rain/a.flac']),
+          }),
+        ]),
+        isEmpty,
+      );
+
+      // Malformed types must not throw TypeError
+      expect(parsePortalFileChooserResponse(const []), isEmpty);
+      expect(
+        parsePortalFileChooserResponse([
+          const DBusString('not-a-uint32'),
+          DBusDict.stringVariant(const {}),
+        ]),
+        isEmpty,
+      );
+      expect(
+        parsePortalFileChooserResponse([
+          const DBusUint32(0),
+          const DBusString('not-a-dict'),
+        ]),
+        isEmpty,
+      );
+      expect(
+        parsePortalFileChooserResponse([
+          const DBusUint32(0),
+          DBusDict.stringVariant({'uris': const DBusInt32(42)}),
+        ]),
+        isEmpty,
+      );
+      expect(
+        parsePortalFileChooserResponse([
+          const DBusUint32(0),
+          DBusDict.stringVariant({
+            'uris': DBusArray(DBusSignature('i'), const [DBusInt32(1)]),
+          }),
+        ]),
+        isEmpty,
+      );
     });
   });
 }

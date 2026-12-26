@@ -63,6 +63,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
   Timer? _scanPollTimer;
   Duration? _scanPollInterval;
   bool _scanPollInFlight = false;
+  int _loadSeq = 0;
   bool _loading = true;
   bool _noServerError = false;
   String? _error;
@@ -158,6 +159,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
 
   Future<void> _loadAll() async {
     if (!mounted) return;
+    final seq = ++_loadSeq;
     final client = ref.read(subsonicClientProvider);
     if (client == null) {
       if (mounted) {
@@ -235,7 +237,7 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       ).then((v) => runtimeSettings = v),
     ]);
 
-    if (!mounted) return;
+    if (!mounted || seq != _loadSeq) return;
     setState(() {
       if (serverInfo != null) _serverInfo = serverInfo;
       if (scanStatus != null) _scanStatus = scanStatus;
@@ -285,8 +287,11 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
         libraries: _libraries,
         currentUsername: srv.username,
         onRefresh: _loadAll,
-        onCurrentUserRenamed: (newUsername) =>
-            ref.read(serversProvider.notifier).updateActiveUsername(newUsername),
+        onCurrentUserRenamed: () {
+          final notifier = ref.read(serversProvider.notifier);
+          return (String newUsername) =>
+              notifier.updateActiveUsername(newUsername);
+        }(),
       ),
       AdminArea.keys => AdminKeysTab(
         client: client,
@@ -297,6 +302,9 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
       AdminArea.tagger => AdminTaggerTab(
         client: client,
         status: _taggerStatus,
+        onStatusUpdated: (updated) {
+          if (mounted) setState(() => _taggerStatus = updated);
+        },
         onRefresh: _loadAll,
       ),
       AdminArea.sonic => AdminSonicTab(
@@ -322,9 +330,10 @@ class _ServerAdminScreenState extends ConsumerState<ServerAdminScreen> {
           if (mounted) setState(() => _runtimeSettings = updated);
         },
         onRefresh: _loadAll,
-        onCapabilitiesChanged: () => ref
-            .read(serversProvider.notifier)
-            .refreshActiveStatus(fullProbe: true),
+        onCapabilitiesChanged: () {
+          final notifier = ref.read(serversProvider.notifier);
+          return () => notifier.refreshActiveStatus(fullProbe: true);
+        }(),
       ),
       AdminArea.logs => AdminLogsTab(client: client),
     };

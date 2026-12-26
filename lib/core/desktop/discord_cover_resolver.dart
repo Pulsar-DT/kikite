@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,17 +10,35 @@ import '../version.dart';
 import 'discord_rpc_service.dart';
 
 class DiscordCoverResolver {
-  DiscordCoverResolver({http.Client? httpClient})
-    : _client = httpClient ?? http.Client(),
-      _ownsClient = httpClient == null;
+  DiscordCoverResolver({
+    http.Client? httpClient,
+    this.maxCacheEntries = defaultMaxCacheEntries,
+    this.musicBrainzMinInterval = defaultMusicBrainzMinInterval,
+    DateTime Function()? now,
+    Future<void> Function(Duration)? delay,
+  }) : _client = httpClient ?? http.Client(),
+       _ownsClient = httpClient == null,
+       _now = now ?? DateTime.now,
+       _delay = delay ?? Future<void>.delayed;
+
+  static const int defaultMaxCacheEntries = 256;
+  static const Duration defaultMusicBrainzMinInterval = Duration(
+    milliseconds: 1100,
+  );
 
   static const String _userAgent =
       'Kikite/$kAppVersion (https://github.com/Pulsar-DT/kikite)';
 
   final http.Client _client;
   final bool _ownsClient;
+  final int maxCacheEntries;
+  final Duration musicBrainzMinInterval;
+  final DateTime Function() _now;
+  final Future<void> Function(Duration) _delay;
   final Map<String, String> _cache = {};
   final Map<String, Future<String?>> _inFlight = {};
+  Future<void> _mbzGate = Future<void>.value();
+  DateTime? _lastMbzRequestAt;
 
   static const Set<String> _sensitiveQueryParams = {
     'p',
@@ -160,8 +179,11 @@ class DiscordCoverResolver {
         : (track.albumId.isNotEmpty ? track.albumId : track.coverArt);
     final key =
         '${priority.id}|${server?.id ?? ''}|$albumKey|${track.album}|${track.artist}';
-    final cached = _cache[key];
-    if (cached != null) return cached.isEmpty ? null : cached;
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached;
+      return cached.isEmpty ? null : cached;
+    }
 
     final existing = _inFlight[key];
     if (existing != null) return existing;
@@ -258,9 +280,42 @@ class DiscordCoverResolver {
     }
 
     if (resolved != null || !hadTransientError) {
-      _cache[key] = resolved ?? '';
+      _putCache(key, resolved ?? '');
     }
     return resolved;
+  }
+
+  void _putCache(String key, String value) {
+    if (maxCacheEntries <= 0) return;
+    _cache.remove(key);
+    while (_cache.length >= maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = value;
+  }
+
+  Future<void> _paceMusicBrainzRequest() {
+    final previous = _mbzGate;
+    final completer = Completer<void>();
+    _mbzGate = completer.future;
+
+    return () async {
+      try {
+        await previous;
+        final last = _lastMbzRequestAt;
+        if (last != null && musicBrainzMinInterval > Duration.zero) {
+          final elapsed = _now().difference(last);
+          if (elapsed < musicBrainzMinInterval) {
+            await _delay(musicBrainzMinInterval - elapsed);
+          }
+        }
+        _lastMbzRequestAt = _now();
+      } finally {
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      }
+    }();
   }
 
   String? _normalizeServerImageUrl({
@@ -292,16 +347,18 @@ class DiscordCoverResolver {
     String? knownMbid,
   }) async {
     try {
+      var hadTransientError = false;
       var mbid = (knownMbid ?? '').trim();
       if (mbid.isNotEmpty && _isValidMbid(mbid)) {
         final direct = await _fetchCaaReleaseOrGroup(mbid);
-        if (direct != null) return (url: direct, hadError: false);
+        if (direct.url != null) return (url: direct.url, hadError: false);
+        if (direct.hadError) hadTransientError = true;
       }
 
       final cleanArtist = artist.replaceAll('"', '').trim();
       final cleanAlbum = album.replaceAll('"', '').trim();
       if (cleanArtist.isEmpty || cleanAlbum.isEmpty) {
-        return (url: null, hadError: false);
+        return (url: null, hadError: hadTransientError);
       }
 
       final query = 'artist:"$cleanArtist" AND releasegroup:"$cleanAlbum"';
@@ -310,6 +367,7 @@ class DiscordCoverResolver {
         'fmt': 'json',
         'limit': '1',
       });
+      await _paceMusicBrainzRequest();
       final mbRes = await _client
           .get(
             mbUri,
@@ -322,38 +380,59 @@ class DiscordCoverResolver {
       if (mbRes.statusCode == 429 || mbRes.statusCode >= 500) {
         return (url: null, hadError: true);
       }
-      if (mbRes.statusCode != 200) return (url: null, hadError: false);
+      if (mbRes.statusCode != 200) {
+        return (url: null, hadError: hadTransientError);
+      }
 
       final data = jsonDecode(mbRes.body);
-      if (data is! Map<String, dynamic>) return (url: null, hadError: false);
+      if (data is! Map<String, dynamic>) {
+        return (url: null, hadError: hadTransientError);
+      }
       final groups = data['release-groups'];
       if (groups is! List || groups.isEmpty) {
-        return (url: null, hadError: false);
+        return (url: null, hadError: hadTransientError);
       }
       final first = groups.first;
-      if (first is! Map<String, dynamic>) return (url: null, hadError: false);
+      if (first is! Map<String, dynamic>) {
+        return (url: null, hadError: hadTransientError);
+      }
       mbid = (first['id'] ?? '').toString().trim();
-      if (!_isValidMbid(mbid)) return (url: null, hadError: false);
+      if (!_isValidMbid(mbid)) {
+        return (url: null, hadError: hadTransientError);
+      }
 
       final caa = await _fetchCaaReleaseGroup(mbid);
-      return (url: caa, hadError: false);
+      return (
+        url: caa.url,
+        hadError: caa.url == null && (hadTransientError || caa.hadError),
+      );
     } catch (_) {
       return (url: null, hadError: true);
     }
   }
 
-  Future<String?> _fetchCaaReleaseOrGroup(String mbid) async {
-    if (!_isValidMbid(mbid)) return null;
-    return (await _fetchCaaReleaseGroup(mbid)) ??
-        await _fetchCaaByPath('/release/$mbid');
+  Future<({String? url, bool hadError})> _fetchCaaReleaseOrGroup(
+    String mbid,
+  ) async {
+    if (!_isValidMbid(mbid)) return (url: null, hadError: false);
+    final rg = await _fetchCaaReleaseGroup(mbid);
+    if (rg.url != null) return rg;
+    final rel = await _fetchCaaByPath('/release/$mbid');
+    if (rel.url != null) return rel;
+    return (url: null, hadError: rg.hadError || rel.hadError);
   }
 
-  Future<String?> _fetchCaaReleaseGroup(String mbid) {
-    if (!_isValidMbid(mbid)) return Future<String?>.value(null);
+  Future<({String? url, bool hadError})> _fetchCaaReleaseGroup(String mbid) {
+    if (!_isValidMbid(mbid)) {
+      return Future<({String? url, bool hadError})>.value((
+        url: null,
+        hadError: false,
+      ));
+    }
     return _fetchCaaByPath('/release-group/$mbid');
   }
 
-  Future<String?> _fetchCaaByPath(String path) async {
+  Future<({String? url, bool hadError})> _fetchCaaByPath(String path) async {
     final res = await _client
         .get(
           Uri.https('coverartarchive.org', path),
@@ -363,12 +442,15 @@ class DiscordCoverResolver {
           },
         )
         .timeout(const Duration(seconds: 6));
-    if (res.statusCode != 200) return null;
+    if (res.statusCode == 429 || res.statusCode >= 500) {
+      return (url: null, hadError: true);
+    }
+    if (res.statusCode != 200) return (url: null, hadError: false);
 
     final body = jsonDecode(res.body);
-    if (body is! Map<String, dynamic>) return null;
+    if (body is! Map<String, dynamic>) return (url: null, hadError: false);
     final images = body['images'];
-    if (images is! List || images.isEmpty) return null;
+    if (images is! List || images.isEmpty) return (url: null, hadError: false);
 
     Map<String, dynamic>? chosen;
     for (final item in images) {
@@ -380,7 +462,7 @@ class DiscordCoverResolver {
     chosen ??= images.first is Map<String, dynamic>
         ? images.first as Map<String, dynamic>
         : null;
-    if (chosen == null) return null;
+    if (chosen == null) return (url: null, hadError: false);
 
     final thumbs = chosen['thumbnails'];
     String rawUrl = '';
@@ -393,7 +475,7 @@ class DiscordCoverResolver {
     if (rawUrl.startsWith('http://')) {
       rawUrl = 'https://${rawUrl.substring(7)}';
     }
-    return rawUrl.isEmpty ? null : rawUrl;
+    return (url: rawUrl.isEmpty ? null : rawUrl, hadError: false);
   }
 
   void clearCache() => _cache.clear();

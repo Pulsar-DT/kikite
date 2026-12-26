@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -210,8 +211,11 @@ Future<void> toggleWorkspaceTrackFavorite(
   WidgetRef ref,
   Track track,
 ) async {
+  final container = ProviderScope.containerOf(context, listen: false);
   final client = ref.read(subsonicClientProvider);
   final ctrl = ref.read(playbackControllerProvider);
+  final srv = ref.read(activeServerProvider);
+  final cache = ref.read(serverCacheProvider);
   AppHaptics.medium();
   final current = track.starred.isNotEmpty;
   final next = !current;
@@ -223,14 +227,12 @@ Future<void> toggleWorkspaceTrackFavorite(
     } else {
       await client.unstar(id: track.id);
     }
-    final srv = ref.read(activeServerProvider);
     if (srv != null) {
-      final cache = ref.read(serverCacheProvider);
       cache.invalidate(srv.id, 'starred');
       cache.invalidate(srv.id, 'libraryOverview');
     }
-    ref.invalidate(starredProvider);
-    ref.invalidate(libraryOverviewProvider);
+    container.invalidate(starredProvider);
+    container.invalidate(libraryOverviewProvider);
   } catch (e) {
     ctrl.updateTrackStarred(track.id, current);
     if (context.mounted) {
@@ -407,10 +409,7 @@ Future<void> executeWorkspaceAction({
       await ctrl.cycleRepeatMode();
     case 'skipBack15':
       AppHaptics.light();
-      final nextMs = (pb.position.inMilliseconds - 15000).clamp(
-        0,
-        pb.duration.inMilliseconds > 0 ? pb.duration.inMilliseconds : 0,
-      );
+      final nextMs = math.max(0, pb.position.inMilliseconds - 15000);
       await ctrl.seek(Duration(milliseconds: nextMs));
     case 'skipForward15':
       AppHaptics.light();

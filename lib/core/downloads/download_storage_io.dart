@@ -182,7 +182,39 @@ Future<DownloadFileResult> downloadToFile({
       continue;
     }
 
-    resuming = streamed.statusCode == 206 && existingBytes > 0;
+    if (streamed.statusCode == 206 && existingBytes > 0) {
+      final contentRange =
+          streamed.headers['content-range']?.trim().toLowerCase() ?? '';
+      final expectedPrefix = 'bytes $existingBytes-';
+      if (contentRange.startsWith(expectedPrefix)) {
+        resuming = true;
+      } else {
+        await _cancelStreamQuietly(streamed.stream);
+        try {
+          if (await partFile.exists()) {
+            await partFile.delete();
+          }
+        } catch (e) {
+          _logDownloadStorageDebug(
+            'Ignoring error deleting stale part file after mismatched Content-Range: $e',
+          );
+        }
+        existingBytes = 0;
+        if (attempt == 0) {
+          continue;
+        }
+        final safeUri =
+            (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty
+            ? '${uri.origin}${uri.path}'
+            : uri.path;
+        throw HttpException(
+          'Invalid Content-Range "$contentRange" downloading $safeUri',
+        );
+      }
+    } else {
+      resuming = false;
+    }
+
     if (!resuming && streamed.statusCode != 200) {
       await _cancelStreamQuietly(streamed.stream);
       final safeUri =
@@ -217,6 +249,25 @@ Future<DownloadFileResult> downloadToFile({
     await sink.flush();
     await sink.close();
   }
+
+  unawaited(
+    sink.done.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stack) async {
+        closed = true;
+        final activeSub = sub;
+        sub = null;
+        if (activeSub != null) {
+          try {
+            await activeSub.cancel();
+          } catch (_) {}
+        }
+        if (!completer.isCompleted) {
+          completer.completeError(error, stack);
+        }
+      },
+    ),
+  );
 
   cancelToken.onCancel(() {
     if (!completer.isCompleted) {
@@ -253,7 +304,7 @@ Future<DownloadFileResult> downloadToFile({
 
   sub = streamed.stream.timeout(_downloadChunkTimeout).listen(
     (chunk) {
-      if (cancelToken.cancelled) return;
+      if (cancelToken.cancelled || closed) return;
       sink.add(chunk);
       received += chunk.length;
       onProgress?.call(received, totalBytes);

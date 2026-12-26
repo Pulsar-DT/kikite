@@ -58,6 +58,15 @@ class _WorkspaceSeekbarModuleState
   double? _scrubMs;
   bool _dragging = false;
   bool _hovering = false;
+  String _lastTrackId = '';
+
+  void _cancelScrub() {
+    if (!_dragging && _scrubMs == null) return;
+    setState(() {
+      _scrubMs = null;
+      _dragging = false;
+    });
+  }
 
   void _commitSeek(double ms) {
     setState(() {
@@ -83,6 +92,11 @@ class _WorkspaceSeekbarModuleState
         ),
       ),
     );
+    if (_lastTrackId != pb.trackId) {
+      _lastTrackId = pb.trackId;
+      _scrubMs = null;
+      _dragging = false;
+    }
     final durationMs = math.max(1.0, pb.duration.inMilliseconds.toDouble());
     final posMs = (_scrubMs ?? pb.position.inMilliseconds.toDouble()).clamp(
       0.0,
@@ -166,6 +180,7 @@ class _WorkspaceSeekbarModuleState
                 onDragUpdate: (frac) =>
                     setState(() => _scrubMs = frac * durationMs),
                 onDragEnd: (frac) => _commitSeek(frac * durationMs),
+                onDragCancel: _cancelScrub,
               );
 
             case 'waveform':
@@ -187,6 +202,7 @@ class _WorkspaceSeekbarModuleState
                 onDragUpdate: (frac) =>
                     setState(() => _scrubMs = frac * durationMs),
                 onDragEnd: (frac) => _commitSeek(frac * durationMs),
+                onDragCancel: _cancelScrub,
               );
 
             case 'minimal_line':
@@ -212,6 +228,7 @@ class _WorkspaceSeekbarModuleState
                   onDragUpdate: (frac) =>
                       setState(() => _scrubMs = frac * durationMs),
                   onDragEnd: (frac) => _commitSeek(frac * durationMs),
+                  onDragCancel: _cancelScrub,
                 ),
               );
 
@@ -330,6 +347,7 @@ class _InteractivePillSeekbar extends StatelessWidget {
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
+    this.onDragCancel,
     this.showThumb = false,
     this.edgeToEdge = false,
   });
@@ -346,6 +364,7 @@ class _InteractivePillSeekbar extends StatelessWidget {
   final ValueChanged<double> onDragStart;
   final ValueChanged<double> onDragUpdate;
   final ValueChanged<double> onDragEnd;
+  final VoidCallback? onDragCancel;
 
   double _fracFromDx(double dx, double width) =>
       width <= 0 ? 0.0 : (dx / width).clamp(0.0, 1.0);
@@ -362,11 +381,13 @@ class _InteractivePillSeekbar extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => onDragStart(_fracFromDx(d.localPosition.dx, w)),
           onTapUp: (d) => onDragEnd(_fracFromDx(d.localPosition.dx, w)),
+          onTapCancel: onDragCancel,
           onHorizontalDragStart: (d) =>
               onDragStart(_fracFromDx(d.localPosition.dx, w)),
           onHorizontalDragUpdate: (d) =>
               onDragUpdate(_fracFromDx(d.localPosition.dx, w)),
           onHorizontalDragEnd: (_) => onDragEnd(progress),
+          onHorizontalDragCancel: onDragCancel,
           child: SizedBox(
             height: math.max(18.0, barHeight + 10.0),
             width: double.infinity,
@@ -448,6 +469,7 @@ class _InteractiveWaveformSeekbar extends StatelessWidget {
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
+    this.onDragCancel,
   });
 
   final String seedKey;
@@ -460,6 +482,7 @@ class _InteractiveWaveformSeekbar extends StatelessWidget {
   final ValueChanged<double> onDragStart;
   final ValueChanged<double> onDragUpdate;
   final ValueChanged<double> onDragEnd;
+  final VoidCallback? onDragCancel;
 
   double _fracFromDx(double dx, double width) =>
       width <= 0 ? 0.0 : (dx / width).clamp(0.0, 1.0);
@@ -474,11 +497,13 @@ class _InteractiveWaveformSeekbar extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => onDragStart(_fracFromDx(d.localPosition.dx, w)),
           onTapUp: (d) => onDragEnd(_fracFromDx(d.localPosition.dx, w)),
+          onTapCancel: onDragCancel,
           onHorizontalDragStart: (d) =>
               onDragStart(_fracFromDx(d.localPosition.dx, w)),
           onHorizontalDragUpdate: (d) =>
               onDragUpdate(_fracFromDx(d.localPosition.dx, w)),
           onHorizontalDragEnd: (_) => onDragEnd(progress),
+          onHorizontalDragCancel: onDragCancel,
           child: SizedBox(
             height: maxHeight,
             width: double.infinity,

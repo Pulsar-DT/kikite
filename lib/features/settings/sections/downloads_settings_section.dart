@@ -451,6 +451,7 @@ class _CacheStorageSubsectionState
   }
 
   Future<void> _refreshStats() async {
+    if (!mounted) return;
     final coverCache = ref.read(coverDiskCacheProvider);
     final audioCache = ref.read(audioStreamCacheProvider);
     final db = ref.read(appDatabaseProvider);
@@ -510,6 +511,7 @@ class _CacheStorageSubsectionState
     setState(() => _clearingMeta = true);
     try {
       await ref.read(appDatabaseProvider).clearAllUiCache();
+      if (!mounted) return;
       ref.read(serverCacheProvider).clear();
       await _refreshStats();
       if (!mounted) return;
@@ -598,7 +600,9 @@ class _CacheStorageSubsectionState
                         ref
                             .read(settingsProvider.notifier)
                             .setAudioCacheMaxBytes(bytes)
-                            .then((_) => _refreshStats()),
+                            .then((_) {
+                              if (mounted) unawaited(_refreshStats());
+                            }),
                       );
                     }
                   },
@@ -655,7 +659,9 @@ class _CacheStorageSubsectionState
                         ref
                             .read(settingsProvider.notifier)
                             .setCoverCacheMaxBytes(bytes)
-                            .then((_) => _refreshStats()),
+                            .then((_) {
+                              if (mounted) unawaited(_refreshStats());
+                            }),
                       );
                     }
                   },

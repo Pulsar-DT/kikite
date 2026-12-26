@@ -170,6 +170,9 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
         _channels = _channels
             .where((c) => c.id != channel.id)
             .toList(growable: false);
+        _newest = _newest
+            .where((e) => e.channelId != channel.id)
+            .toList(growable: false);
         _expandedChannelIds.remove(channel.id);
       });
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(

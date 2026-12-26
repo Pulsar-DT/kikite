@@ -200,8 +200,10 @@ final class MediaControlsPlugin {
       if artUrl == lastArtworkUrl, let cached = cachedArtwork {
         info[MPMediaItemPropertyArtwork] = cached
       } else if artUrl != lastArtworkUrl {
-        if let localArtwork = loadLocalArtworkIfFile(for: artUrl) {
-          info[MPMediaItemPropertyArtwork] = localArtwork
+        if artUrl.hasPrefix("file://") || artUrl.hasPrefix("/") {
+          if let localArtwork = loadLocalArtworkIfFile(for: artUrl) {
+            info[MPMediaItemPropertyArtwork] = localArtwork
+          }
         } else {
           fetchArtwork(for: artUrl)
         }
@@ -248,14 +250,23 @@ final class MediaControlsPlugin {
     lastArtworkUrl = urlString
     cachedArtwork = nil
 
-    guard let url = URL(string: urlString) else { return }
-    let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-      guard let self = self, let data = data, let image = NSImage(data: data) else {
+    guard let url = URL(string: urlString) else {
+      lastArtworkUrl = nil
+      return
+    }
+    let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
+      guard error == nil, let data = data, let image = NSImage(data: data) else {
+        DispatchQueue.main.async { [weak self] in
+          guard let self = self, self.lastArtworkUrl == urlString else { return }
+          self.lastArtworkUrl = nil
+          self.artworkTask = nil
+        }
         return
       }
       let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-      DispatchQueue.main.async {
-        guard self.lastArtworkUrl == urlString else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self, self.lastArtworkUrl == urlString else { return }
+        self.artworkTask = nil
         self.cachedArtwork = artwork
         let center = MPNowPlayingInfoCenter.default()
         if var current = center.nowPlayingInfo {

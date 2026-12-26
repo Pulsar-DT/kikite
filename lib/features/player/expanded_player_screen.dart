@@ -3082,7 +3082,7 @@ class _TrackArtistAlbumLineState extends State<_TrackArtistAlbumLine> {
           rec = TapGestureRecognizer()
             ..onTap = () {
               widget.onNavigateAway();
-              unawaited(context.push('/artist/${a.id}'));
+              unawaited(context.push('/artist/${Uri.encodeComponent(a.id)}'));
             };
           _recognizers.add(rec);
         }
@@ -3132,7 +3132,9 @@ class _TrackArtistAlbumLineState extends State<_TrackArtistAlbumLine> {
         albumRec = TapGestureRecognizer()
           ..onTap = () {
             widget.onNavigateAway();
-            unawaited(context.push('/album/${track.albumId}'));
+            unawaited(
+              context.push('/album/${Uri.encodeComponent(track.albumId)}'),
+            );
           };
         _recognizers.add(albumRec);
       }

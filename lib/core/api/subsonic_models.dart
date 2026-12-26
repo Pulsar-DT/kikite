@@ -2751,6 +2751,7 @@ class EditableAlbumTags {
     this.albumArtists = const [],
     this.genre = '',
     this.year = 0,
+    this.discTotal = 0,
     this.label = '',
     this.explicitStatus = '',
     this.trackCount = 0,
@@ -2763,6 +2764,7 @@ class EditableAlbumTags {
   final List<String> albumArtists;
   final String genre;
   final int year;
+  final int discTotal;
   final String label;
   final String explicitStatus;
   final int trackCount;
@@ -2784,6 +2786,7 @@ class EditableAlbumTags {
       albumArtists: _asStringList(map['albumArtists']),
       genre: _asString(map['genre']),
       year: _asInt(map['year']),
+      discTotal: _asInt(map['discTotal']),
       label: _asString(map['label']),
       explicitStatus: _asString(map['explicitStatus']),
       trackCount: _asInt(map['trackCount']) > 0
@@ -2977,7 +2980,18 @@ class TaggerEnqueueResult {
   final int count;
 
   factory TaggerEnqueueResult.fromJson(Map<String, dynamic> json) {
-    final queued = _asStringList(json['queued']);
+    final rawQueued = json['queued'];
+    final queued = <String>[];
+    if (rawQueued is List) {
+      for (final item in rawQueued) {
+        if (item is String) {
+          if (item.isNotEmpty) queued.add(item);
+        } else if (item is Map) {
+          final id = _asString(item['id']);
+          if (id.isNotEmpty) queued.add(id);
+        }
+      }
+    }
     final count = _asInt(json['count']);
     return TaggerEnqueueResult(
       queued: queued,

@@ -53,6 +53,9 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
   int? _draftWorkers;
   bool _showInstallLog = false;
   Timer? _pollTimer;
+  int _reqSeq = 0;
+  int _activeOps = 0;
+  bool _pollInFlight = false;
 
   @override
   void initState() {
@@ -103,6 +106,9 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
   }
 
   Future<void> _loadStatus({bool silent = false}) async {
+    if (silent && (_pollInFlight || _busy)) return;
+    final seq = ++_reqSeq;
+    if (silent) _pollInFlight = true;
     if (!silent && mounted) {
       setState(() {
         _loading = _sonic == null;
@@ -111,7 +117,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
     }
     try {
       final next = await widget.client.getSonicStatus();
-      if (!mounted) return;
+      if (!mounted || seq != _reqSeq) return;
       setState(() {
         _sonic = next;
         _loading = false;
@@ -121,12 +127,14 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
       widget.onStatusUpdated?.call(next);
       _syncPoll();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _reqSeq) return;
       setState(() {
         _loading = false;
         if (!silent) _err = '$e';
       });
       _syncPoll();
+    } finally {
+      if (silent) _pollInFlight = false;
     }
   }
 
@@ -135,6 +143,8 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
     String? okMsg,
   }) async {
     if (!mounted) return;
+    final seq = ++_reqSeq;
+    _activeOps++;
     setState(() {
       _busy = true;
       _err = null;
@@ -142,7 +152,7 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
     });
     try {
       final next = await op();
-      if (!mounted) return;
+      if (!mounted || seq != _reqSeq) return;
       setState(() {
         _sonic = next;
         _loading = false;
@@ -152,14 +162,17 @@ class _AdminSonicTabState extends State<AdminSonicTab> {
       widget.onStatusUpdated?.call(next);
       _syncPoll();
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _reqSeq) {
         setState(() {
           _err = '$e';
           _draftWorkers = null;
         });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _activeOps = (_activeOps - 1).clamp(0, 1 << 30);
+      if (mounted && _activeOps == 0 && _busy) {
+        setState(() => _busy = false);
+      }
     }
   }
 

@@ -494,7 +494,9 @@ class _AccountManagementDialogState
     _initialUsername = widget.server.username;
     if (_isOnzoku) {
       _loading = true;
-      unawaited(_loadAccount());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadAccount());
+      });
     }
   }
 
@@ -797,7 +799,9 @@ class _PersonalApiKeysDialogState
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load());
+    });
   }
 
   @override
@@ -807,6 +811,7 @@ class _PersonalApiKeysDialogState
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     final client = ref.read(subsonicClientProvider);
     if (client == null) {
       if (mounted) {
@@ -888,6 +893,7 @@ class _PersonalApiKeysDialogState
     });
     try {
       await client.revokeOnzokuApiKey(item.id);
+      if (!mounted) return;
       await _load();
     } on SubsonicException catch (e) {
       if (mounted) setState(() => _error = e.message);

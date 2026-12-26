@@ -278,4 +278,246 @@ void main() {
       },
     );
   });
+
+  group('DiscordCoverResolver CAA errors, cache cap, and MBZ pacing', () {
+    test(
+      'does not cache transient CAA 429/5xx responses as permanent misses',
+      () async {
+        var caaCalls = 0;
+        final mockHttp = MockClient((req) async {
+          if (req.url.host == 'musicbrainz.org') {
+            return http.Response(
+              jsonEncode({
+                'release-groups': [
+                  {'id': '11111111-2222-3333-4444-555555555555'},
+                ],
+              }),
+              200,
+            );
+          }
+          if (req.url.host == 'coverartarchive.org') {
+            caaCalls++;
+            if (caaCalls == 1) {
+              return http.Response('rate limited', 429);
+            }
+            if (caaCalls == 2) {
+              return http.Response('upstream error', 503);
+            }
+            return http.Response(
+              jsonEncode({
+                'images': [
+                  {
+                    'front': true,
+                    'thumbnails': {
+                      'large': 'https://archive.org/download/ok/front-500.jpg',
+                    },
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('not found', 404);
+        });
+
+        final resolver = DiscordCoverResolver(
+          httpClient: mockHttp,
+          musicBrainzMinInterval: Duration.zero,
+        );
+        try {
+          const track = Track(
+            id: 'tr-caa',
+            title: 'Song',
+            artist: 'Artist',
+            album: 'Album',
+            albumId: 'al-caa',
+            coverArt: 'al-caa',
+          );
+
+          // 429 -> transient miss, not cached.
+          expect(
+            await resolver.resolveCoverUrl(
+              track: track,
+              priority: DiscordImagePriority.musicbrainz,
+              server: null,
+            ),
+            isNull,
+          );
+          // 503 -> transient miss, not cached.
+          expect(
+            await resolver.resolveCoverUrl(
+              track: track,
+              priority: DiscordImagePriority.musicbrainz,
+              server: null,
+            ),
+            isNull,
+          );
+          // 200 -> succeeds and caches result.
+          expect(
+            await resolver.resolveCoverUrl(
+              track: track,
+              priority: DiscordImagePriority.musicbrainz,
+              server: null,
+            ),
+            'https://archive.org/download/ok/front-500.jpg',
+          );
+          // Cached hit does not invoke CAA again.
+          expect(
+            await resolver.resolveCoverUrl(
+              track: track,
+              priority: DiscordImagePriority.musicbrainz,
+              server: null,
+            ),
+            'https://archive.org/download/ok/front-500.jpg',
+          );
+          expect(caaCalls, 3);
+        } finally {
+          resolver.dispose();
+        }
+      },
+    );
+
+    test('bounds cache size with LRU eviction', () async {
+      final queried = <String>[];
+      final mockHttp = MockClient((req) async {
+        if (req.url.host == 'musicbrainz.org') {
+          queried.add(req.url.queryParameters['query'] ?? '');
+          return http.Response(jsonEncode({'release-groups': []}), 200);
+        }
+        return http.Response('not found', 404);
+      });
+
+      final resolver = DiscordCoverResolver(
+        httpClient: mockHttp,
+        maxCacheEntries: 2,
+        musicBrainzMinInterval: Duration.zero,
+      );
+      try {
+        const trackA = Track(
+          id: 't-a',
+          title: 'A',
+          artist: 'ArtistA',
+          album: 'AlbumA',
+          albumId: 'al-a',
+        );
+        const trackB = Track(
+          id: 't-b',
+          title: 'B',
+          artist: 'ArtistB',
+          album: 'AlbumB',
+          albumId: 'al-b',
+        );
+        const trackC = Track(
+          id: 't-c',
+          title: 'C',
+          artist: 'ArtistC',
+          album: 'AlbumC',
+          albumId: 'al-c',
+        );
+
+        await resolver.resolveCoverUrl(
+          track: trackA,
+          priority: DiscordImagePriority.musicbrainz,
+          server: null,
+        );
+        await resolver.resolveCoverUrl(
+          track: trackB,
+          priority: DiscordImagePriority.musicbrainz,
+          server: null,
+        );
+        // Touch A so B becomes least recently used.
+        await resolver.resolveCoverUrl(
+          track: trackA,
+          priority: DiscordImagePriority.musicbrainz,
+          server: null,
+        );
+        expect(queried.length, 2);
+
+        // Insert C -> evicts B, keeps A and C.
+        await resolver.resolveCoverUrl(
+          track: trackC,
+          priority: DiscordImagePriority.musicbrainz,
+          server: null,
+        );
+        expect(queried.length, 3);
+
+        // A is still cached; B must be re-queried.
+        await resolver.resolveCoverUrl(
+          track: trackA,
+          priority: DiscordImagePriority.musicbrainz,
+          server: null,
+        );
+        expect(queried.length, 3);
+
+        await resolver.resolveCoverUrl(
+          track: trackB,
+          priority: DiscordImagePriority.musicbrainz,
+          server: null,
+        );
+        expect(queried.length, 4);
+      } finally {
+        resolver.dispose();
+      }
+    });
+
+    test('paces MusicBrainz API queries to >= 1.1s apart', () async {
+      var fakeNow = DateTime(2026, 12, 25, 12, 0, 0);
+      final recordedDelays = <Duration>[];
+      final requestTimes = <DateTime>[];
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.host == 'musicbrainz.org') {
+          requestTimes.add(fakeNow);
+          return http.Response(jsonEncode({'release-groups': []}), 200);
+        }
+        return http.Response('not found', 404);
+      });
+
+      final resolver = DiscordCoverResolver(
+        httpClient: mockHttp,
+        now: () => fakeNow,
+        delay: (d) async {
+          recordedDelays.add(d);
+          fakeNow = fakeNow.add(d);
+        },
+      );
+      try {
+        const track1 = Track(
+          id: 't1',
+          title: 'One',
+          artist: 'Artist1',
+          album: 'Album1',
+          albumId: 'al-1',
+        );
+        const track2 = Track(
+          id: 't2',
+          title: 'Two',
+          artist: 'Artist2',
+          album: 'Album2',
+          albumId: 'al-2',
+        );
+
+        await resolver.resolveCoverUrl(
+          track: track1,
+          priority: DiscordImagePriority.musicbrainz,
+          server: null,
+        );
+        // Simulate 200ms elapsed before the second query.
+        fakeNow = fakeNow.add(const Duration(milliseconds: 200));
+        await resolver.resolveCoverUrl(
+          track: track2,
+          priority: DiscordImagePriority.musicbrainz,
+          server: null,
+        );
+
+        expect(recordedDelays, [const Duration(milliseconds: 900)]);
+        expect(
+          requestTimes[1].difference(requestTimes[0]),
+          greaterThanOrEqualTo(const Duration(milliseconds: 1100)),
+        );
+      } finally {
+        resolver.dispose();
+      }
+    });
+  });
 }

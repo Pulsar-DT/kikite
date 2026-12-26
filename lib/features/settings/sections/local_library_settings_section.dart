@@ -91,6 +91,7 @@ class _LocalLibrarySettingsSectionState
     setState(() => _busyAction = true);
     try {
       final dir = await getApplicationDocumentsDirectory();
+      if (!mounted) return;
       final scanner = ref.read(localLibraryScannerProvider);
       await scanner.addFolder(dir.path, name: 'Kikite Documents');
       unawaited(scanner.scanAll());

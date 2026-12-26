@@ -25,6 +25,9 @@ void ForwardDeepLinkToExistingInstance(
   if (::IsIconic(existing)) {
     ::ShowWindow(existing, SW_RESTORE);
   }
+  if (!::IsWindowVisible(existing)) {
+    ::ShowWindow(existing, SW_SHOW);
+  }
   ::SetForegroundWindow(existing);
 
   for (const std::string& arg : arguments) {

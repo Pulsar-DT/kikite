@@ -632,12 +632,14 @@ class PlaybackController {
   Duration _activeStartOffset = Duration.zero;
   Duration _lastObservedPosition = Duration.zero;
   bool _reanchoringSeek = false;
+  Completer<void>? _reanchorDone;
   bool _directSeekInFlight = false;
   Duration? _pendingSeekTarget;
   DateTime? _pendingSeekAt;
   String? _pendingSeekTrackId;
   Duration? _queuedReanchorTarget;
   String? _queuedReanchorUid;
+  bool? _queuedReanchorPlayOverride;
   DateTime? _suppressInterruptedErrorsUntil;
   bool _extendingQueue = false;
   bool _queueDirtyForServerSync = false;
@@ -652,6 +654,7 @@ class PlaybackController {
   bool get _applyingSharedSession => _applyingSharedSessionDepth > 0;
   bool _inForeignSharedSession = false;
   double? _localVolumeBeforeRemote;
+  double? _localVolumeBeforeCast;
   double? _lastKnownServerDeviceVolume;
   String? _lastKnownServerDeviceVolumeSessionId;
   Timer? _remoteSessionPosTimer;
@@ -663,12 +666,14 @@ class PlaybackController {
   DateTime? _lastPositionTickAt;
   DateTime? _pllWarmupUntil;
   int _scheduledPlayRev = 0;
+  int _applySharedSessionSeq = 0;
   int _latestAppliedSessionRev = -1;
   String? _latestAppliedSessionId;
   bool? _lastLocalSessionPlaying;
   DateTime? _lastLocalSessionPlayingAt;
   bool? _lastSentSessionPlaying;
   bool _userPausedDuringSessionStart = false;
+  int _coordinatingSessionStartDepth = 0;
   bool _reconcilingShuffleQueue = false;
   ({QueueState queue, List<PlaybackTrackSource> sources, int seq})?
   _pendingShuffleReconcile;
@@ -697,8 +702,9 @@ class PlaybackController {
       _sharedSession?.state.isRemoteControlling == true;
 
   /// The device's own local playback volume, preserved even while displaying
-  /// another device's volume in remote-control mode.
-  double get localVolume => _localVolumeBeforeRemote ?? _state.volume;
+  /// another device's or Cast receiver's volume.
+  double get localVolume =>
+      _localVolumeBeforeCast ?? _localVolumeBeforeRemote ?? _state.volume;
   bool get _inSharedSession => _sharedSession?.state.isInSession == true;
   bool get _isGuestSharedSession =>
       _sharedSession?.state.isGuestSession == true;
@@ -919,6 +925,10 @@ class PlaybackController {
     _remoteSessionPosTimer = null;
     _cancelSharedSessionDriftTimers();
     _inForeignSharedSession = false;
+    final restoredLocalVol = _localVolumeBeforeRemote;
+    _localVolumeBeforeRemote = null;
+    _lastKnownServerDeviceVolume = null;
+    _lastKnownServerDeviceVolumeSessionId = null;
     _sharedSession = session;
     session?.bindPlaybackBridge(
       onApplyRemoteSession: _applySharedSessionState,
@@ -929,6 +939,16 @@ class PlaybackController {
       _sharedSessionSub = session.stream.listen((_) {
         unawaited(_syncSessionPlaybackSpeedLock());
       });
+    }
+    if (!_disposed &&
+        !_isCasting &&
+        ((!_player.playing && _state.playing) || restoredLocalVol != null)) {
+      _emit(
+        _state.copyWith(
+          playing: !_player.playing && _state.playing ? false : _state.playing,
+          volume: restoredLocalVol ?? _state.volume,
+        ),
+      );
     }
     unawaited(_syncSessionPlaybackSpeedLock());
   }
@@ -1050,7 +1070,9 @@ class PlaybackController {
   void _bindStreams() {
     _subs.add(
       _player.playingStream.listen((playing) {
-        if (_isCasting || _isRemoteSessionControlling) return;
+        if (_isCasting || _isRemoteSessionControlling || _reanchoringSeek) {
+          return;
+        }
         final wasPlaying = _state.playing;
         _emit(_state.copyWith(playing: playing));
         if (playing != wasPlaying) {
@@ -1064,6 +1086,7 @@ class PlaybackController {
               !_isRemoteSessionControlling &&
               _canControlSharedPlayback &&
               _suppressIndexSyncDepth == 0 &&
+              _coordinatingSessionStartDepth == 0 &&
               !_reanchoringSeek &&
               !_recoveringError) {
             final recentlySentSame =
@@ -1131,6 +1154,7 @@ class PlaybackController {
           _syncSharedSessionPll();
         } else {
           _stopCrossfadeRampTimer();
+          _cancelDualDeckCrossfade();
           _cancelPeriodicQueueSync();
           _cancelStallWatchdog();
           _resetSharedSessionPll();
@@ -1431,13 +1455,17 @@ class PlaybackController {
     String? localRelayBindHost,
   }) async {
     final cast = _cast;
-    if (cast == null || !cast.state.isSupported) return false;
+    if (_disposed || cast == null || !cast.state.isSupported) return false;
     ++_qualityHandoffGen;
+    _cancelSharedSessionDriftTimers();
     final resumePos = _state.position;
     final wasPlaying = _state.playing;
     await _player.pause();
+    if (_disposed) return false;
     _resetCrossfade();
-    final built = _buildSourcesForQueue(_state.queue);
+    final queueAtBuild = _state.queue;
+    final mutationSeq = _queueMutationSeq;
+    final built = _buildSourcesForQueue(queueAtBuild);
     final sources = built.sources;
     final startIdx = built.queue.currentIndex;
     final entries = await cast.buildQueueEntries(
@@ -1445,6 +1473,7 @@ class PlaybackController {
       server: _getServer(),
       localRelayBindHost: localRelayBindHost,
     );
+    if (_disposed) return false;
     _lastCastPosition = resumePos;
     _lastCastTrackIndex = startIdx >= 0 ? startIdx : 0;
     _lastCastWasPlaying = wasPlaying;
@@ -1461,16 +1490,29 @@ class PlaybackController {
       repeatMode: built.queue.repeatMode,
       autoPlay: wasPlaying,
     );
+    if (_disposed) {
+      if (ok) {
+        try {
+          await cast.disconnect(stopCasting: true);
+        } catch (_) {}
+      }
+      return false;
+    }
     if (!ok) {
       _logger?.warn('[cast] Handoff Local -> Cast "${device.name}" failed');
       return false;
     }
+    _cancelSharedSessionDriftTimers();
     _resetCrossfade();
     _wasCastConnected = true;
-    _castQueueDirtyForLocal = false;
+    _localVolumeBeforeCast ??= localVolume;
+    final queueMutated = _queueMutationSeq != mutationSeq;
+    _castQueueDirtyForLocal = queueMutated;
     _emit(
       _state.copyWith(
-        queue: !identical(built.queue, _state.queue) ? built.queue : null,
+        queue: !queueMutated && !identical(built.queue, queueAtBuild)
+            ? built.queue
+            : null,
         playing: wasPlaying && entries.isNotEmpty,
         buffering: false,
         position: resumePos,
@@ -1513,6 +1555,7 @@ class PlaybackController {
     if (_disposed) return;
     if (next.isConnected) {
       _wasCastConnected = true;
+      _localVolumeBeforeCast ??= localVolume;
       _lastCastPosition = next.remotePosition;
       _lastCastWasPlaying = next.remotePlaying;
       if (next.remoteTrackIndex != null) {
@@ -1542,22 +1585,51 @@ class PlaybackController {
 
     if (_wasCastConnected) {
       _wasCastConnected = false;
+      final restoredLocalVol = _localVolumeBeforeCast;
+      _localVolumeBeforeCast = null;
       final resumeIdx = _lastCastTrackIndex ?? _state.queue.currentIndex;
       final resumePos = _lastCastPosition;
       final resumePlay = _lastCastWasPlaying;
-      unawaited(_resumeLocalAfterCast(resumeIdx, resumePos, resumePlay));
+      unawaited(
+        _resumeLocalAfterCast(
+          resumeIdx,
+          resumePos,
+          resumePlay,
+          restoredLocalVolume: restoredLocalVol,
+        ),
+      );
     }
   }
 
   Future<void> _resumeLocalAfterCast(
     int trackIndex,
     Duration position,
-    bool resumePlay,
-  ) async {
-    if (_disposed || _state.queue.isEmpty) return;
+    bool resumePlay, {
+    double? restoredLocalVolume,
+  }) async {
+    if (_disposed ||
+        _isCasting ||
+        _isRemoteSessionControlling ||
+        _state.queue.isEmpty) {
+      if (!_disposed &&
+          !_isCasting &&
+          !_isRemoteSessionControlling &&
+          restoredLocalVolume != null) {
+        _emit(_state.copyWith(volume: restoredLocalVolume));
+      }
+      return;
+    }
+    final epoch = _serverEpoch;
+    final seq = _queueMutationSeq;
+    bool isStale() =>
+        _disposed ||
+        _isCasting ||
+        _isRemoteSessionControlling ||
+        _serverEpoch != epoch ||
+        _queueMutationSeq != seq;
     _resetCrossfade();
     final clampedIdx = trackIndex.clamp(0, _state.queue.items.length - 1);
-    final nextQueue = _state.queue.copyWith(currentIndex: clampedIdx);
+    var nextQueue = _state.queue.copyWith(currentIndex: clampedIdx);
     final item = nextQueue.currentItem;
     _logger?.info(
       '[cast] Handoff Cast -> Local '
@@ -1570,39 +1642,94 @@ class PlaybackController {
         playing: resumePlay,
         position: position,
         duration: item == null ? Duration.zero : _trackDuration(item.track),
+        volume: restoredLocalVolume,
       ),
     );
     final needsReload = _castQueueDirtyForLocal || !_localPlayerHasQueue;
     await _runSuppressedIndexSync(() async {
+      var usedTranscodeOffset = false;
       if (needsReload) {
-        final built = _buildSourcesForQueue(nextQueue);
-        if (built.sources.isNotEmpty) {
-          await _applyEngineSettings();
-          await _player.openPlaylist(
-            built.sources,
-            initialIndex: clampedIdx,
-            play: false,
+        PlaybackTrackSource? activeOverride;
+        final currentItem = nextQueue.currentItem;
+        if (currentItem != null &&
+            position > Duration.zero &&
+            position.inSeconds > 0 &&
+            _isCurrentTrackTranscoded() &&
+            _canUseTranscodeOffset()) {
+          activeOverride = _buildSource(
+            currentItem,
+            timeOffsetSeconds: position.inSeconds,
           );
-          _recordPlaylistOffsetSources(built.sources);
-          _localPlayerHasQueue = true;
-          _castQueueDirtyForLocal = false;
         }
+        final built = _buildSourcesForQueue(
+          nextQueue,
+          overrideIndex: activeOverride != null ? nextQueue.currentIndex : null,
+          overrideSource: activeOverride,
+        );
+        if (built.sources.isEmpty) return;
+        if (!identical(built.queue, nextQueue)) {
+          nextQueue = built.queue;
+          final updatedItem = nextQueue.currentItem;
+          _emit(
+            _state.copyWith(
+              queue: nextQueue,
+              duration: updatedItem == null
+                  ? Duration.zero
+                  : _trackDuration(updatedItem.track),
+            ),
+          );
+        }
+        await _applyEngineSettings();
+        if (isStale()) return;
+        final activeSource =
+            nextQueue.currentIndex >= 0 &&
+                nextQueue.currentIndex < built.sources.length
+            ? built.sources[nextQueue.currentIndex]
+            : null;
+        _activeStartOffset = activeSource?.startOffset ?? Duration.zero;
+        usedTranscodeOffset = _activeStartOffset > Duration.zero;
+        if (usedTranscodeOffset) {
+          _pendingResumePos = null;
+          _lastObservedPosition = position;
+        }
+        await _player.openPlaylist(
+          built.sources,
+          initialIndex: built.queue.currentIndex,
+          play: false,
+        );
+        if (isStale()) return;
+        _recordPlaylistOffsetSources(built.sources);
+        _localPlayerHasQueue = true;
+        _castQueueDirtyForLocal = false;
       } else {
         await _player.jumpToIndex(clampedIdx, play: resumePlay);
+        if (isStale()) return;
       }
       await _player.setRepeatMode(nextQueue.repeatMode);
-      if (position > Duration.zero) {
-        try {
-          await _player.seek(position);
-          _pendingResumePos = null;
-        } catch (e) {
-          _logger?.warn('[cast] Local resume seek failed: $e');
+      if (isStale()) return;
+      if (position > Duration.zero && !usedTranscodeOffset) {
+        if (_isCurrentTrackTranscoded() && _canUseTranscodeOffset()) {
+          if (position.inSeconds > 0) {
+            await _handleSeekBeforeOffset(position, playOverride: false);
+            if (isStale()) return;
+            _pendingResumePos = null;
+          }
+        } else {
+          try {
+            await _player.seek(position);
+            if (isStale()) return;
+            _pendingResumePos = null;
+          } catch (e) {
+            _logger?.warn('[cast] Local resume seek failed: $e');
+            if (isStale()) return;
+          }
         }
       }
       if (resumePlay) {
         await _player.play();
       }
     });
+    if (isStale()) return;
     await _syncReplayGain(nextQueue);
   }
 
@@ -1898,10 +2025,10 @@ class PlaybackController {
       if ((effectiveSpeed - 1.0).abs() > 0.001 || _shouldLockPlaybackSpeed) {
         await _player.setPlaybackSpeed(effectiveSpeed);
       }
-      if (_disposed || myMutationSeq != _queueMutationSeq) return;
     } else {
       await _applyEngineSettings();
     }
+    if (_disposed || myMutationSeq != _queueMutationSeq) return;
     _markQueueDirtyAndScheduleSync();
     if (_inSharedSession && !_applyingSharedSession) {
       _lastLocalSessionPlaying = autoPlay;
@@ -1989,9 +2116,10 @@ class PlaybackController {
   Future<void> handleExternalMediaPlay() => _handleMediaPlay();
 
   Future<void> _handleMediaPlay() async {
+    if (_disposed) return;
     if (!_state.hasTrack) {
       await ensureQueuePreparedForExternalResume();
-      if (!_state.hasTrack) return;
+      if (_disposed || !_state.hasTrack) return;
     }
     if (!_canControlSharedPlayback) return;
     if (_isRemoteSessionControlling && !_applyingSharedSession) {
@@ -2013,22 +2141,63 @@ class PlaybackController {
     }
     final resumePos = _pendingResumePos;
     if (!_localPlayerHasQueue && _state.queue.items.isNotEmpty) {
-      await _ensureLocalPlayerLoadedFromState(
+      final loaded = await _ensureLocalPlayerLoadedFromState(
         play: true,
         overridePosition: resumePos,
       );
-      _pendingResumePos = null;
+      if (!loaded ||
+          _disposed ||
+          !_state.hasTrack ||
+          _isCasting ||
+          _isRemoteSessionControlling ||
+          (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+        return;
+      }
     } else {
       await _ensureCurrentTrackReplayGainBeforePlay();
-      await _player.play();
-      if (resumePos != null && resumePos > Duration.zero) {
-        _pendingResumePos = null;
-        unawaited(
-          _player.seek(resumePos).catchError((Object e) {
-            _logger?.warn('[queue] Resume seek on media play failed: $e');
-          }),
-        );
+      if (_disposed ||
+          !_state.hasTrack ||
+          _isCasting ||
+          _isRemoteSessionControlling ||
+          (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+        return;
       }
+      await _player.play();
+      if (_disposed ||
+          !_state.hasTrack ||
+          _isCasting ||
+          _isRemoteSessionControlling ||
+          (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+        return;
+      }
+      final pendingResume = _pendingResumePos;
+      if (pendingResume != null && pendingResume > Duration.zero) {
+        final clamped = _state.duration > Duration.zero
+            ? _clampToDuration(pendingResume, _state.duration)
+            : pendingResume;
+        final useReanchor =
+            clamped.inSeconds > 0 &&
+            _isCurrentTrackTranscoded() &&
+            _canUseTranscodeOffset();
+        if (useReanchor) {
+          _pendingResumePos = null;
+          unawaited(_handleSeekBeforeOffset(clamped, playOverride: true));
+        } else if (_player.isStreamSeekable) {
+          _pendingResumePos = null;
+          try {
+            await _player.seek(clamped);
+          } catch (e) {
+            _logger?.warn('[queue] Resume seek on media play failed: $e');
+          }
+        }
+      }
+    }
+    if (_disposed ||
+        !_state.hasTrack ||
+        _isCasting ||
+        _isRemoteSessionControlling ||
+        (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+      return;
     }
     if (_inSharedSession && !_applyingSharedSession) {
       unawaited(_sharedSession!.sendCommand('play'));
@@ -2071,6 +2240,7 @@ class PlaybackController {
           positionMs: 0,
           applyResponse: false,
         );
+        if (_disposed || !_isRemoteSessionControlling) return;
       }
       await _sharedSession!.sendCommand(
         _state.playing ? 'pause' : 'play',
@@ -2108,6 +2278,7 @@ class PlaybackController {
       }
       await _player.pause();
       _stopCrossfadeRampTimer();
+      _cancelDualDeckCrossfade();
       if (_inSharedSession && !_applyingSharedSession) {
         unawaited(_sharedSession!.sendCommand('pause'));
       }
@@ -2120,14 +2291,32 @@ class PlaybackController {
         _lastLocalSessionPlayingAt = DateTime.now();
         _lastSentSessionPlaying = true;
       }
+      if (restartFromBeginning) {
+        _pendingResumePos = null;
+      }
       final coordinateStart = _shouldCoordinateMultiDeviceStart;
       if (!_localPlayerHasQueue && _state.queue.items.isNotEmpty) {
-        await _ensureLocalPlayerLoadedFromState(
+        final loaded = await _ensureLocalPlayerLoadedFromState(
           play: !coordinateStart,
           overridePosition: restartFromBeginning ? Duration.zero : null,
         );
+        if (!loaded ||
+            _disposed ||
+            !_state.hasTrack ||
+            _isCasting ||
+            _isRemoteSessionControlling ||
+            (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+          return;
+        }
       } else {
         await _ensureCurrentTrackReplayGainBeforePlay();
+        if (_disposed ||
+            !_state.hasTrack ||
+            _isCasting ||
+            _isRemoteSessionControlling ||
+            (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+          return;
+        }
         if (restartFromBeginning) {
           _lastObservedPosition = Duration.zero;
           _emit(_state.copyWith(position: Duration.zero));
@@ -2136,9 +2325,23 @@ class PlaybackController {
           } else {
             await _player.seek(Duration.zero);
           }
+          if (_disposed ||
+              !_state.hasTrack ||
+              _isCasting ||
+              _isRemoteSessionControlling ||
+              (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+            return;
+          }
         }
         if (!coordinateStart) {
           await _player.play();
+          if (_disposed ||
+              !_state.hasTrack ||
+              _isCasting ||
+              _isRemoteSessionControlling ||
+              (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+            return;
+          }
         }
       }
       if (_inSharedSession && !_applyingSharedSession) {
@@ -2148,19 +2351,57 @@ class PlaybackController {
             positionMs: 0,
             applyResponse: false,
           );
+          if (_disposed ||
+              (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+            return;
+          }
+          if (!_inSharedSession) {
+            if (coordinateStart &&
+                !_disposed &&
+                _state.hasTrack &&
+                !_isCasting &&
+                !_isRemoteSessionControlling &&
+                !_userPausedDuringSessionStart &&
+                !_player.playing) {
+              await _player.play();
+            }
+            if (!_disposed && !_applyingSharedSession) {
+              _syncLocalPlayStartToSession(
+                _state.queue,
+                playing: true,
+                position: Duration.zero,
+              );
+            }
+            return;
+          }
         }
         if (coordinateStart) {
           final updated = await _sharedSession!.sendCommand(
             'play',
             applyResponse: true,
           );
-          if (updated == null && !_disposed && !_player.playing) {
+          if (updated == null &&
+              !_disposed &&
+              _state.hasTrack &&
+              !_isCasting &&
+              !_isRemoteSessionControlling &&
+              !_userPausedDuringSessionStart &&
+              !_player.playing) {
             await _player.play();
           }
         } else {
           unawaited(_sharedSession!.sendCommand('play'));
         }
       } else if (!_applyingSharedSession) {
+        if (coordinateStart &&
+            !_disposed &&
+            _state.hasTrack &&
+            !_isCasting &&
+            !_isRemoteSessionControlling &&
+            !_userPausedDuringSessionStart &&
+            !_player.playing) {
+          await _player.play();
+        }
         _syncLocalPlayStartToSession(
           _state.queue,
           playing: true,
@@ -2218,6 +2459,7 @@ class PlaybackController {
       );
       return;
     }
+    ++_qualityHandoffGen;
     _pendingResumePos = null;
     _pendingJumpTargetUid = null;
     _pendingJumpPrevUid = null;
@@ -2304,7 +2546,53 @@ class PlaybackController {
       return;
     }
     if (res.shouldSeekZero) {
+      if (!_applyingSharedSession) {
+        _cancelScheduledPlay();
+        _userPausedDuringSessionStart = false;
+      }
+      if (!_isCasting &&
+          !_localPlayerHasQueue &&
+          _state.queue.items.isNotEmpty) {
+        final loaded = await _ensureLocalPlayerLoadedFromState(
+          play: true,
+          overridePosition: Duration.zero,
+        );
+        if (!loaded ||
+            _disposed ||
+            !_state.hasTrack ||
+            _isCasting ||
+            _isRemoteSessionControlling ||
+            (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+          return;
+        }
+        if (_inSharedSession && !_applyingSharedSession) {
+          _lastLocalSessionPlaying = true;
+          _lastLocalSessionPlayingAt = DateTime.now();
+          _lastSentSessionPlaying = true;
+          unawaited(
+            _sharedSession!.sendCommand(
+              'seek',
+              positionMs: 0,
+              applyResponse: false,
+            ),
+          );
+          unawaited(_sharedSession!.sendCommand('play'));
+        } else if (!_applyingSharedSession) {
+          _syncLocalPlayStartToSession(
+            _state.queue,
+            playing: true,
+            position: Duration.zero,
+          );
+        }
+        return;
+      }
       await seek(Duration.zero);
+      if (_disposed ||
+          !_state.hasTrack ||
+          _isRemoteSessionControlling ||
+          (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+        return;
+      }
       if (_isCasting) {
         await _cast!.play();
       } else {
@@ -2315,26 +2603,55 @@ class PlaybackController {
     if (res.trackChanged) {
       final wasPlaying = _state.playing;
       final coordinateStart = _shouldCoordinateMultiDeviceStart && wasPlaying;
-      await _jumpQueueState(
-        res.state,
-        clearError: clearError,
-        sendCastJump: false,
-        playOverride: coordinateStart ? false : null,
-      );
-      if (_isCasting) {
-        await _cast!.next();
+      if (coordinateStart) {
+        _userPausedDuringSessionStart = false;
+        _coordinatingSessionStartDepth++;
       }
-      if (_inSharedSession && !_applyingSharedSession) {
-        if (coordinateStart) {
-          final updated = await _sharedSession!.sendCommand(
-            'next',
-            applyResponse: true,
-          );
-          if (updated == null && !_disposed && wasPlaying && !_player.playing) {
+      try {
+        final applied = await _jumpQueueState(
+          res.state,
+          clearError: clearError,
+          sendCastJump: false,
+          playOverride: coordinateStart ? false : null,
+        );
+        if (!applied || _disposed || _isRemoteSessionControlling) return;
+        if (_isCasting) {
+          await _cast!.next();
+        }
+        if (_inSharedSession && !_applyingSharedSession) {
+          if (coordinateStart) {
+            final updated = await _sharedSession!.sendCommand(
+              'next',
+              applyResponse: true,
+            );
+            if (updated == null &&
+                !_disposed &&
+                _state.hasTrack &&
+                !_isCasting &&
+                !_isRemoteSessionControlling &&
+                !_userPausedDuringSessionStart &&
+                wasPlaying &&
+                !_player.playing) {
+              await _player.play();
+            }
+          } else {
+            unawaited(_sharedSession!.sendCommand('next'));
+          }
+        } else if (!_applyingSharedSession) {
+          if (coordinateStart &&
+              !_disposed &&
+              _state.hasTrack &&
+              !_isCasting &&
+              !_isRemoteSessionControlling &&
+              !_userPausedDuringSessionStart &&
+              wasPlaying &&
+              !_player.playing) {
             await _player.play();
           }
-        } else {
-          unawaited(_sharedSession!.sendCommand('next'));
+        }
+      } finally {
+        if (coordinateStart) {
+          _coordinatingSessionStartDepth--;
         }
       }
     }
@@ -2354,25 +2671,54 @@ class PlaybackController {
     if (res.trackChanged) {
       final wasPlaying = _state.playing;
       final coordinateStart = _shouldCoordinateMultiDeviceStart && wasPlaying;
-      await _jumpQueueState(
-        res.state,
-        sendCastJump: false,
-        playOverride: coordinateStart ? false : null,
-      );
-      if (_isCasting) {
-        await _cast!.previous();
+      if (coordinateStart) {
+        _userPausedDuringSessionStart = false;
+        _coordinatingSessionStartDepth++;
       }
-      if (_inSharedSession && !_applyingSharedSession) {
-        if (coordinateStart) {
-          final updated = await _sharedSession!.sendCommand(
-            'previous',
-            applyResponse: true,
-          );
-          if (updated == null && !_disposed && wasPlaying && !_player.playing) {
+      try {
+        final applied = await _jumpQueueState(
+          res.state,
+          sendCastJump: false,
+          playOverride: coordinateStart ? false : null,
+        );
+        if (!applied || _disposed || _isRemoteSessionControlling) return;
+        if (_isCasting) {
+          await _cast!.previous();
+        }
+        if (_inSharedSession && !_applyingSharedSession) {
+          if (coordinateStart) {
+            final updated = await _sharedSession!.sendCommand(
+              'previous',
+              applyResponse: true,
+            );
+            if (updated == null &&
+                !_disposed &&
+                _state.hasTrack &&
+                !_isCasting &&
+                !_isRemoteSessionControlling &&
+                !_userPausedDuringSessionStart &&
+                wasPlaying &&
+                !_player.playing) {
+              await _player.play();
+            }
+          } else {
+            unawaited(_sharedSession!.sendCommand('previous'));
+          }
+        } else if (!_applyingSharedSession) {
+          if (coordinateStart &&
+              !_disposed &&
+              _state.hasTrack &&
+              !_isCasting &&
+              !_isRemoteSessionControlling &&
+              !_userPausedDuringSessionStart &&
+              wasPlaying &&
+              !_player.playing) {
             await _player.play();
           }
-        } else {
-          unawaited(_sharedSession!.sendCommand('previous'));
+        }
+      } finally {
+        if (coordinateStart) {
+          _coordinatingSessionStartDepth--;
         }
       }
     }
@@ -2390,11 +2736,51 @@ class PlaybackController {
     }
     final res = _queueEngine.jumpTo(_state.queue, index);
     if (res.shouldSeekZero) {
-      await seek(Duration.zero);
-      if (_isCasting) {
-        await _cast!.play();
+      if (!_applyingSharedSession) {
+        _cancelScheduledPlay();
+        _userPausedDuringSessionStart = false;
+      }
+      if (!_isCasting &&
+          !_localPlayerHasQueue &&
+          _state.queue.items.isNotEmpty) {
+        final loaded = await _ensureLocalPlayerLoadedFromState(
+          play: true,
+          overridePosition: Duration.zero,
+        );
+        if (!loaded ||
+            _disposed ||
+            !_state.hasTrack ||
+            _isCasting ||
+            _isRemoteSessionControlling ||
+            (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+          return;
+        }
+        if (_inSharedSession && !_applyingSharedSession) {
+          _lastLocalSessionPlaying = true;
+          _lastLocalSessionPlayingAt = DateTime.now();
+          _lastSentSessionPlaying = true;
+          unawaited(
+            _sharedSession!.sendCommand(
+              'seek',
+              positionMs: 0,
+              applyResponse: false,
+            ),
+          );
+          unawaited(_sharedSession!.sendCommand('play'));
+        }
       } else {
-        await _player.play();
+        await seek(Duration.zero);
+        if (_disposed ||
+            !_state.hasTrack ||
+            _isRemoteSessionControlling ||
+            (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+          return;
+        }
+        if (_isCasting) {
+          await _cast!.play();
+        } else {
+          await _player.play();
+        }
       }
       if (!_inSharedSession && !_applyingSharedSession) {
         _syncLocalPlayStartToSession(
@@ -2408,35 +2794,63 @@ class PlaybackController {
     if (res.trackChanged) {
       final wasPlaying = _state.playing;
       final coordinateStart = _shouldCoordinateMultiDeviceStart && wasPlaying;
-      await _jumpQueueState(
-        res.state,
-        playOverride: coordinateStart ? false : null,
-      );
-      if (!_applyingSharedSession) {
-        if (_inSharedSession) {
-          if (coordinateStart) {
-            final updated = await _sharedSession!.sendCommand(
-              'jump',
-              index: res.state.currentIndex,
-              applyResponse: true,
-            );
-            if (updated == null && !_disposed && wasPlaying && !_player.playing) {
-              await _player.play();
-            }
-          } else {
-            unawaited(
-              _sharedSession!.sendCommand(
+      if (coordinateStart) {
+        _userPausedDuringSessionStart = false;
+        _coordinatingSessionStartDepth++;
+      }
+      try {
+        final applied = await _jumpQueueState(
+          res.state,
+          playOverride: coordinateStart ? false : null,
+        );
+        if (!applied || _disposed || _isRemoteSessionControlling) return;
+        if (!_applyingSharedSession) {
+          if (_inSharedSession) {
+            if (coordinateStart) {
+              final updated = await _sharedSession!.sendCommand(
                 'jump',
                 index: res.state.currentIndex,
-              ),
+                applyResponse: true,
+              );
+              if (updated == null &&
+                  !_disposed &&
+                  _state.hasTrack &&
+                  !_isCasting &&
+                  !_isRemoteSessionControlling &&
+                  !_userPausedDuringSessionStart &&
+                  wasPlaying &&
+                  !_player.playing) {
+                await _player.play();
+              }
+            } else {
+              unawaited(
+                _sharedSession!.sendCommand(
+                  'jump',
+                  index: res.state.currentIndex,
+                ),
+              );
+            }
+          } else {
+            if (coordinateStart &&
+                !_disposed &&
+                _state.hasTrack &&
+                !_isCasting &&
+                !_isRemoteSessionControlling &&
+                !_userPausedDuringSessionStart &&
+                wasPlaying &&
+                !_player.playing) {
+              await _player.play();
+            }
+            _syncLocalPlayStartToSession(
+              res.state,
+              playing: _player.playing || _state.playing,
+              position: Duration.zero,
             );
           }
-        } else {
-          _syncLocalPlayStartToSession(
-            res.state,
-            playing: true,
-            position: Duration.zero,
-          );
+        }
+      } finally {
+        if (coordinateStart) {
+          _coordinatingSessionStartDepth--;
         }
       }
     }
@@ -2458,6 +2872,7 @@ class PlaybackController {
       return;
     }
     await _awaitPendingHydration();
+    if (_disposed) return;
     final hydratedTracks = [
       for (final t in tracks) _applyCachedReplayGainSync(t),
     ];
@@ -2545,6 +2960,7 @@ class PlaybackController {
       return;
     }
     await _awaitPendingHydration();
+    if (_disposed) return;
     final hydratedTracks = [
       for (final t in tracks) _applyCachedReplayGainSync(t),
     ];
@@ -2634,6 +3050,7 @@ class PlaybackController {
       return;
     }
     await _awaitPendingHydration();
+    if (_disposed) return;
     final removedUid =
         index >= 0 && index < _state.queue.items.length
             ? _state.queue.items[index].uid
@@ -2657,6 +3074,7 @@ class PlaybackController {
       ++_qualityHandoffGen;
       _queuedReanchorTarget = null;
       _queuedReanchorUid = null;
+      _queuedReanchorPlayOverride = null;
       _activeStartOffset = Duration.zero;
       _lastObservedPosition = Duration.zero;
       _pendingResumePos = null;
@@ -2692,6 +3110,7 @@ class PlaybackController {
       ++_qualityHandoffGen;
       _queuedReanchorTarget = null;
       _queuedReanchorUid = null;
+      _queuedReanchorPlayOverride = null;
       _activeStartOffset = Duration.zero;
       _lastObservedPosition = Duration.zero;
       _pendingResumePos = null;
@@ -2765,6 +3184,7 @@ class PlaybackController {
       return;
     }
     await _awaitPendingHydration();
+    if (_disposed) return;
     final res = _queueEngine.reorder(_state.queue, oldIndex, newIndex);
     if (res.state == _state.queue) return;
     ++_queueMutationSeq;
@@ -2810,6 +3230,7 @@ class PlaybackController {
       return;
     }
     await _awaitPendingHydration();
+    if (_disposed) return;
     final curIdx = _state.queue.currentIndex;
     final res = _queueEngine.clearUpNext(_state.queue);
     if (res.state == _state.queue) return;
@@ -2853,13 +3274,16 @@ class PlaybackController {
       return;
     }
     await _awaitPendingHydration();
+    if (_disposed) return;
     if (_state.queue.items.isEmpty && !_state.playing) return;
+    ++_mixRequestId;
     ++_queueMutationSeq;
     ++_qualityHandoffGen;
     _retryCount = 0;
     _retryTrackUid = null;
     _queuedReanchorTarget = null;
     _queuedReanchorUid = null;
+    _queuedReanchorPlayOverride = null;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
     _pendingResumePos = null;
@@ -2875,6 +3299,7 @@ class PlaybackController {
         queue: emptyQueue,
         playing: false,
         buffering: false,
+        buildingMix: false,
         position: Duration.zero,
         buffer: Duration.zero,
         duration: Duration.zero,
@@ -2919,6 +3344,7 @@ class PlaybackController {
       return;
     }
     await _awaitPendingHydration();
+    if (_disposed) return;
     final res = _queueEngine.toggleShuffle(_state.queue);
     if (res.state.items.isEmpty) {
       ++_queueMutationSeq;
@@ -3083,6 +3509,8 @@ class PlaybackController {
     if (_isCasting) {
       await _cast!.setVolume(v);
     } else {
+      _localVolumeBeforeCast = null;
+      _localVolumeBeforeRemote = null;
       await _player.setVolume(v);
       if (_inSharedSession &&
           !_applyingSharedSession &&
@@ -3106,10 +3534,16 @@ class PlaybackController {
       'qualityChanged=$qualityChanged)',
     );
     if (qualityChanged && _state.queue.items.isNotEmpty) {
+      if (_disposed ||
+          _isCasting ||
+          _isRemoteSessionControlling ||
+          !_localPlayerHasQueue) {
+        return;
+      }
       _preResolvedNextUids.clear();
       _lastPreloadedWebUid = null;
       await _refreshInactiveQueueSources();
-      if (_disposed || _isCasting) return;
+      if (_disposed || _isCasting || _isRemoteSessionControlling) return;
       final activeItem = _state.queue.currentItem;
       if (activeItem == null) return;
       final expected = _expectedQualityFor(activeItem.track);
@@ -3128,7 +3562,13 @@ class PlaybackController {
     QueueItem activeItem,
     ResolvedQuality expectedQuality,
   ) async {
-    if (_disposed || _isCasting || gen != _qualityHandoffGen) return;
+    if (_disposed ||
+        _isCasting ||
+        _isRemoteSessionControlling ||
+        gen != _qualityHandoffGen) {
+      return;
+    }
+    final mutationSeq = _queueMutationSeq;
     final items = _state.queue.items;
     final curIdx = _state.queue.currentIndex;
     if (curIdx < 0 || curIdx >= items.length) return;
@@ -3193,24 +3633,44 @@ class PlaybackController {
     }
 
     final prevQuality = _resolvedQualityByUid[activeItem.uid];
+    final prevCached = _cachedAudioUids.contains(activeItem.uid);
+    final prevCacheKey = _audioCacheKeyByUid[activeItem.uid];
+    var targetCached = prevCached;
+    String? targetCacheKey = prevCacheKey;
+    void restoreActiveMeta() {
+      if (prevQuality != null) {
+        _resolvedQualityByUid[activeItem.uid] = prevQuality;
+      }
+      if (prevCached) {
+        _cachedAudioUids.add(activeItem.uid);
+      } else {
+        _cachedAudioUids.remove(activeItem.uid);
+      }
+      if (prevCacheKey != null) {
+        _audioCacheKeyByUid[activeItem.uid] = prevCacheKey;
+      } else {
+        _audioCacheKeyByUid.remove(activeItem.uid);
+      }
+    }
+
     final rebuilt = <PlaybackTrackSource>[];
     for (var i = 0; i < items.length; i++) {
       final src = i == curIdx
           ? _buildSource(items[i], timeOffsetSeconds: offsetSec)
           : _buildSource(items[i]);
+      if (i == curIdx) {
+        targetCached = _cachedAudioUids.contains(activeItem.uid);
+        targetCacheKey = _audioCacheKeyByUid[activeItem.uid];
+        restoreActiveMeta();
+      }
       if (src == null) {
-        if (prevQuality != null) {
-          _resolvedQualityByUid[activeItem.uid] = prevQuality;
-        }
+        restoreActiveMeta();
         return;
       }
       rebuilt.add(src);
     }
     final activeSource = rebuilt[curIdx];
     final targetQuality = activeSource.quality;
-    if (prevQuality != null) {
-      _resolvedQualityByUid[activeItem.uid] = prevQuality;
-    }
 
     var ok = false;
     _logger?.info(
@@ -3228,15 +3688,21 @@ class PlaybackController {
         isCancelled: () =>
             _disposed ||
             _isCasting ||
+            _isRemoteSessionControlling ||
             gen != _qualityHandoffGen ||
-            _state.queue.currentItem?.uid != activeItem.uid,
+            mutationSeq != _queueMutationSeq ||
+            _state.queue.currentItem?.uid != activeItem.uid ||
+            _state.playing != wasPlaying,
       );
     });
     if (!ok ||
         _disposed ||
         _isCasting ||
+        _isRemoteSessionControlling ||
         gen != _qualityHandoffGen ||
-        _state.queue.currentItem?.uid != activeItem.uid) {
+        mutationSeq != _queueMutationSeq ||
+        _state.queue.currentItem?.uid != activeItem.uid ||
+        _state.playing != wasPlaying) {
       if (!ok) {
         _logger?.warn(
           '[player] Quality handoff aborted/failed for id=${activeItem.track.id} '
@@ -3246,6 +3712,16 @@ class PlaybackController {
       return;
     }
     _resolvedQualityByUid[activeItem.uid] = targetQuality;
+    if (targetCached) {
+      _cachedAudioUids.add(activeItem.uid);
+    } else {
+      _cachedAudioUids.remove(activeItem.uid);
+    }
+    if (targetCacheKey != null) {
+      _audioCacheKeyByUid[activeItem.uid] = targetCacheKey;
+    } else {
+      _audioCacheKeyByUid.remove(activeItem.uid);
+    }
     _activeStartOffset = activeSource.startOffset;
     _recordPlaylistOffsetSources(rebuilt);
     if (handoffAt != null) {
@@ -3280,8 +3756,9 @@ class PlaybackController {
     Duration target, {
     bool? playOverride,
   }) async {
-    if (_disposed || _isCasting) return;
+    if (_disposed || _isCasting || _isRemoteSessionControlling) return;
     await _awaitPendingHydration();
+    if (_disposed || _isCasting || _isRemoteSessionControlling) return;
     final initialItem = _state.queue.currentItem;
     if (initialItem == null) return;
 
@@ -3312,20 +3789,31 @@ class PlaybackController {
     if (_reanchoringSeek) {
       _queuedReanchorTarget = firstTarget;
       _queuedReanchorUid = initialItem.uid;
+      _queuedReanchorPlayOverride = playOverride;
       _lastObservedPosition = firstTarget;
       _emit(_state.copyWith(position: firstTarget, buffer: firstTarget));
+      await _reanchorDone?.future;
+      if (_disposed) return;
       return;
     }
 
     _reanchoringSeek = true;
+    final done = Completer<void>();
+    _reanchorDone = done;
     _queuedReanchorTarget = firstTarget;
     _queuedReanchorUid = initialItem.uid;
+    _queuedReanchorPlayOverride = playOverride;
     try {
-      while (_queuedReanchorTarget != null && !_disposed && !_isCasting) {
+      while (_queuedReanchorTarget != null &&
+          !_disposed &&
+          !_isCasting &&
+          !_isRemoteSessionControlling) {
         final nextTarget = _queuedReanchorTarget!;
         final targetUid = _queuedReanchorUid;
+        final nextPlayOverride = _queuedReanchorPlayOverride;
         _queuedReanchorTarget = null;
         _queuedReanchorUid = null;
+        _queuedReanchorPlayOverride = null;
 
         final activeItem = _state.queue.currentItem;
         final items = _state.queue.items;
@@ -3338,7 +3826,7 @@ class PlaybackController {
         }
 
         final gen = ++_qualityHandoffGen;
-        final wasPlaying = playOverride ?? _state.playing;
+        final wasPlaying = nextPlayOverride ?? _state.playing;
         final curTrackDur = _trackDuration(activeItem.track);
         final durBound = curTrackDur > Duration.zero ? curTrackDur : _state.duration;
         final clampedTarget = nextTarget < Duration.zero
@@ -3383,12 +3871,21 @@ class PlaybackController {
         );
         _suppressInterruptedErrorsUntil =
             DateTime.now().add(const Duration(seconds: 2));
+        final myMutationSeq = _queueMutationSeq;
         await _runSuppressedIndexSync(() async {
           await _player.openPlaylist(
             rebuilt,
             initialIndex: curIdx,
             play: wasPlaying,
           );
+          if (_disposed ||
+              _isCasting ||
+              _isRemoteSessionControlling ||
+              gen != _qualityHandoffGen ||
+              myMutationSeq != _queueMutationSeq ||
+              _state.queue.currentItem?.uid != activeItem.uid) {
+            return;
+          }
           _recordPlaylistOffsetSources(rebuilt);
           _localPlayerHasQueue = true;
           _castQueueDirtyForLocal = false;
@@ -3405,6 +3902,19 @@ class PlaybackController {
       _reanchoringSeek = false;
       _queuedReanchorTarget = null;
       _queuedReanchorUid = null;
+      _queuedReanchorPlayOverride = null;
+      if (!_disposed && !_isCasting && !_isRemoteSessionControlling) {
+        final actualPlaying = _player.playing;
+        if (_state.playing != actualPlaying) {
+          _emit(_state.copyWith(playing: actualPlaying));
+        }
+      }
+      if (!done.isCompleted) {
+        done.complete();
+      }
+      if (identical(_reanchorDone, done)) {
+        _reanchorDone = null;
+      }
     }
   }
 
@@ -3451,22 +3961,28 @@ class PlaybackController {
     _recordSingleOffsetSource(cleanSource);
   }
 
-  Future<void> _jumpQueueState(
+  Future<bool> _jumpQueueState(
     QueueState nextQueue, {
     bool clearError = true,
     bool sendCastJump = true,
     bool? playOverride,
   }) async {
+    final myJumpSeq = ++_jumpOpSeq;
+    final myMutationSeq = _queueMutationSeq;
     if (_pendingHydration != null) {
       await _awaitPendingHydration();
     }
-    if (_disposed) return;
-    final myJumpSeq = ++_jumpOpSeq;
-    final myMutationSeq = _queueMutationSeq;
+    if (_disposed ||
+        _isRemoteSessionControlling ||
+        myJumpSeq != _jumpOpSeq ||
+        myMutationSeq != _queueMutationSeq) {
+      return false;
+    }
     final prevUid = _state.queue.currentItem?.uid;
     ++_qualityHandoffGen;
     _queuedReanchorTarget = null;
     _queuedReanchorUid = null;
+    _queuedReanchorPlayOverride = null;
     _activeStartOffset = Duration.zero;
     _lastObservedPosition = Duration.zero;
     _pendingResumePos = null;
@@ -3505,9 +4021,10 @@ class PlaybackController {
         );
         final enriched = await _ensureTrackReplayGain(item.track);
         if (_disposed ||
+            _isRemoteSessionControlling ||
             myJumpSeq != _jumpOpSeq ||
             myMutationSeq != _queueMutationSeq) {
-          return;
+          return false;
         }
         if (enriched.replayGain.hasAny) {
           nextQueue = _replaceTrackInQueuePreservingUid(
@@ -3525,7 +4042,7 @@ class PlaybackController {
       _pendingJumpPrevUid = prevUid != item.uid ? prevUid : null;
       _pendingJumpSetAt = DateTime.now();
       PlaybackTrackSource? refreshed;
-      if (!_isCasting) {
+      if (!_isCasting && _localPlayerHasQueue) {
         final expectedQuality = _expectedQualityFor(item.track);
         final needsQualityRefresh = expectedQuality != null &&
             _resolvedQualityByUid[item.uid] != expectedQuality;
@@ -3565,22 +4082,47 @@ class PlaybackController {
           () => _player.replaceSourceAt(nextQueue.currentIndex, toReplace),
         );
         _recordSingleOffsetSource(toReplace);
-      } else if (replayGainEnriched && !_isCasting) {
+      } else if (replayGainEnriched && !_isCasting && _localPlayerHasQueue) {
         await _player.updateTrackMetadata(nextQueue.currentIndex, item.track);
       }
+    }
+    if (_disposed ||
+        _isRemoteSessionControlling ||
+        myJumpSeq != _jumpOpSeq ||
+        myMutationSeq != _queueMutationSeq) {
+      return false;
     }
     if (_isCasting) {
       if (sendCastJump) {
         await _cast!.jumpToItemAt(nextQueue.currentIndex);
+        if (_disposed ||
+            _isRemoteSessionControlling ||
+            myJumpSeq != _jumpOpSeq ||
+            myMutationSeq != _queueMutationSeq) {
+          return false;
+        }
       }
-      return;
+      return true;
     }
-    if (_disposed ||
-        myJumpSeq != _jumpOpSeq ||
-        myMutationSeq != _queueMutationSeq) {
-      return;
+    if (!_localPlayerHasQueue) {
+      final loaded = await _ensureLocalPlayerLoadedFromState(
+        play: playOverride ?? _state.playing,
+        overridePosition: Duration.zero,
+      );
+      return loaded &&
+          !_disposed &&
+          !_isCasting &&
+          !_isRemoteSessionControlling &&
+          myJumpSeq == _jumpOpSeq;
     }
     await _syncReplayGain(nextQueue);
+    if (_disposed ||
+        _isCasting ||
+        _isRemoteSessionControlling ||
+        myJumpSeq != _jumpOpSeq ||
+        myMutationSeq != _queueMutationSeq) {
+      return false;
+    }
     await _runSuppressedIndexSync(
       () => _player.jumpToIndex(nextQueue.currentIndex, play: playOverride),
     );
@@ -3592,6 +4134,11 @@ class PlaybackController {
         ).catchError((Object _) {}),
       );
     }
+    return !_disposed &&
+        !_isCasting &&
+        !_isRemoteSessionControlling &&
+        myJumpSeq == _jumpOpSeq &&
+        myMutationSeq == _queueMutationSeq;
   }
 
   void _onEngineIndexChanged(EngineIndexEvent event) {
@@ -3672,6 +4219,7 @@ class PlaybackController {
     ++_qualityHandoffGen;
     _queuedReanchorTarget = null;
     _queuedReanchorUid = null;
+    _queuedReanchorPlayOverride = null;
     _activeStartOffset = Duration.zero;
     _autoAdvancePrevPos = _lastObservedPosition;
     _autoAdvanceAt = DateTime.now();
@@ -4035,6 +4583,7 @@ class PlaybackController {
   }
 
   Future<void> _maybePreResolveNext(Duration position) async {
+    if (_pendingHydration != null || _isCasting || _disposed) return;
     final dur = _state.duration;
     if (dur <= Duration.zero || position.inMilliseconds < dur.inMilliseconds / 2) {
       return;
@@ -4066,6 +4615,8 @@ class PlaybackController {
       final item = items[i];
       if (i == cur) {
         final prevQuality = _resolvedQualityByUid[item.uid];
+        final prevCached = _cachedAudioUids.contains(item.uid);
+        final prevCacheKey = _audioCacheKeyByUid[item.uid];
         final src = _buildSource(
           item,
           timeOffsetSeconds: _activeStartOffset.inSeconds > 0
@@ -4075,6 +4626,16 @@ class PlaybackController {
         if (prevQuality != null) {
           _resolvedQualityByUid[item.uid] = prevQuality;
         }
+        if (prevCached) {
+          _cachedAudioUids.add(item.uid);
+        } else {
+          _cachedAudioUids.remove(item.uid);
+        }
+        if (prevCacheKey != null) {
+          _audioCacheKeyByUid[item.uid] = prevCacheKey;
+        } else {
+          _audioCacheKeyByUid.remove(item.uid);
+        }
         if (src != null) rebuilt.add(src);
       } else {
         final src = _buildSource(item);
@@ -4082,6 +4643,8 @@ class PlaybackController {
       }
     }
     if (rebuilt.length == items.length) {
+      ++_queueMutationSeq;
+      _pendingHydration = null;
       await _runSuppressedIndexSync(
         () => _player.reconcileQueueKeepingCurrent(rebuilt, cur),
       );
@@ -4150,7 +4713,10 @@ class PlaybackController {
   }
 
   Future<void> _handlePlaybackError(String rawMessage) async {
-    if (_recoveringError || _disposed) {
+    if (_recoveringError ||
+        _disposed ||
+        _isCasting ||
+        _isRemoteSessionControlling) {
       if (_inRetryOpenPlaylist && !_disposed) {
         _deferredRecoveryError ??= rawMessage;
       }
@@ -4208,12 +4774,17 @@ class PlaybackController {
             retryBackoffs[min(attempt - 1, retryBackoffs.length - 1)];
         await Future<void>.delayed(backoff);
 
-        if (_disposed || _state.queue.currentItem?.uid != activeItem.uid) {
+        if (_disposed ||
+            _isCasting ||
+            _isRemoteSessionControlling ||
+            _state.queue.currentItem?.uid != activeItem.uid) {
           return;
         }
         final resumeSec = resumePos.inSeconds > 0 ? resumePos.inSeconds : null;
         final refreshed = _buildSource(activeItem, timeOffsetSeconds: resumeSec);
-        if (refreshed != null) {
+        if (refreshed == null) {
+          retryError = 'Unable to build playback source';
+        } else {
           ++_qualityHandoffGen;
           _activeStartOffset = refreshed.startOffset;
           _lastObservedPosition = resumePos;
@@ -4230,15 +4801,28 @@ class PlaybackController {
                 overrideIndex: _state.queue.currentIndex,
                 overrideSource: refreshed,
               );
-              if (built.sources.isEmpty) return;
+              if (built.sources.isEmpty) {
+                retryError = 'Unable to build playback source';
+                return;
+              }
               if (!identical(built.queue, _state.queue)) {
                 _emit(_state.copyWith(queue: built.queue));
               }
+              final epoch = _serverEpoch;
+              final mySeq = ++_queueMutationSeq;
+              _pendingHydration = null;
               await _player.openPlaylist(
                 built.sources,
                 initialIndex: built.queue.currentIndex,
                 play: true,
               );
+              if (_disposed ||
+                  _isCasting ||
+                  _isRemoteSessionControlling ||
+                  _serverEpoch != epoch ||
+                  _queueMutationSeq != mySeq) {
+                return;
+              }
               _recordPlaylistOffsetSources(built.sources);
               _localPlayerHasQueue = true;
               _castQueueDirtyForLocal = false;
@@ -4276,7 +4860,11 @@ class PlaybackController {
     _lastSentSessionPlaying = null;
     _userPausedDuringSessionStart = false;
     _emit(_state.copyWith(lastError: errText, retryAttempt: 0));
-    await next(autoAdvance: true, clearError: false);
+    if (_state.queue.items.length <= 1) {
+      await pause();
+    } else {
+      await next(autoAdvance: false, clearError: false);
+    }
   }
 
   bool _canUseTranscodeOffset() =>
@@ -4351,9 +4939,13 @@ class PlaybackController {
       final usedReport = _canUsePlaybackReport();
       if (usedReport) {
         try {
+          final stillPlayingSameTrack =
+              _state.playing && _state.currentTrack?.id == trackId;
           await client.reportPlayback(
             mediaId: trackId,
-            state: submission ? 'stopped' : 'playing',
+            state: submission
+                ? (stillPlayingSameTrack ? 'playing' : 'stopped')
+                : 'playing',
             positionMs: _state.position.inMilliseconds,
             ignoreScrobble: true,
           );
@@ -4455,6 +5047,25 @@ class PlaybackController {
         await remove(entry.id);
         flushed++;
       } catch (e) {
+        final isTerminalPoison =
+            e is SubsonicException &&
+            !e.isNetworkError &&
+            (e.code == 70 ||
+                e.code == 10 ||
+                e.code == 400 ||
+                e.code == 404 ||
+                e.code == 410);
+        if (isTerminalPoison) {
+          _logger?.warn(
+            '[scrobble] Dropping unrecoverable queued scrobble id=${entry.id} '
+            '(track=${entry.trackId}): $e',
+          );
+          try {
+            await remove(entry.id);
+          } catch (_) {}
+          flushed++;
+          continue;
+        }
         _logger?.warn(
           '[scrobble] Failed flushing queued scrobble id=${entry.id} '
           '(track=${entry.trackId}): $e',
@@ -4758,7 +5369,9 @@ class PlaybackController {
             await _runSuppressedIndexSync(
               () => _player.appendSources(chunkSources),
             );
-            _recordPlaylistOffsetSources(chunkSources);
+            for (final s in chunkSources) {
+              _recordSingleOffsetSource(s);
+            }
           }
           if (end < total) {
             await Future<void>.delayed(Duration.zero);
@@ -4767,6 +5380,7 @@ class PlaybackController {
 
         // 2. Insert tracks before the currently playing track in chunks at the
         // growing prefix index so original order 0..targetIndex-1 is preserved.
+        var insertedPrefix = 0;
         for (var start = 0; start < targetIndex; start += chunkSize) {
           if (isStale()) return;
           final end = min(start + chunkSize, targetIndex);
@@ -4785,10 +5399,14 @@ class PlaybackController {
             if (src != null) chunkSources.add(src);
           }
           if (chunkSources.isNotEmpty) {
+            final insertAt = insertedPrefix;
             await _runSuppressedIndexSync(
-              () => _player.insertSources(start, chunkSources),
+              () => _player.insertSources(insertAt, chunkSources),
             );
-            _recordPlaylistOffsetSources(chunkSources);
+            insertedPrefix += chunkSources.length;
+            for (final s in chunkSources) {
+              _recordSingleOffsetSource(s);
+            }
           }
           if (end < targetIndex) {
             await Future<void>.delayed(Duration.zero);
@@ -5129,42 +5747,47 @@ class PlaybackController {
     List<Track> fallbackPool = const [],
     bool shuffleMix = false,
   }) async {
+    if (!_canEditSharedQueue) return;
     final mixId = ++_mixRequestId;
     _logger?.info(
       '[mix] Radio started from seed id=${seed.id} title="${seed.title}"',
     );
     _emit(_state.copyWith(buildingMix: true, autoExtendAdded: false));
-    await _playTracksInternal([seed], cancelActiveMix: false);
+    try {
+      await _playTracksInternal([seed], cancelActiveMix: false);
+      if (mixId != _mixRequestId || _disposed) return;
 
-    List<Track> similar = const [];
-    final client = _getClient();
-    if (client != null) {
-      similar = await _fetchSimilarTracks(client, seed.id, count: 35)
-          .timeout(mixTimeout, onTimeout: () => const <Track>[]);
-    }
-    if (mixId != _mixRequestId || _disposed) return;
+      List<Track> similar = const [];
+      final client = _getClient();
+      if (client != null) {
+        similar = await _fetchSimilarTracks(client, seed.id, count: 35)
+            .timeout(mixTimeout, onTimeout: () => const <Track>[]);
+      }
+      if (mixId != _mixRequestId || _disposed) return;
 
-    var resolved = dedupeMixTracks(
-      similar,
-      excludeIds: {seed.id},
-      limit: 35,
-    );
-    if (resolved.isEmpty && fallbackPool.isNotEmpty) {
-      resolved = buildLocalHeuristicMix(seed, fallbackPool, limit: 30);
-    }
-    if (shuffleMix && resolved.length > 1) {
-      resolved = List<Track>.of(resolved)..shuffle(Random());
-    }
-
-    if (resolved.isNotEmpty && mixId == _mixRequestId && !_disposed) {
-      _logger?.info(
-        '[mix] Radio populated ${resolved.length} track(s) '
-        '(source=${similar.isNotEmpty ? 'server' : 'local-heuristic'})',
+      var resolved = dedupeMixTracks(
+        similar,
+        excludeIds: {seed.id},
+        limit: 35,
       );
-      await addToQueue(resolved);
-    }
-    if (mixId == _mixRequestId && !_disposed) {
-      _emit(_state.copyWith(buildingMix: false));
+      if (resolved.isEmpty && fallbackPool.isNotEmpty) {
+        resolved = buildLocalHeuristicMix(seed, fallbackPool, limit: 30);
+      }
+      if (shuffleMix && resolved.length > 1) {
+        resolved = List<Track>.of(resolved)..shuffle(Random());
+      }
+
+      if (resolved.isNotEmpty && mixId == _mixRequestId && !_disposed) {
+        _logger?.info(
+          '[mix] Radio populated ${resolved.length} track(s) '
+          '(source=${similar.isNotEmpty ? 'server' : 'local-heuristic'})',
+        );
+        await addToQueue(resolved);
+      }
+    } finally {
+      if (mixId == _mixRequestId && !_disposed) {
+        _emit(_state.copyWith(buildingMix: false));
+      }
     }
   }
 
@@ -5210,12 +5833,17 @@ class PlaybackController {
     if (client == null) return;
 
     final epoch = _serverEpoch;
+    final mutationSeq = _queueMutationSeq;
     _extendingQueue = true;
     unawaited(() async {
       try {
         var cands = await _fetchSimilarTracks(client, seed.id, count: 20)
             .timeout(mixTimeout, onTimeout: () => const <Track>[]);
-        if (_disposed || _serverEpoch != epoch) return;
+        if (_disposed ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != mutationSeq) {
+          return;
+        }
         if (cands.isEmpty) {
           _logger?.warn(
             '[queue] Auto-extend similar tracks empty for seed=${seed.id}, '
@@ -5225,7 +5853,11 @@ class PlaybackController {
               .getRandomSongs(size: 15)
               .timeout(mixTimeout, onTimeout: () => const <Track>[]);
         }
-        if (_disposed || _serverEpoch != epoch) return;
+        if (_disposed ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != mutationSeq) {
+          return;
+        }
         final existingIds = {for (final i in _state.queue.items) i.track.id};
         final filtered = dedupeMixTracks(
           cands,
@@ -5233,6 +5865,11 @@ class PlaybackController {
           limit: 15,
         );
         if (filtered.isNotEmpty) {
+          if (_disposed ||
+              _serverEpoch != epoch ||
+              _queueMutationSeq != mutationSeq) {
+            return;
+          }
           _logger?.info(
             '[queue] Auto-extended queue with ${filtered.length} similar track(s) '
             '(seed=${seed.id})',
@@ -5255,9 +5892,15 @@ class PlaybackController {
   Future<void> onServerSwitched() async {
     _mayHavePendingScrobbles = true;
     _queueSyncTimer?.cancel();
+    _cancelPeriodicQueueSync();
+    _remoteSessionPosTimer?.cancel();
+    _remoteSessionPosTimer = null;
+    _cancelSharedSessionDriftTimers();
     _sleepTimer.cancel();
     _cancelStallWatchdog();
     _queueDirtyForServerSync = false;
+    _localPlayerHasQueue = false;
+    _castQueueDirtyForLocal = false;
     _resolvedQualityByUid.clear();
     _preResolvedNextUids.clear();
     _offsetSourceUids.clear();
@@ -5285,6 +5928,11 @@ class PlaybackController {
     _lastLocalSessionPlayingAt = null;
     _lastSentSessionPlaying = null;
     _userPausedDuringSessionStart = false;
+    final restoredLocalVol = localVolume;
+    _localVolumeBeforeCast = null;
+    _localVolumeBeforeRemote = null;
+    _lastKnownServerDeviceVolume = null;
+    _lastKnownServerDeviceVolumeSessionId = null;
     if (_isCasting) {
       _wasCastConnected = false;
       try {
@@ -5302,7 +5950,7 @@ class PlaybackController {
     _logger?.info('[player] Server switched -> cleared playback queue');
     _emit(
       PlaybackState(
-        volume: _state.volume,
+        volume: restoredLocalVol,
         playbackSpeed: _state.playbackSpeed,
         queue: const QueueState(),
       ),
@@ -5325,6 +5973,7 @@ class PlaybackController {
   /// Restores the last locally persisted play queue from SQLite without needing
   /// network access (e.g. instant Android Auto resume in a garage / cold start).
   Future<bool> restoreLocalQueueOnLaunch({bool force = false}) async {
+    if (_disposed || _isCasting || _inSharedSession) return false;
     if (!force && !_state.queue.isEmpty) return false;
     final loader = _loadLocalQueueJson;
     if (loader == null) return false;
@@ -5335,7 +5984,10 @@ class PlaybackController {
       final raw = await loader();
       if (_disposed ||
           _serverEpoch != epoch ||
-          _queueMutationSeq != mutationSeq) {
+          _queueMutationSeq != mutationSeq ||
+          _state.playing ||
+          _isCasting ||
+          _inSharedSession) {
         return false;
       }
       if (raw == null || raw.trim().isEmpty) return false;
@@ -5365,15 +6017,6 @@ class PlaybackController {
         orElse: () => RepeatMode.off,
       );
 
-      _resolvedQualityByUid.clear();
-      _preResolvedNextUids.clear();
-      _offsetSourceUids.clear();
-      ++_qualityHandoffGen;
-      _activeStartOffset = Duration.zero;
-      _lastObservedPosition = Duration.zero;
-      _autoAdvanceAt = null;
-      _lastPreloadedWebUid = null;
-
       final rawRestored = _queueEngine.replaceQueue(
         tracks,
         startIndex: idx,
@@ -5383,6 +6026,17 @@ class PlaybackController {
       final restored = built.queue;
       final sources = built.sources;
       if (sources.isEmpty) return false;
+
+      _resolvedQualityByUid
+        ..clear()
+        ..addEntries(sources.map((s) => MapEntry(s.uid, s.quality)));
+      _preResolvedNextUids.clear();
+      _offsetSourceUids.clear();
+      ++_qualityHandoffGen;
+      _activeStartOffset = Duration.zero;
+      _lastObservedPosition = Duration.zero;
+      _autoAdvanceAt = null;
+      _lastPreloadedWebUid = null;
 
       final resumePos = posMs > 0 ? Duration(milliseconds: posMs) : Duration.zero;
       final activeItem = restored.currentItem;
@@ -5395,7 +6049,9 @@ class PlaybackController {
           _scrobbleTracker.onSeek(resumePos);
         }
       }
-      ++_queueMutationSeq;
+      final myMutationSeq = ++_queueMutationSeq;
+      _localPlayerHasQueue = false;
+      _pendingHydration = null;
       _emit(
         _state.copyWith(
           queue: restored,
@@ -5411,15 +6067,49 @@ class PlaybackController {
       );
       _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
       await _syncReplayGainForOpen(restored);
+      if (_disposed ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != myMutationSeq ||
+          _state.playing ||
+          _isCasting ||
+          _inSharedSession) {
+        return false;
+      }
       await _runSuppressedIndexSync(() async {
         await _player.setRepeatMode(restored.repeatMode);
+        if (_disposed ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != myMutationSeq ||
+            _state.playing ||
+            _isCasting ||
+            _inSharedSession) {
+          return;
+        }
         await _player.openPlaylist(
           sources,
           initialIndex: restored.currentIndex,
           play: false,
         );
+        if (_disposed ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != myMutationSeq ||
+            _state.playing ||
+            _isCasting ||
+            _inSharedSession) {
+          return;
+        }
+        _recordPlaylistOffsetSources(sources);
         _localPlayerHasQueue = true;
+        _castQueueDirtyForLocal = false;
       });
+      if (_disposed ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != myMutationSeq ||
+          _state.playing ||
+          _isCasting ||
+          _inSharedSession) {
+        return false;
+      }
       _prefetchUpcomingReplayGain(restored);
       _logger?.info(
         '[queue] Restored local playQueue (${tracks.length} track(s), '
@@ -5503,6 +6193,7 @@ class PlaybackController {
 
   /// Loads the server-persisted play queue.
   Future<bool> loadServerQueueFromServer({bool force = false}) async {
+    if (_disposed || _isCasting || _inSharedSession) return false;
     if (!force && !_state.queue.isEmpty) return false;
     final client = _getClient();
     if (client == null || client.server.isLocal) return false;
@@ -5520,14 +6211,20 @@ class PlaybackController {
         }
         if (_disposed ||
             _serverEpoch != epoch ||
-            _queueMutationSeq != mutationSeq) {
+            _queueMutationSeq != mutationSeq ||
+            _state.playing ||
+            _isCasting ||
+            _inSharedSession) {
           return false;
         }
       }
       final pq = byIndexQueue ?? await client.getPlayQueue();
       if (_disposed ||
           _serverEpoch != epoch ||
-          _queueMutationSeq != mutationSeq) {
+          _queueMutationSeq != mutationSeq ||
+          _state.playing ||
+          _isCasting ||
+          _inSharedSession) {
         return false;
       }
       if (pq == null || pq.entries.isEmpty) return false;
@@ -5541,14 +6238,6 @@ class PlaybackController {
         final found = pq.entries.indexWhere((t) => t.id == pq.currentId);
         if (found >= 0) idx = found;
       }
-      _resolvedQualityByUid.clear();
-      _preResolvedNextUids.clear();
-      _offsetSourceUids.clear();
-      ++_qualityHandoffGen;
-      _activeStartOffset = Duration.zero;
-      _lastObservedPosition = Duration.zero;
-      _autoAdvanceAt = null;
-      _lastPreloadedWebUid = null;
       final hydratedEntries = [
         for (final t in pq.entries) _applyCachedReplayGainSync(t),
       ];
@@ -5560,6 +6249,17 @@ class PlaybackController {
       final restored = built.queue;
       final sources = built.sources;
       if (sources.isEmpty) return false;
+
+      _resolvedQualityByUid
+        ..clear()
+        ..addEntries(sources.map((s) => MapEntry(s.uid, s.quality)));
+      _preResolvedNextUids.clear();
+      _offsetSourceUids.clear();
+      ++_qualityHandoffGen;
+      _activeStartOffset = Duration.zero;
+      _lastObservedPosition = Duration.zero;
+      _autoAdvanceAt = null;
+      _lastPreloadedWebUid = null;
 
       final resumePos = pq.positionMs > 0
           ? Duration(milliseconds: pq.positionMs)
@@ -5574,7 +6274,8 @@ class PlaybackController {
           _scrobbleTracker.onSeek(resumePos);
         }
       }
-      ++_queueMutationSeq;
+      final myMutationSeq = ++_queueMutationSeq;
+      _localPlayerHasQueue = false;
       _emit(
         _state.copyWith(
           queue: restored,
@@ -5590,16 +6291,31 @@ class PlaybackController {
       );
       _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
       await _syncReplayGainForOpen(restored);
+      if (_disposed ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != myMutationSeq ||
+          _state.playing ||
+          _isCasting ||
+          _inSharedSession) {
+        return false;
+      }
       await _runSuppressedIndexSync(() async {
         await _player.openPlaylist(
           sources,
           initialIndex: restored.currentIndex,
           play: false,
         );
+        if (_disposed ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != myMutationSeq ||
+            _state.playing ||
+            _isCasting ||
+            _inSharedSession) {
+          return;
+        }
         _recordPlaylistOffsetSources(sources);
         _localPlayerHasQueue = true;
         _castQueueDirtyForLocal = false;
-        if (_disposed || _serverEpoch != epoch) return;
         if (resumePos > Duration.zero) {
           if (_isCurrentTrackTranscoded() && _canUseTranscodeOffset()) {
             _pendingResumePos = null;
@@ -5614,7 +6330,14 @@ class PlaybackController {
           }
         }
       });
-      if (_disposed || _serverEpoch != epoch) return false;
+      if (_disposed ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != myMutationSeq ||
+          _state.playing ||
+          _isCasting ||
+          _inSharedSession) {
+        return false;
+      }
       _queueDirtyForServerSync = false;
       unawaited(saveLocalQueueSnapshot());
       _prefetchUpcomingCovers(restored);
@@ -5712,14 +6435,6 @@ class PlaybackController {
         return false;
       }
 
-      _resolvedQualityByUid.clear();
-      _preResolvedNextUids.clear();
-      _offsetSourceUids.clear();
-      ++_qualityHandoffGen;
-      _activeStartOffset = Duration.zero;
-      _lastObservedPosition = Duration.zero;
-      _autoAdvanceAt = null;
-      _lastPreloadedWebUid = null;
       final hydratedEntries = [
         for (final t in pq.entries) _applyCachedReplayGainSync(t),
       ];
@@ -5732,6 +6447,17 @@ class PlaybackController {
       final sources = built.sources;
       if (sources.isEmpty) return false;
 
+      _resolvedQualityByUid
+        ..clear()
+        ..addEntries(sources.map((s) => MapEntry(s.uid, s.quality)));
+      _preResolvedNextUids.clear();
+      _offsetSourceUids.clear();
+      ++_qualityHandoffGen;
+      _activeStartOffset = Duration.zero;
+      _lastObservedPosition = Duration.zero;
+      _autoAdvanceAt = null;
+      _lastPreloadedWebUid = null;
+
       final activeItem = restored.currentItem;
       if (activeItem != null) {
         _scrobbleTracker.startTrack(
@@ -5742,7 +6468,8 @@ class PlaybackController {
           _scrobbleTracker.onSeek(resumePos);
         }
       }
-      ++_queueMutationSeq;
+      final myMutationSeq = ++_queueMutationSeq;
+      _localPlayerHasQueue = false;
       _emit(
         _state.copyWith(
           queue: restored,
@@ -5758,16 +6485,31 @@ class PlaybackController {
       );
       _pendingResumePos = resumePos > Duration.zero ? resumePos : null;
       await _syncReplayGainForOpen(restored);
+      if (_disposed ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != myMutationSeq ||
+          _state.playing ||
+          _isCasting ||
+          _inSharedSession) {
+        return false;
+      }
       await _runSuppressedIndexSync(() async {
         await _player.openPlaylist(
           sources,
           initialIndex: restored.currentIndex,
           play: false,
         );
+        if (_disposed ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != myMutationSeq ||
+            _state.playing ||
+            _isCasting ||
+            _inSharedSession) {
+          return;
+        }
         _recordPlaylistOffsetSources(sources);
         _localPlayerHasQueue = true;
         _castQueueDirtyForLocal = false;
-        if (_disposed || _serverEpoch != epoch) return;
         if (resumePos > Duration.zero) {
           if (_isCurrentTrackTranscoded() && _canUseTranscodeOffset()) {
             _pendingResumePos = null;
@@ -5782,7 +6524,14 @@ class PlaybackController {
           }
         }
       });
-      if (_disposed || _serverEpoch != epoch) return false;
+      if (_disposed ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != myMutationSeq ||
+          _state.playing ||
+          _isCasting ||
+          _inSharedSession) {
+        return false;
+      }
       _queueDirtyForServerSync = false;
       unawaited(saveLocalQueueSnapshot());
       _prefetchUpcomingCovers(restored);
@@ -5891,6 +6640,7 @@ class PlaybackController {
   }
 
   void _markQueueDirtyAndScheduleSync() {
+    if (_disposed) return;
     _queueDirtyForServerSync = true;
     _queueSyncTimer?.cancel();
     _queueSyncTimer = Timer(const Duration(seconds: 2), () {
@@ -5899,6 +6649,7 @@ class PlaybackController {
   }
 
   void _ensurePeriodicQueueSync() {
+    if (_disposed) return;
     _periodicSyncTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
       if (!_disposed && _state.playing && !_state.queue.isEmpty) {
         _queueDirtyForServerSync = true;
@@ -6164,6 +6915,7 @@ class PlaybackController {
       ++_qualityHandoffGen;
       _queuedReanchorTarget = null;
       _queuedReanchorUid = null;
+      _queuedReanchorPlayOverride = null;
       _activeStartOffset = Duration.zero;
       _autoAdvancePrevPos = _lastObservedPosition;
       _autoAdvanceAt = DateTime.now();
@@ -6560,7 +7312,10 @@ class PlaybackController {
     required Duration position,
   }) {
     final sess = _sharedSession;
-    if (sess == null || _applyingSharedSession || _isRemoteSessionControlling) {
+    if (sess == null ||
+        _applyingSharedSession ||
+        _isCasting ||
+        _isRemoteSessionControlling) {
       return;
     }
     if (queue.items.isEmpty) return;
@@ -6983,6 +7738,7 @@ class PlaybackController {
 
   Future<void> _fireScheduledPlay(SharedSession session) async {
     if (_disposed ||
+        _isCasting ||
         _scheduledPlayRev != session.revision ||
         !_inSharedSession) {
       return;
@@ -7020,6 +7776,21 @@ class PlaybackController {
     Duration trackDuration,
     int fallbackServerNowMs,
   ) async {
+    bool isStale() =>
+        _disposed ||
+        _isCasting ||
+        _isRemoteSessionControlling ||
+        !_inSharedSession ||
+        _latestAppliedSessionId != session.id ||
+        _latestAppliedSessionRev > session.revision ||
+        (_sharedSession?.state.session?.id != session.id) ||
+        (_sharedSession?.state.session?.playing != true) ||
+        (_sharedSession?.hasNewerPendingRevision(
+              session.id,
+              session.revision,
+            ) ==
+            true);
+    if (isStale()) return;
     final projected = _freshSessionPosition(
       session,
       trackDuration,
@@ -7029,12 +7800,16 @@ class PlaybackController {
     if (_usesTranscodeOffsetSeeking) {
       if (drift >= const Duration(milliseconds: 3000)) {
         await _handleSeekBeforeOffset(projected, playOverride: false);
+        if (isStale()) return;
       }
     } else if (drift > const Duration(milliseconds: 120)) {
       await _player.seek(projected);
+      if (isStale()) return;
       _emit(_state.copyWith(position: projected));
     }
+    if (isStale()) return;
     await _player.play();
+    if (isStale()) return;
     _pllWarmupUntil = DateTime.now().add(const Duration(milliseconds: 600));
     _pllSmoothedDriftMs = null;
     _syncSharedSessionPll();
@@ -7054,6 +7829,7 @@ class PlaybackController {
     bool isInitialJoin = false,
   }) async {
     if (_disposed) return;
+    final applySeq = ++_applySharedSessionSeq;
     _cancelScheduledPlay();
     _cancelAutoAdvanceSessionFallback();
     _latestAppliedSessionId = session.id;
@@ -7064,8 +7840,19 @@ class PlaybackController {
           !sessState.isOwner || session.isFederated || sessState.isGuestSession;
     }
     _applyingSharedSessionDepth++;
+    bool isStale() =>
+        _disposed ||
+        !_inSharedSession ||
+        _applySharedSessionSeq != applySeq ||
+        _latestAppliedSessionId != session.id ||
+        _latestAppliedSessionRev > session.revision ||
+        (isOutputActive && _isCasting);
     try {
       await _syncSessionPlaybackSpeedLock();
+      if (isStale()) return;
+      if (session.playing) {
+        _userPausedDuringSessionStart = false;
+      }
       final serverNow =
           _sharedSession?.currentEstimatedServerNowMs() ?? estimatedServerNowMs;
       final multiDeviceSync = _needsMultiDeviceSync(session);
@@ -7088,7 +7875,7 @@ class PlaybackController {
         // Remote-control mode: pause local audio and mirror remote state in UI.
         _cancelSharedSessionDriftTimers();
         _localPlayerHasQueue = false;
-        _localVolumeBeforeRemote ??= _state.volume;
+        _localVolumeBeforeRemote ??= localVolume;
         if (myDevice != null) {
           _lastKnownServerDeviceVolumeSessionId = session.id;
           _lastKnownServerDeviceVolume = myDevice.volume;
@@ -7098,6 +7885,7 @@ class PlaybackController {
             _cancelScheduledPlay();
           }
           await _player.pause();
+          if (isStale()) return;
         }
         final nextQueue = resolvedTracks.isEmpty
             ? QueueState(
@@ -7148,6 +7936,9 @@ class PlaybackController {
       }
 
       // Local output active: stop remote timer, sync OS output, volume, queue, playing, and drift.
+      if (_isCasting) {
+        return;
+      }
       _remoteSessionPosTimer?.cancel();
       _remoteSessionPosTimer = null;
 
@@ -7158,12 +7949,14 @@ class PlaybackController {
           _emit(_state.copyWith(volume: restoredLocalVol));
         }
         await _player.setVolume(restoredLocalVol);
+        if (isStale()) return;
       }
 
       if (myDevice != null &&
           myDevice.activeOutputId.isNotEmpty &&
           myDevice.activeOutputId != _player.selectedAudioDeviceId) {
         await _player.setAudioDevice(myDevice.activeOutputId);
+        if (isStale()) return;
       }
       final isRemoteCommand =
           session.lastCommandDeviceId.isNotEmpty &&
@@ -7184,15 +7977,20 @@ class PlaybackController {
             (myDevice.volume - _state.volume).abs() > 0.01) {
           _emit(_state.copyWith(volume: myDevice.volume));
           await _player.setVolume(myDevice.volume);
+          if (isStale()) return;
         }
       }
 
       if (resolvedTracks.isEmpty) {
         _cancelSharedSessionDriftTimers();
         _localPlayerHasQueue = false;
+        ++_queueMutationSeq;
+        ++_mixRequestId;
+        _pendingHydration = null;
         ++_qualityHandoffGen;
         _queuedReanchorTarget = null;
         _queuedReanchorUid = null;
+        _queuedReanchorPlayOverride = null;
         _activeStartOffset = Duration.zero;
         _lastObservedPosition = Duration.zero;
         _autoAdvanceAt = null;
@@ -7206,6 +8004,7 @@ class PlaybackController {
         _cancelStallWatchdog();
         _resetCrossfade();
         await _runSuppressedIndexSync(() => _player.stop());
+        if (isStale()) return;
         _emit(
           _state.copyWith(
             queue: QueueState(
@@ -7293,6 +8092,8 @@ class PlaybackController {
           );
           if (built.sources.isEmpty) return;
           final nextQueue = built.queue;
+          ++_queueMutationSeq;
+          _pendingHydration = null;
           _emit(
             _state.copyWith(
               queue: nextQueue,
@@ -7305,15 +8106,20 @@ class PlaybackController {
               nextQueue.currentIndex,
             ),
           );
+          if (isStale()) return;
           _recordPlaylistOffsetSources(built.sources);
           await _player.setRepeatMode(repeatMode);
+          if (isStale()) return;
           await _syncReplayGain(nextQueue);
+          if (isStale()) return;
           _syncDualDeckAfterQueueMutation();
           reconciledKeepingCurrent = true;
         } else {
+          ++_mixRequestId;
           ++_qualityHandoffGen;
           _queuedReanchorTarget = null;
           _queuedReanchorUid = null;
+          _queuedReanchorPlayOverride = null;
           _pendingResumePos = null;
           var rawQueue = _queueEngine
               .replaceQueue(
@@ -7329,7 +8135,7 @@ class PlaybackController {
               rawCurItem != null &&
               _needsReplayGainFetch(rawCurItem.track)) {
             final enriched = await _ensureTrackReplayGain(rawCurItem.track);
-            if (_disposed) return;
+            if (isStale()) return;
             if (enriched.replayGain.hasAny) {
               rawQueue = _replaceTrackInQueuePreservingUid(
                 rawQueue,
@@ -7398,6 +8204,7 @@ class PlaybackController {
             ),
           );
           await _applyEngineSettings();
+          if (isStale()) return;
           final openInitialPos = isAlignedTranscode
               ? Duration.zero
               : (isScheduledStart
@@ -7418,6 +8225,7 @@ class PlaybackController {
           if (useFastSessionStart) {
             final myMutationSeq = ++_queueMutationSeq;
             await _syncReplayGainForOpen(nextQueue);
+            if (isStale()) return;
             await _runSuppressedIndexSync(() async {
               await _player.openPlaylist(
                 [activeSource],
@@ -7425,17 +8233,29 @@ class PlaybackController {
                 initialPosition: openInitialPos,
                 play: true,
               );
+              if (isStale()) return;
               _recordSingleOffsetSource(activeSource);
               _localPlayerHasQueue = true;
               await _player.setRepeatMode(repeatMode);
-              if (!isAlignedTranscode &&
-                  openInitialPos > Duration.zero &&
-                  _player.isStreamSeekable &&
-                  (_player.position - openInitialPos).abs() >
+              if (isStale()) return;
+              final freshPos = _freshSessionPosition(
+                session,
+                dur,
+                estimatedServerNowMs,
+              );
+              if (!isAlignedTranscode && freshPos > Duration.zero) {
+                if (_player.isStreamSeekable) {
+                  _pendingResumePos = null;
+                  if ((_player.position - freshPos).abs() >
                       const Duration(milliseconds: 250)) {
-                await _player.seek(openInitialPos);
+                    await _player.seek(freshPos);
+                  }
+                } else {
+                  _pendingResumePos = freshPos;
+                }
               }
             });
+            if (isStale()) return;
             _pllWarmupUntil =
                 DateTime.now().add(const Duration(milliseconds: 800));
             _pllSmoothedDriftMs = null;
@@ -7451,7 +8271,10 @@ class PlaybackController {
             }
             return;
           }
+          ++_queueMutationSeq;
+          _pendingHydration = null;
           await _syncReplayGainForOpen(nextQueue);
+          if (isStale()) return;
           await _runSuppressedIndexSync(() async {
             await _player.openPlaylist(
               built.sources,
@@ -7459,9 +8282,11 @@ class PlaybackController {
               initialPosition: openInitialPos,
               play: !isScheduledStart && session.playing,
             );
+            if (isStale()) return;
             _recordPlaylistOffsetSources(built.sources);
             _localPlayerHasQueue = true;
             await _player.setRepeatMode(repeatMode);
+            if (isStale()) return;
             if (isScheduledStart) {
               if (!isAlignedTranscode) {
                 final targetPos = _clampToDuration(
@@ -7490,6 +8315,7 @@ class PlaybackController {
               }
             }
           });
+          if (isStale()) return;
           if (isScheduledStart) {
             await _finishScheduledStart(session, dur, estimatedServerNowMs);
             return;
@@ -7514,6 +8340,7 @@ class PlaybackController {
         final repeatChanged = nextQueue.repeatMode != repeatMode;
         if (repeatChanged) {
           await _player.setRepeatMode(repeatMode);
+          if (isStale()) return;
         }
         nextQueue = nextQueue.copyWith(
           shuffled: session.shuffle,
@@ -7528,36 +8355,44 @@ class PlaybackController {
       final trackChanged =
           !reconciledKeepingCurrent && clampedIdx != nextQueue.currentIndex;
       if (trackChanged) {
+        await _awaitPendingHydration();
+        if (isStale()) return;
+        nextQueue = _state.queue;
+        if (nextQueue.items.isEmpty) return;
+        final validIdx = clampedIdx.clamp(0, nextQueue.items.length - 1);
         final prevUid = nextQueue.currentItem?.uid;
         ++_qualityHandoffGen;
         _queuedReanchorTarget = null;
         _queuedReanchorUid = null;
+        _queuedReanchorPlayOverride = null;
         _activeStartOffset = Duration.zero;
         _lastObservedPosition = Duration.zero;
         _pendingResumePos = null;
-        nextQueue = nextQueue.copyWith(currentIndex: clampedIdx);
+        nextQueue = nextQueue.copyWith(currentIndex: validIdx);
         var curItem = nextQueue.currentItem;
         if (curItem != null) {
           final cachedTrack = _applyCachedReplayGainSync(curItem.track);
           if (!identical(cachedTrack, curItem.track)) {
             nextQueue = _replaceTrackInQueuePreservingUid(
               nextQueue,
-              clampedIdx,
+              validIdx,
               cachedTrack,
             );
             curItem = nextQueue.currentItem;
-            await _player.updateTrackMetadata(clampedIdx, cachedTrack);
+            await _player.updateTrackMetadata(validIdx, cachedTrack);
+            if (isStale()) return;
           } else if (session.playing && _needsReplayGainFetch(curItem.track)) {
             final enriched = await _ensureTrackReplayGain(curItem.track);
-            if (_disposed) return;
+            if (isStale()) return;
             if (enriched.replayGain.hasAny) {
               nextQueue = _replaceTrackInQueuePreservingUid(
                 nextQueue,
-                clampedIdx,
+                validIdx,
                 enriched,
               );
               curItem = nextQueue.currentItem;
-              await _player.updateTrackMetadata(clampedIdx, enriched);
+              await _player.updateTrackMetadata(validIdx, enriched);
+              if (isStale()) return;
             }
           }
         }
@@ -7581,26 +8416,31 @@ class PlaybackController {
           ),
         );
         await _syncReplayGain(nextQueue);
+        if (isStale()) return;
         await _runSuppressedIndexSync(() async {
           if (isScheduledStart && _player.playing) {
             await _player.pause();
+            if (isStale()) return;
           }
           if (curItem != null && _offsetSourceUids.contains(curItem.uid)) {
             final cleanSource = _buildSource(curItem);
             if (cleanSource != null) {
-              await _player.replaceSourceAt(clampedIdx, cleanSource);
+              await _player.replaceSourceAt(validIdx, cleanSource);
+              if (isStale()) return;
               _recordSingleOffsetSource(cleanSource);
             }
           }
-          await _player.jumpToIndex(clampedIdx, play: false);
+          await _player.jumpToIndex(validIdx, play: false);
+          if (isStale()) return;
           if (prevUid != null &&
               prevUid != curItem?.uid &&
               _offsetSourceUids.contains(prevUid)) {
             final prevIdx = nextQueue.items.indexWhere((i) => i.uid == prevUid);
-            if (prevIdx >= 0 && prevIdx != clampedIdx) {
+            if (prevIdx >= 0 && prevIdx != validIdx) {
               final cleanPrev = _buildSource(nextQueue.items[prevIdx]);
               if (cleanPrev != null) {
                 await _player.replaceSourceAt(prevIdx, cleanPrev);
+                if (isStale()) return;
                 _recordSingleOffsetSource(cleanPrev);
               }
             } else if (prevIdx < 0) {
@@ -7620,14 +8460,17 @@ class PlaybackController {
                 }
               } else {
                 await _player.seek(freshPos);
+                if (isStale()) return;
                 _lastObservedPosition = freshPos;
               }
             } else if (_player.position > Duration.zero) {
               await _player.seek(Duration.zero);
+              if (isStale()) return;
               _lastObservedPosition = Duration.zero;
             }
           }
         });
+        if (isStale()) return;
       }
 
       final curTrack = nextQueue.currentTrack;
@@ -7640,6 +8483,7 @@ class PlaybackController {
       if (shouldWaitForScheduledStart) {
         if (_player.playing) {
           await _player.pause();
+          if (isStale()) return;
         }
         final scheduledTargetPos = _clampToDuration(
           Duration(milliseconds: session.positionMs),
@@ -7652,9 +8496,11 @@ class PlaybackController {
               scheduledTargetPos,
               playOverride: false,
             );
+            if (isStale()) return;
           }
         } else if (drift > const Duration(milliseconds: 20)) {
           await _player.seek(scheduledTargetPos);
+          if (isStale()) return;
           _emit(_state.copyWith(position: scheduledTargetPos));
         }
         await _finishScheduledStart(session, dur, estimatedServerNowMs);
@@ -7679,24 +8525,30 @@ class PlaybackController {
               effectiveStartPos,
               playOverride: false,
             );
+            if (isStale()) return;
           }
         } else if (drift > const Duration(milliseconds: 120)) {
           await _player.seek(effectiveStartPos);
+          if (isStale()) return;
           _emit(_state.copyWith(position: effectiveStartPos));
         }
         await _player.play();
+        if (isStale()) return;
       } else if (!session.playing && _player.playing) {
         if (!_applyingSharedSession) {
           _cancelScheduledPlay();
         }
         await _player.pause();
+        if (isStale()) return;
         final drift = (_player.position - clampedPos).abs();
         if (usesTranscodeOffset) {
           if (drift >= const Duration(milliseconds: 3000)) {
             await _handleSeekBeforeOffset(clampedPos, playOverride: false);
+            if (isStale()) return;
           }
         } else if (drift > const Duration(milliseconds: 250)) {
           await _player.seek(clampedPos);
+          if (isStale()) return;
           _emit(_state.copyWith(position: clampedPos));
         }
       } else if (!session.playing && !_player.playing) {
@@ -7704,9 +8556,11 @@ class PlaybackController {
         if (usesTranscodeOffset) {
           if (drift >= const Duration(milliseconds: 3000)) {
             await _handleSeekBeforeOffset(clampedPos, playOverride: false);
+            if (isStale()) return;
           }
         } else if (drift > const Duration(milliseconds: 250)) {
           await _player.seek(clampedPos);
+          if (isStale()) return;
           _emit(_state.copyWith(position: clampedPos));
         }
       } else if (session.playing &&
@@ -7727,6 +8581,7 @@ class PlaybackController {
                 DateTime.now().add(const Duration(milliseconds: 600));
             _pllSmoothedDriftMs = null;
             await _handleSeekBeforeOffset(clampedPos);
+            if (isStale()) return;
           }
         } else if (driftMs > 120) {
           if (_isInPlaceLoopMode && clampedPos < const Duration(seconds: 2)) {
@@ -7737,6 +8592,7 @@ class PlaybackController {
               DateTime.now().add(const Duration(milliseconds: 600));
           _pllSmoothedDriftMs = null;
           await _player.seek(clampedPos);
+          if (isStale()) return;
           _emit(_state.copyWith(position: clampedPos));
         }
       }
@@ -7751,18 +8607,32 @@ class PlaybackController {
     }
   }
 
-  Future<void> _ensureLocalPlayerLoadedFromState({
+  Future<bool> _ensureLocalPlayerLoadedFromState({
     required bool play,
     Duration? overridePosition,
   }) async {
+    final epoch = _serverEpoch;
     var queue = _state.queue;
-    if (_disposed || queue.items.isEmpty) return;
+    if (_disposed ||
+        _isCasting ||
+        _isRemoteSessionControlling ||
+        queue.items.isEmpty) {
+      return false;
+    }
+    final seq = ++_queueMutationSeq;
     var curItem = queue.currentItem;
     if (curItem != null && !_isCasting) {
       var track = _applyCachedReplayGainSync(curItem.track);
       if (play && _needsReplayGainFetch(track)) {
         track = await _ensureTrackReplayGain(track);
-        if (_disposed) return;
+        if (_disposed ||
+            _isCasting ||
+            _isRemoteSessionControlling ||
+            _serverEpoch != epoch ||
+            _queueMutationSeq != seq ||
+            (!_applyingSharedSession && _userPausedDuringSessionStart)) {
+          return false;
+        }
       }
       if (!identical(track, curItem.track) && track.replayGain.hasAny) {
         queue = _replaceTrackInQueuePreservingUid(
@@ -7789,7 +8659,7 @@ class PlaybackController {
       overrideIndex: activeOverride != null ? queue.currentIndex : null,
       overrideSource: activeOverride,
     );
-    if (built.sources.isEmpty) return;
+    if (built.sources.isEmpty) return false;
     final nextQueue = built.queue;
     final activeSource =
         nextQueue.currentIndex >= 0 &&
@@ -7812,23 +8682,83 @@ class PlaybackController {
       ),
     );
     await _applyEngineSettings();
+    if (_disposed ||
+        _isCasting ||
+        _isRemoteSessionControlling ||
+        _serverEpoch != epoch ||
+        _queueMutationSeq != seq) {
+      return false;
+    }
+    var aborted = false;
     await _runSuppressedIndexSync(() async {
       await _player.openPlaylist(
         built.sources,
         initialIndex: nextQueue.currentIndex,
+        initialPosition: isAlignedTranscode ? Duration.zero : targetPos,
         play: false,
       );
+      if (_disposed ||
+          _isCasting ||
+          _isRemoteSessionControlling ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != seq) {
+        aborted = true;
+        return;
+      }
       _recordPlaylistOffsetSources(built.sources);
       _localPlayerHasQueue = true;
       await _player.setRepeatMode(nextQueue.repeatMode);
+      if (_disposed ||
+          _isCasting ||
+          _isRemoteSessionControlling ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != seq) {
+        aborted = true;
+        return;
+      }
       if (!isAlignedTranscode && targetPos > Duration.zero) {
-        await _player.seek(targetPos);
+        if (_player.isStreamSeekable) {
+          _pendingResumePos = null;
+          if ((_player.position - targetPos).abs() >
+              const Duration(milliseconds: 250)) {
+            await _player.seek(targetPos);
+          }
+        } else {
+          _pendingResumePos = targetPos;
+        }
+      } else {
+        _pendingResumePos = null;
+      }
+      if (_disposed ||
+          _isCasting ||
+          _isRemoteSessionControlling ||
+          _serverEpoch != epoch ||
+          _queueMutationSeq != seq) {
+        aborted = true;
+        return;
       }
       if (play) {
+        if (!_applyingSharedSession && _userPausedDuringSessionStart) {
+          aborted = true;
+          return;
+        }
         await _player.play();
       }
     });
+    if (aborted ||
+        _disposed ||
+        _isCasting ||
+        _isRemoteSessionControlling ||
+        _serverEpoch != epoch ||
+        _queueMutationSeq != seq) {
+      return false;
+    }
     await _syncReplayGain(nextQueue);
+    return !_disposed &&
+        !_isCasting &&
+        !_isRemoteSessionControlling &&
+        _serverEpoch == epoch &&
+        _queueMutationSeq == seq;
   }
 
   void _onSharedSessionLeft() {
@@ -7847,9 +8777,13 @@ class PlaybackController {
     _lastKnownServerDeviceVolumeSessionId = null;
     if (_disposed) return;
     if (wasForeign) {
+      ++_queueMutationSeq;
+      ++_mixRequestId;
+      _pendingHydration = null;
       ++_qualityHandoffGen;
       _queuedReanchorTarget = null;
       _queuedReanchorUid = null;
+      _queuedReanchorPlayOverride = null;
       _activeStartOffset = Duration.zero;
       _lastObservedPosition = Duration.zero;
       _autoAdvanceAt = null;
@@ -7870,15 +8804,16 @@ class PlaybackController {
           queue: const QueueState(),
           playing: false,
           buffering: false,
+          buildingMix: false,
           position: Duration.zero,
           buffer: Duration.zero,
           duration: Duration.zero,
-          volume: restoredLocalVol ?? _state.volume,
+          volume: (!_isCasting ? restoredLocalVol : null) ?? _state.volume,
           clearEffectiveQuality: true,
         ),
       );
-    } else if ((!_player.playing && _state.playing) ||
-        restoredLocalVol != null) {
+    } else if (!_isCasting &&
+        ((!_player.playing && _state.playing) || restoredLocalVol != null)) {
       _emit(
         _state.copyWith(
           playing: !_player.playing && _state.playing ? false : _state.playing,

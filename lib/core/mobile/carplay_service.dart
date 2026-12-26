@@ -764,6 +764,8 @@ class CarPlayService {
           onPress: (complete, _) async {
             try {
               await _handleQuickActionPress(action.kind);
+            } catch (e) {
+              logger?.warn('[carplay] Quick action ${action.kind.name} failed: $e');
             } finally {
               complete();
             }
@@ -855,6 +857,8 @@ class CarPlayService {
                 onPress: (complete, _) async {
                   try {
                     await _pushArtistAlbumsTemplate(artist);
+                  } catch (e) {
+                    logger?.warn('[carplay] Artist press failed: $e');
                   } finally {
                     complete();
                   }
@@ -888,6 +892,8 @@ class CarPlayService {
                 onPress: (complete, _) async {
                   try {
                     await _pushPlaylistTracksTemplate(playlist);
+                  } catch (e) {
+                    logger?.warn('[carplay] Playlist press failed: $e');
                   } finally {
                     complete();
                   }
@@ -912,6 +918,8 @@ class CarPlayService {
       onPress: (complete, _) async {
         try {
           await _pushAlbumTracksTemplate(album);
+        } catch (e) {
+          logger?.warn('[carplay] Album press failed: $e');
         } finally {
           complete();
         }
@@ -968,6 +976,8 @@ class CarPlayService {
                 try {
                   await playTracks(tracks, startIndex: 0, shuffle: true);
                   await FlutterCarplay.showSharedNowPlaying(animated: true);
+                } catch (e) {
+                  logger?.warn('[carplay] Shuffle track list failed: $e');
                 } finally {
                   complete();
                 }
@@ -993,6 +1003,8 @@ class CarPlayService {
                 try {
                   await playTracks(tracks, startIndex: i, shuffle: false);
                   await FlutterCarplay.showSharedNowPlaying(animated: true);
+                } catch (e) {
+                  logger?.warn('[carplay] Track press failed: $e');
                 } finally {
                   complete();
                 }

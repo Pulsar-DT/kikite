@@ -60,7 +60,8 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
 
   bool _starting = false;
   bool _savingServer = false;
-  bool _pollInFlight = false;
+  int _pairGeneration = 0;
+  int? _pollInFlightGen;
   bool _expired = false;
   bool _approved = false;
 
@@ -92,6 +93,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
 
   @override
   void dispose() {
+    _pairGeneration++;
     _pollTimer?.cancel();
     _countdownTimer?.cancel();
     _urlCtrl.dispose();
@@ -174,14 +176,28 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
   }
 
   Future<void> _startPairing() async {
+    if (_starting || _savingServer) return;
     final l10n = context.l10n;
     final rawUrl = _urlCtrl.text.trim();
     final normalized = normalizeServerUrl(rawUrl);
     if (normalized.isEmpty) {
-      setState(() => _error = l10n.miscEnterOnzokuServerUrl);
+      _pairGeneration++;
+      _pollTimer?.cancel();
+      _countdownTimer?.cancel();
+      setState(() {
+        _pairingCode = '';
+        _pollToken = '';
+        _approveUrl = '';
+        _activeBaseUrl = '';
+        _remainingSeconds = 0;
+        _expired = false;
+        _approved = false;
+        _error = l10n.miscEnterOnzokuServerUrl;
+      });
       return;
     }
 
+    final gen = ++_pairGeneration;
     _pollTimer?.cancel();
     _countdownTimer?.cancel();
 
@@ -191,13 +207,17 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
       _expired = false;
       _approved = false;
       _activeBaseUrl = normalized;
+      _pairingCode = '';
+      _pollToken = '';
+      _approveUrl = '';
+      _remainingSeconds = 0;
     });
 
     try {
       final deviceName = '${defaultSessionDeviceName()} TV';
       final fn = widget.startPair ?? _defaultStartPair;
       final data = await fn(normalized, deviceName);
-      if (!mounted) return;
+      if (!mounted || gen != _pairGeneration) return;
 
       final code =
           (data['code'] ?? data['userCode'] ?? data['user_code'] ?? '')
@@ -248,7 +268,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
 
       _startTimers();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _pairGeneration) return;
       setState(() {
         _starting = false;
         _error = l10n.miscCouldNotStartTvPairing(e.toString());
@@ -280,14 +300,19 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
   }
 
   Future<void> _pollOnce() async {
-    if (_pollInFlight || _expired || _approved || _savingServer) return;
-    if (_pollToken.isEmpty || _activeBaseUrl.isEmpty) return;
+    final gen = _pairGeneration;
+    if (_pollInFlightGen == gen || _expired || _approved || _savingServer) {
+      return;
+    }
+    final baseUrl = _activeBaseUrl;
+    final token = _pollToken;
+    if (token.isEmpty || baseUrl.isEmpty) return;
 
-    _pollInFlight = true;
+    _pollInFlightGen = gen;
     try {
       final fn = widget.pollPair ?? _defaultPollPair;
-      final data = await fn(_activeBaseUrl, _pollToken);
-      if (!mounted) return;
+      final data = await fn(baseUrl, token);
+      if (!mounted || gen != _pairGeneration) return;
 
       final status = (data['status'] ?? '').toString().trim().toLowerCase();
       if (status == 'expired') {
@@ -302,16 +327,23 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
       if (status == 'approved') {
         _pollTimer?.cancel();
         _countdownTimer?.cancel();
-        await _completePairing(data);
+        await _completePairing(data, baseUrl: baseUrl, generation: gen);
       }
     } catch (_) {
       // Transient poll errors retry automatically on the next 2-second tick.
     } finally {
-      _pollInFlight = false;
+      if (_pollInFlightGen == gen) {
+        _pollInFlightGen = null;
+      }
     }
   }
 
-  Future<void> _completePairing(Map<String, dynamic> data) async {
+  Future<void> _completePairing(
+    Map<String, dynamic> data, {
+    required String baseUrl,
+    required int generation,
+  }) async {
+    if (!mounted || generation != _pairGeneration) return;
     final l10n = context.l10n;
     final apiKey =
         (data['apiKey'] ?? data['api_key'] ?? data['token'] ?? '').toString().trim();
@@ -320,7 +352,14 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
     final serverNameRaw =
         (data['serverName'] ?? data['server_name'] ?? '').toString().trim();
     if (apiKey.isEmpty) {
-      setState(() => _error = l10n.miscPairingMissingApiKey);
+      setState(() {
+        _pairingCode = '';
+        _pollToken = '';
+        _approveUrl = '';
+        _remainingSeconds = 0;
+        _expired = false;
+        _error = l10n.miscPairingMissingApiKey;
+      });
       return;
     }
 
@@ -330,7 +369,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
       _error = null;
     });
 
-    final host = Uri.tryParse(_activeBaseUrl)?.host ?? '';
+    final host = Uri.tryParse(baseUrl)?.host ?? '';
     final serverName = serverNameRaw.isNotEmpty
         ? serverNameRaw
         : (host.isNotEmpty ? host : 'Onzoku TV');
@@ -338,7 +377,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
     final draft = ServerConfig(
       id: _generateServerId(),
       name: serverName,
-      baseUrl: _activeBaseUrl,
+      baseUrl: baseUrl,
       authMode: AuthMode.apiKey,
       username: username,
       credential: apiKey,
@@ -347,14 +386,19 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
 
     try {
       await ref.read(serversProvider.notifier).saveAndConnect(draft);
-      if (!mounted) return;
+      if (!mounted || generation != _pairGeneration) return;
       setState(() => _savingServer = false);
       widget.onPaired?.call();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _pairGeneration) return;
       setState(() {
         _savingServer = false;
         _approved = false;
+        _pairingCode = '';
+        _pollToken = '';
+        _approveUrl = '';
+        _remainingSeconds = 0;
+        _expired = false;
         _error = l10n.miscFailedToConnectPairedKey(e.toString());
       });
     }
@@ -496,7 +540,10 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                                   labelStyle: TextStyle(color: c.dim),
                                   hintStyle: TextStyle(color: c.faint),
                                 ),
-                                onSubmitted: (_) => unawaited(_startPairing()),
+                                onSubmitted: (_) {
+                                  if (_starting || _savingServer) return;
+                                  unawaited(_startPairing());
+                                },
                               ),
                             ),
                             const SizedBox(width: AppTokens.spaceMd),
@@ -507,7 +554,7 @@ class _TvPairScreenState extends ConsumerState<TvPairScreen> {
                               label: _starting
                                   ? l10n.miscGeneratingEllipsis
                                   : l10n.miscGenerateCode,
-                              onPressed: _starting
+                              onPressed: (_starting || _savingServer)
                                   ? null
                                   : () => unawaited(_startPairing()),
                             ),

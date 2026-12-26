@@ -2290,6 +2290,13 @@ class _LayoutTileInspectorContentState
                                             () =>
                                                 _editingActionIconIndex = null,
                                           );
+                                        } else if (_editingActionIconIndex !=
+                                                null &&
+                                            _editingActionIconIndex! > i) {
+                                          setState(
+                                            () => _editingActionIconIndex =
+                                                _editingActionIconIndex! - 1,
+                                          );
                                         }
                                         saveItems(next);
                                       },

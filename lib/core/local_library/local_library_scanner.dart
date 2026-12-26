@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -134,6 +135,13 @@ class LocalLibraryScanner {
 
   LocalScanProgress _progress = const LocalScanProgress();
   Future<LocalScanProgress>? _inFlightScan;
+  bool _inFlightIsAll = false;
+  bool _inFlightForceRescan = false;
+  Set<String> _inFlightFolderIds = const <String>{};
+  bool _pendingScanAll = false;
+  final Map<String, LocalFolder> _pendingFolders = <String, LocalFolder>{};
+  bool _pendingForceRescan = false;
+  Completer<LocalScanProgress>? _pendingScanCompleter;
 
   bool get isScanning => _inFlightScan != null;
   LocalScanProgress get progress => _progress;
@@ -167,8 +175,38 @@ class LocalLibraryScanner {
 
   /// Removes a local folder and cascades deletion of its indexed tracks.
   Future<void> removeFolder(String folderId) async {
+    _pendingFolders.remove(folderId);
     await db.deleteLocalFolder(folderId);
+    await pruneUnreferencedCoverCache();
     onLibraryChanged?.call();
+  }
+
+  /// Clears all local library database rows and prunes cached cover art.
+  Future<void> clearLocalLibrary() async {
+    _pendingScanAll = false;
+    _pendingFolders.clear();
+    await db.clearLocalLibrary();
+    await pruneUnreferencedCoverCache();
+    onLibraryChanged?.call();
+  }
+
+  /// Deletes any cached cover files in `local_cover_cache` that are no longer
+  /// referenced by any row in `local_tracks`.
+  Future<int> pruneUnreferencedCoverCache() async {
+    final resolvedCoverCacheDir =
+        coverCacheDirPath ?? await io.resolveDefaultCoverCacheDirPath();
+    if (resolvedCoverCacheDir == null || resolvedCoverCacheDir.isEmpty) {
+      return 0;
+    }
+    final allTracks = await db.loadLocalTracks(includeDisabledFolders: true);
+    final referenced = <String>{
+      for (final t in allTracks)
+        if (t.coverPath != null && t.coverPath!.isNotEmpty) t.coverPath!,
+    };
+    return io.pruneUnreferencedCoverCacheFiles(
+      resolvedCoverCacheDir,
+      referenced,
+    );
   }
 
   /// Toggles whether [folderId] is enabled in library queries and scans.
@@ -180,43 +218,124 @@ class LocalLibraryScanner {
   /// Scans all enabled local folders incrementally (or forces re-parsing when
   /// [forceRescan] is `true`).
   ///
-  /// Concurrent calls coalesce onto the in-flight scan future.
+  /// Identical concurrent calls coalesce onto the in-flight scan future;
+  /// requests not covered by the in-flight scan (e.g. a full scan while a
+  /// single-folder scan is running, or `forceRescan: true` during an
+  /// incremental scan) are queued for a follow-up pass.
   Future<LocalScanProgress> scanAll({bool forceRescan = false}) {
     final active = _inFlightScan;
-    if (active != null) return active;
-
-    final future = _executeScanAll(forceRescan: forceRescan);
-    _inFlightScan = future;
-    future.whenComplete(() {
-      if (identical(_inFlightScan, future)) {
-        _inFlightScan = null;
+    if (active != null) {
+      if (_inFlightIsAll &&
+          (!forceRescan || _inFlightForceRescan) &&
+          _pendingScanCompleter == null) {
+        return active;
       }
-    });
-    return future;
+      _pendingScanAll = true;
+      _pendingFolders.clear();
+      _pendingForceRescan = _pendingForceRescan || forceRescan;
+      final completer =
+          _pendingScanCompleter ??= Completer<LocalScanProgress>();
+      return completer.future;
+    }
+
+    return _startScan(
+      () => _executeScanAll(forceRescan: forceRescan),
+      isAll: true,
+      forceRescan: forceRescan,
+      folderIds: const <String>{},
+    );
   }
 
   /// Scans a single [folder] incrementally (or forces re-parsing when
   /// [forceRescan] is `true`).
   ///
-  /// Concurrent calls coalesce onto the in-flight scan future.
+  /// Requests already covered by the in-flight scan coalesce onto it;
+  /// uncovered folders or stronger `forceRescan: true` requests are queued for
+  /// a follow-up pass instead of being dropped.
   Future<LocalScanProgress> scanFolder(
     LocalFolder folder, {
     bool forceRescan = false,
   }) {
     final active = _inFlightScan;
-    if (active != null) return active;
-
-    final future = _executeScanFolders(
-      <LocalFolder>[folder],
-      forceRescan: forceRescan,
-    );
-    _inFlightScan = future;
-    future.whenComplete(() {
-      if (identical(_inFlightScan, future)) {
-        _inFlightScan = null;
+    if (active != null) {
+      if ((_inFlightIsAll || _inFlightFolderIds.contains(folder.id)) &&
+          (!forceRescan || _inFlightForceRescan) &&
+          _pendingScanCompleter == null) {
+        return active;
       }
+      if (!_pendingScanAll) {
+        _pendingFolders[folder.id] = folder;
+      }
+      _pendingForceRescan = _pendingForceRescan || forceRescan;
+      final completer =
+          _pendingScanCompleter ??= Completer<LocalScanProgress>();
+      return completer.future;
+    }
+
+    return _startScan(
+      () => _executeScanFolders(<LocalFolder>[folder], forceRescan: forceRescan),
+      isAll: false,
+      forceRescan: forceRescan,
+      folderIds: <String>{folder.id},
+    );
+  }
+
+  Future<LocalScanProgress> _startScan(
+    Future<LocalScanProgress> Function() run, {
+    required bool isAll,
+    required bool forceRescan,
+    required Set<String> folderIds,
+  }) {
+    final future = run();
+    _inFlightScan = future;
+    _inFlightIsAll = isAll;
+    _inFlightForceRescan = forceRescan;
+    _inFlightFolderIds = folderIds;
+    future.whenComplete(() {
+      if (!identical(_inFlightScan, future)) return;
+      _inFlightScan = null;
+      _inFlightIsAll = false;
+      _inFlightForceRescan = false;
+      _inFlightFolderIds = const <String>{};
+      _drainPendingScan();
     });
     return future;
+  }
+
+  void _drainPendingScan() {
+    final completer = _pendingScanCompleter;
+    if (completer == null) return;
+    final scanAllRequested = _pendingScanAll;
+    final queuedFolders = List<LocalFolder>.of(_pendingFolders.values);
+    final force = _pendingForceRescan;
+    _pendingScanAll = false;
+    _pendingFolders.clear();
+    _pendingForceRescan = false;
+    _pendingScanCompleter = null;
+
+    if (!scanAllRequested && queuedFolders.isEmpty) {
+      completer.complete(_progress);
+      return;
+    }
+
+    final nextFuture = _startScan(
+      () => scanAllRequested
+          ? _executeScanAll(forceRescan: force)
+          : _executeScanFolders(queuedFolders, forceRescan: force),
+      isAll: scanAllRequested,
+      forceRescan: force,
+      folderIds: scanAllRequested
+          ? const <String>{}
+          : <String>{for (final f in queuedFolders) f.id},
+    );
+    nextFuture.then(
+      (result) {
+        if (!completer.isCompleted) completer.complete(result);
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!completer.isCompleted) completer.completeError(error, stack);
+      },
+    );
   }
 
   Future<LocalScanProgress> _executeScanAll({required bool forceRescan}) async {
@@ -268,6 +387,10 @@ class LocalLibraryScanner {
       final folder = entry.key;
       final files = entry.value;
 
+      if (await db.getLocalFolder(folder.id) == null) {
+        continue;
+      }
+
       _emit(
         LocalScanProgress(
           scanning: true,
@@ -292,6 +415,7 @@ class LocalLibraryScanner {
       final pendingUpserts = <LocalTracksCompanion>[];
       final folderCoverCache = <String, String?>{};
       var sinceLastEmit = 0;
+      var folderRemoved = false;
 
       for (final file in files) {
         final trackId = localTrackIdForPath(file.filePath);
@@ -427,8 +551,18 @@ class LocalLibraryScanner {
         sinceLastEmit++;
 
         if (pendingUpserts.length >= _upsertBatchSize) {
+          if (await db.getLocalFolder(folder.id) == null) {
+            pendingUpserts.clear();
+            folderRemoved = true;
+            break;
+          }
           await db.upsertLocalTracks(pendingUpserts);
           pendingUpserts.clear();
+          if (await db.getLocalFolder(folder.id) == null) {
+            await db.deleteLocalTracksInFolder(folder.id);
+            folderRemoved = true;
+            break;
+          }
         }
         if (sinceLastEmit >= _progressEmitStride) {
           sinceLastEmit = 0;
@@ -446,9 +580,18 @@ class LocalLibraryScanner {
         }
       }
 
+      if (folderRemoved || await db.getLocalFolder(folder.id) == null) {
+        pendingUpserts.clear();
+        continue;
+      }
+
       if (pendingUpserts.isNotEmpty) {
         await db.upsertLocalTracks(pendingUpserts);
         pendingUpserts.clear();
+        if (await db.getLocalFolder(folder.id) == null) {
+          await db.deleteLocalTracksInFolder(folder.id);
+          continue;
+        }
       }
 
       final deletedInFolder = await db.deleteMissingLocalTracksInFolder(
@@ -457,6 +600,11 @@ class LocalLibraryScanner {
       );
       removed += deletedInFolder;
 
+      if (await db.getLocalFolder(folder.id) == null) {
+        await db.deleteLocalTracksInFolder(folder.id);
+        continue;
+      }
+
       final folderTrackCount = await db.countLocalTracksInFolder(folder.id);
       await db.updateLocalFolderScanMetadata(
         folder.id,
@@ -464,6 +612,8 @@ class LocalLibraryScanner {
         trackCount: folderTrackCount,
       );
     }
+
+    await pruneUnreferencedCoverCache();
 
     final finalProgress = LocalScanProgress(
       scanning: false,

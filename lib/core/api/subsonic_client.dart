@@ -378,6 +378,12 @@ class SubsonicClient {
         message: resolvedL10n.coreCErrServerUnreachable(e.message),
         isNetworkError: true,
       );
+    } on TlsException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: resolvedL10n.coreCErrNetworkError(e.message),
+        isNetworkError: true,
+      );
     } on http.ClientException catch (e) {
       throw SubsonicException(
         code: 0,
@@ -616,6 +622,16 @@ class SubsonicClient {
       throw SubsonicException(
         code: 0,
         message: resolvedL10n.coreCErrServerUnreachable(e.message),
+        isNetworkError: true,
+      );
+    } on TlsException catch (e) {
+      sw.stop();
+      logger?.warn(
+        '[api] $method ${AppLogger.redactUri(uri)} TLS error (${sw.elapsedMilliseconds}ms): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: resolvedL10n.coreCErrNetworkError(e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
@@ -1607,6 +1623,11 @@ class SubsonicClient {
 
   /// Uploads a local audio file or archive via OpenSubsonic `upload.view`.
   ///
+  /// Creates a cancellable, server-scoped [http.Client] honoring
+  /// [ServerConfig.allowSelfSignedCert] and [ServerConfig.customHeaders].
+  /// The caller owns the returned client and must call `close()`.
+  http.Client createCancellableHttpClient() => createServerHttpClient(server);
+
   /// Prefer passing [byteStream] + [length] so large FLAC albums and archives
   /// stream directly from disk without buffering in RAM. [bytes] is retained
   /// for backward compatibility with small in-memory uploads and tests.
@@ -1677,7 +1698,9 @@ class SubsonicClient {
           filename: filename,
         ),
       );
-    final activeHttp = cancelClient ?? _http;
+    final activeHttp = cancelClient != null
+        ? wrapInjectedHttpClient(cancelClient, server)
+        : _http;
     http.Response resp;
     try {
       final streamed = await activeHttp.send(req).timeout(sendTimeout);
@@ -1698,6 +1721,15 @@ class SubsonicClient {
       throw SubsonicException(
         code: 0,
         message: _l10n.coreCErrUploadNetworkError(e.message),
+        isNetworkError: true,
+      );
+    } on TlsException catch (e) {
+      logger?.error(
+        '[api] Upload TLS error for "$filename" (${AppLogger.redactUri(uri)}): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: _l10n.coreCErrUploadError(e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
@@ -1850,6 +1882,12 @@ class SubsonicClient {
       throw SubsonicException(
         code: 0,
         message: _l10n.coreCErrUploadBatchFinalizeNetworkError(e.message),
+        isNetworkError: true,
+      );
+    } on TlsException catch (e) {
+      throw SubsonicException(
+        code: 0,
+        message: _l10n.coreCErrUploadBatchFinalizeError(e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {
@@ -2599,6 +2637,16 @@ class SubsonicClient {
         message: _l10n.coreCErrLabeledNetworkError(localizedLabel, e.message),
         isNetworkError: true,
       );
+    } on TlsException catch (e) {
+      sw.stop();
+      logger?.error(
+        '[api] $logLabel TLS error (${AppLogger.redactUri(uri)}): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: _l10n.coreCErrLabeledError(localizedLabel, e.message),
+        isNetworkError: true,
+      );
     } on http.ClientException catch (e) {
       sw.stop();
       logger?.error(
@@ -2730,6 +2778,16 @@ class SubsonicClient {
       throw SubsonicException(
         code: 0,
         message: _l10n.coreCErrServerUnreachable(e.message),
+        isNetworkError: true,
+      );
+    } on TlsException catch (e) {
+      sw.stop();
+      logger?.warn(
+        '[api] $method ${AppLogger.redactUri(uri)} TLS error (${sw.elapsedMilliseconds}ms): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: _l10n.coreCErrNetworkError(e.message),
         isNetworkError: true,
       );
     } on http.ClientException catch (e) {

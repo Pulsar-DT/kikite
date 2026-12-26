@@ -365,5 +365,76 @@ void main() {
         client.close();
       },
     );
+
+    test(
+      'stopAndClearQueue cancels in-flight startRadio mix and resets buildingMix',
+      () async {
+        final server = _onzokuServer();
+        final similarCompleter = Completer<http.Response>();
+        final client = SubsonicClient(
+          server,
+          httpClient: MockClient((req) async {
+            if (req.url.path.endsWith('/rest/getSimilarSongs2.view')) {
+              return similarCompleter.future;
+            }
+            return http.Response(
+              jsonEncode({
+                'subsonic-response': {'status': 'ok', 'version': '1.16.1'},
+              }),
+              200,
+            );
+          }),
+        );
+        final player = FakePlayerService();
+        final controller = PlaybackController(
+          player: player,
+          getClient: () => client,
+          getServer: () => server,
+          getQualityPreset: () => AudioQualityPreset.max,
+          getReplayGainMode: () => ReplayGainMode.off,
+          getGaplessEnabled: () => true,
+        );
+
+        final radioFuture = controller.startRadio(_track('seed-1'));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(controller.state.buildingMix, isTrue);
+
+        await controller.stopAndClearQueue();
+        expect(controller.state.buildingMix, isFalse);
+        expect(controller.state.queue.isEmpty, isTrue);
+
+        // Complete the stale similar-songs response; it must not repopulate the queue.
+        similarCompleter.complete(
+          http.Response(
+            jsonEncode({
+              'subsonic-response': {
+                'status': 'ok',
+                'version': '1.16.1',
+                'similarSongs2': {
+                  'song': [
+                    {
+                      'id': 'sim-1',
+                      'title': 'Similar 1',
+                      'artist': 'Artist',
+                      'album': 'Album',
+                      'duration': 200,
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+          ),
+        );
+        await radioFuture;
+
+        expect(controller.state.buildingMix, isFalse);
+        expect(controller.state.queue.isEmpty, isTrue);
+
+        await controller.dispose();
+        await player.dispose();
+        client.close();
+      },
+    );
   });
 }

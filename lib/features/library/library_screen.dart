@@ -304,6 +304,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       _resetTrackSearch();
       if (_albumSort == AlbumSortMode.nameAsc) {
         _resetServerAlbumQuery();
+      } else if (_tab == LibraryTab.albums) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_loadServerAlbums(initial: true));
+        });
       }
       if (_tab == LibraryTab.tracks &&
           !_tracksInitialLoaded &&
@@ -1797,7 +1801,7 @@ class _AlbumGridState extends ConsumerState<_AlbumGrid> {
                                     album: al,
                                     coverSize: itemWidth,
                                     onTap: () =>
-                                        context.push('/album/${al.id}'),
+                                        context.push('/album/${Uri.encodeComponent(al.id)}'),
                                     onPlay: () => unawaited(
                                       playAlbumById(
                                         context,
@@ -2080,7 +2084,7 @@ class _ArtistListState extends ConsumerState<_ArtistList> {
                           l10n.brwReleasesCount(a.albumCount),
                           style: TextStyle(color: c.dim, fontSize: 12.5),
                         ),
-                        onTap: () => context.push('/artist/${a.id}'),
+                        onTap: () => context.push('/artist/${Uri.encodeComponent(a.id)}'),
                       ),
                     ),
                   );
@@ -2603,7 +2607,7 @@ class _FavoritesViewState extends ConsumerState<_FavoritesView> {
                                               AppTokens.radiusMd,
                                             ),
                                             onTap: () =>
-                                                context.push('/artist/${ar.id}'),
+                                                context.push('/artist/${Uri.encodeComponent(ar.id)}'),
                                             child: Column(
                                               children: [
                                                 CoverArtView(
@@ -2650,7 +2654,7 @@ class _FavoritesViewState extends ConsumerState<_FavoritesView> {
                                         return AlbumCard(
                                           album: al,
                                           onTap: () =>
-                                              context.push('/album/${al.id}'),
+                                              context.push('/album/${Uri.encodeComponent(al.id)}'),
                                           onPlay: () => unawaited(
                                             playAlbumById(
                                               context,
@@ -3083,7 +3087,7 @@ class _PlaylistsViewState extends ConsumerState<_PlaylistsView> {
                             },
                           ),
                         ),
-                        onTap: () => context.push('/playlist/${pl.id}'),
+                        onTap: () => context.push('/playlist/${Uri.encodeComponent(pl.id)}'),
                       ),
                     );
                   },
@@ -3285,7 +3289,7 @@ class _AlbumTableView extends ConsumerWidget {
                             album: al,
                             showYear: showYear,
                             showTime: showTime,
-                            onTap: () => context.push('/album/${al.id}'),
+                            onTap: () => context.push('/album/${Uri.encodeComponent(al.id)}'),
                             onPlay: () => unawaited(
                               playAlbumById(
                                 context,
@@ -3628,7 +3632,7 @@ class _PlaylistTableView extends ConsumerWidget {
                     playlist: pl,
                     showOwner: showOwner,
                     showTime: showTime,
-                    onTap: () => context.push('/playlist/${pl.id}'),
+                    onTap: () => context.push('/playlist/${Uri.encodeComponent(pl.id)}'),
                     onPlay: () => unawaited(
                       playPlaylistById(
                         context,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
@@ -467,6 +468,175 @@ void main() {
   );
 
   testWidgets(
+    'SonicPathDialog ignores stale findSonicPath responses and stale search errors',
+    (tester) async {
+      final db = await _seedDb();
+      final fakePlayer = FakePlayerService();
+      final firstSearchCompleter = Completer<SearchResult>();
+      final firstBridgeCompleter = Completer<List<Track>>();
+      final secondBridgeCompleter = Completer<List<Track>>();
+      var bridgeCalls = 0;
+      final fakeClient = _StaleRaceBackendClient(
+        onSearch: (query) {
+          if (query == 'BadQuery') return firstSearchCompleter.future;
+          return Future.value(
+            const SearchResult(songs: _tracks),
+          );
+        },
+        onFindSonicPath: (startId, endId, maxSteps) {
+          bridgeCalls++;
+          if (bridgeCalls == 1) return firstBridgeCompleter.future;
+          return secondBridgeCompleter.future;
+        },
+      );
+      addTearDown(db.close);
+      addTearDown(fakePlayer.dispose);
+
+      await tester.pumpWidget(
+        _wrapApp(
+          db: db,
+          fakePlayer: fakePlayer,
+          fakeClient: fakeClient,
+          home: Consumer(
+            builder: (context, ref, _) => ElevatedButton(
+              onPressed: () => showSonicPathDialog(
+                context,
+                ref,
+                startTrack: _tracks.first,
+              ),
+              child: const Text('Open Sonic Path'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Sonic Path'));
+      await tester.pumpAndSettle();
+
+      // 1. Trigger a search that will fail later, then supersede it with a
+      // newer query that succeeds.
+      await tester.enterText(find.byType(TextField), 'BadQuery');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(find.byType(TextField), 'Third');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.text('Third Horizon'), findsOneWidget);
+
+      firstSearchCompleter.completeError(Exception('stale search failure'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('stale search failure'), findsNothing);
+      expect(find.text('Third Horizon'), findsOneWidget);
+
+      // 2. Select destination to start bridge #1, then trigger bridge #2 by
+      // tapping another track or steps option before bridge #1 finishes.
+      await tester.ensureVisible(find.text('Third Horizon'));
+      await tester.tap(find.text('Third Horizon'));
+      await tester.pump();
+      expect(bridgeCalls, 1);
+
+      // Change step count dropdown (to 12 tracks) to trigger bridge #2.
+      final dropdown = find.byType(DropdownButton<int>);
+      await tester.ensureVisible(dropdown);
+      await tester.tap(dropdown);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('12 tracks').last);
+      await tester.pump();
+      expect(bridgeCalls, 2);
+
+      // Complete bridge #2 first with fresh result, then complete stale bridge #1.
+      secondBridgeCompleter.complete([
+        _tracks[0],
+        const Track(
+          id: 'tr-fresh',
+          title: 'Fresh Bridge Track',
+          artist: 'New',
+          duration: 180,
+        ),
+        _tracks[2],
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('Fresh Bridge Track'), findsOneWidget);
+
+      firstBridgeCompleter.complete([
+        _tracks[0],
+        const Track(
+          id: 'tr-stale',
+          title: 'Stale Bridge Track',
+          artist: 'Old',
+          duration: 180,
+        ),
+        _tracks[2],
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('Fresh Bridge Track'), findsOneWidget);
+      expect(find.text('Stale Bridge Track'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'SonicPathDialog cancels pending search debounce and clears searching state on track selection',
+    (tester) async {
+      final db = await _seedDb();
+      final fakePlayer = FakePlayerService();
+      var searchCalls = 0;
+      final fakeClient = _StaleRaceBackendClient(
+        onSearch: (query) {
+          searchCalls++;
+          return Future.value(const SearchResult(songs: _tracks));
+        },
+        onFindSonicPath: (startId, endId, maxSteps) => Future.value(const []),
+      );
+      addTearDown(db.close);
+      addTearDown(fakePlayer.dispose);
+
+      await tester.pumpWidget(
+        _wrapApp(
+          db: db,
+          fakePlayer: fakePlayer,
+          fakeClient: fakeClient,
+          home: Consumer(
+            builder: (context, ref, _) => ElevatedButton(
+              onPressed: () => showSonicPathDialog(
+                context,
+                ref,
+                startTrack: _tracks.first,
+              ),
+              child: const Text('Open Sonic Path'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Sonic Path'));
+      await tester.pumpAndSettle();
+
+      // Run an initial search so results are displayed.
+      await tester.enterText(find.byType(TextField), 'Third');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(searchCalls, 1);
+      expect(find.text('Third Horizon'), findsOneWidget);
+
+      // Start typing a new query so _searching becomes true and a debounce
+      // timer is pending, then select a displayed result before debounce fires.
+      await tester.enterText(find.byType(TextField), 'Third H');
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Third Horizon'));
+      await tester.tap(find.text('Third Horizon'));
+      await tester.pumpAndSettle();
+
+      // _searching must be cleared and the pending debounce must not fire.
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(searchCalls, 1);
+    },
+  );
+
+  testWidgets(
     'SmartPlaylistDialog applies Starter Templates, runs debounced Live Preview, and fits <360px width',
     (tester) async {
       final db = await _seedDb();
@@ -674,4 +844,34 @@ void main() {
       expect(find.text('Toggle Light / Dark Theme'), findsOneWidget);
     },
   );
+}
+
+class _StaleRaceBackendClient extends _FakeBackendClient {
+  _StaleRaceBackendClient({
+    required this.onSearch,
+    required this.onFindSonicPath,
+  });
+
+  final Future<SearchResult> Function(String query) onSearch;
+  final Future<List<Track>> Function(
+    String startSongId,
+    String endSongId,
+    int? maxSteps,
+  ) onFindSonicPath;
+
+  @override
+  Future<SearchResult> search3(
+    String query, {
+    int artistCount = 20,
+    int albumCount = 20,
+    int songCount = 20,
+    String? musicFolderId,
+  }) => onSearch(query);
+
+  @override
+  Future<List<Track>> findSonicPath(
+    String startSongId,
+    String endSongId, {
+    int? maxSteps,
+  }) => onFindSonicPath(startSongId, endSongId, maxSteps);
 }

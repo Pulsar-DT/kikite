@@ -198,6 +198,112 @@ void main() {
       }
       expect(requestCount, 1);
     });
+
+    test('rejects non-image error Content-Types (text/*, json, xml)', () async {
+      final disallowed = [
+        'text/html; charset=utf-8',
+        'text/plain',
+        'application/json',
+        'application/xml',
+        'application/problem+json',
+      ];
+      for (var i = 0; i < disallowed.length; i++) {
+        final ct = disallowed[i];
+        final client = MockClient((req) async {
+          return http.Response(
+            'error body',
+            200,
+            headers: {'content-type': ct},
+          );
+        });
+        final cache = CoverDiskCache(
+          maxBytes: 1024 * 1024,
+          resolveCacheDir: () async => tempDir.path,
+          httpClient: client,
+        );
+        addTearDown(cache.dispose);
+
+        final uri = Uri.parse(
+          'https://music.example.com/rest/getCoverArt.view?id=bad-$i&size=256',
+        );
+        expect(
+          await cache.getOrFetch(uri, 256),
+          isNull,
+          reason: 'Content-Type "$ct" should be rejected',
+        );
+      }
+      expect(tempDir.listSync(), isEmpty);
+    });
+
+    test('rejects responses exceeding 20 MiB byte cap without caching', () async {
+      final overLimit = 20 * 1024 * 1024 + 1;
+      final client = MockClient.streaming((req, _) async {
+        return http.StreamedResponse(
+          Stream<List<int>>.value(Uint8List(16)),
+          200,
+          contentLength: overLimit,
+          headers: {'content-type': 'image/jpeg'},
+        );
+      });
+      final cache = CoverDiskCache(
+        maxBytes: 100 * 1024 * 1024,
+        resolveCacheDir: () async => tempDir.path,
+        httpClient: client,
+      );
+      addTearDown(cache.dispose);
+
+      final uri = Uri.parse(
+        'https://music.example.com/rest/getCoverArt.view?id=huge&size=640',
+      );
+      expect(await cache.getOrFetch(uri, 640), isNull);
+      expect(tempDir.listSync(), isEmpty);
+    });
+
+    test('immediately cancels response stream on rejected/oversized responses without draining', () async {
+      final overLimit = 20 * 1024 * 1024 + 1;
+      final cases = <({String id, int status, String contentType, int? length})>[
+        (id: 'err-status', status: 500, contentType: 'image/jpeg', length: null),
+        (id: 'bad-ct', status: 200, contentType: 'text/html', length: null),
+        (id: 'too-big', status: 200, contentType: 'image/jpeg', length: overLimit),
+      ];
+
+      for (final c in cases) {
+        final cancelled = Completer<void>();
+        // Never-ending stream: drain() would hang until timeout, whereas
+        // immediate cancel() completes promptly and triggers onCancel.
+        final controller = StreamController<List<int>>(
+          onCancel: () {
+            if (!cancelled.isCompleted) cancelled.complete();
+          },
+        );
+        addTearDown(controller.close);
+
+        final client = MockClient.streaming((req, _) async {
+          return http.StreamedResponse(
+            controller.stream,
+            c.status,
+            contentLength: c.length,
+            headers: {'content-type': c.contentType},
+          );
+        });
+        final cache = CoverDiskCache(
+          maxBytes: 100 * 1024 * 1024,
+          resolveCacheDir: () async => tempDir.path,
+          httpClient: client,
+        );
+        addTearDown(cache.dispose);
+
+        final uri = Uri.parse(
+          'https://music.example.com/rest/getCoverArt.view?id=${c.id}&size=256',
+        );
+        final result = await cache
+            .getOrFetch(uri, 256)
+            .timeout(const Duration(seconds: 2));
+        expect(result, isNull, reason: 'case ${c.id} should return null');
+        await cancelled.future.timeout(const Duration(seconds: 2));
+      }
+      expect(tempDir.listSync(), isEmpty);
+    });
   });
 
   group('classifyConnectivityResults offline detection', () {

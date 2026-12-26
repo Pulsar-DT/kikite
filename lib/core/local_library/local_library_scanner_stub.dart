@@ -36,6 +36,12 @@ Future<String?> writeEmbeddedCoverToCache(
   LocalCoverArtBytes cover,
 ) async => null;
 
+/// Web/stub implementation: embedded cover caching is unavailable.
+Future<int> pruneUnreferencedCoverCacheFiles(
+  String coverCacheDirPath,
+  Set<String> referencedPaths,
+) async => 0;
+
 /// Web/stub implementation: reading arbitrary local text files is unsupported.
 Future<String> readTextFileAtPath(String filePath) {
   throw UnsupportedError(

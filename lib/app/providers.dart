@@ -188,13 +188,94 @@ final serverCacheProvider = Provider<ServerCache>((ref) {
   );
 });
 
+/// Dynamic [http.Client] for [coverDiskCacheProvider] that resolves the
+/// matching [ServerConfig] for each request host so server-scoped
+/// `customHeaders` and `allowSelfSignedCert` are honored without leaking
+/// credentials or headers to third-party hosts.
+class _ServerScopedCoverHttpClient extends http.BaseClient {
+  _ServerScopedCoverHttpClient(this._readServers);
+
+  final List<ServerConfig> Function() _readServers;
+  final Map<String, ({String signature, http.Client client})> _serverClients =
+      {};
+  http.Client? _fallbackClient;
+  bool _closed = false;
+
+  static String _serverSignature(ServerConfig s) {
+    final headers = sanitizeCustomHeaders(s.customHeaders);
+    final sortedKeys = headers.keys.toList()..sort();
+    final headerPart = [
+      for (final k in sortedKeys) '$k=${headers[k]}',
+    ].join('\u0000');
+    final hosts = allowedHostsForServer(s).toList()..sort();
+    return '${s.allowSelfSignedCert}|${hosts.join(',')}|$headerPart';
+  }
+
+  http.Client _clientForUri(Uri uri) {
+    final host = uri.host.trim().toLowerCase();
+    if (host.isNotEmpty) {
+      for (final srv in _readServers()) {
+        if (allowedHostsForServer(srv).contains(host)) {
+          final sig = _serverSignature(srv);
+          final cached = _serverClients[srv.id];
+          if (cached != null && cached.signature == sig) {
+            return cached.client;
+          }
+          cached?.client.close();
+          final created = createServerHttpClient(srv);
+          _serverClients[srv.id] = (signature: sig, client: created);
+          return created;
+        }
+      }
+    }
+    return _fallbackClient ??= http.Client();
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (_closed) {
+      throw http.ClientException('Cover HTTP client is closed', request.url);
+    }
+    return _clientForUri(request.url).send(request);
+  }
+
+  @override
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    for (final entry in _serverClients.values) {
+      entry.client.close();
+    }
+    _serverClients.clear();
+    _fallbackClient?.close();
+    _fallbackClient = null;
+    super.close();
+  }
+}
+
 final coverDiskCacheProvider = Provider<CoverDiskCache>((ref) {
   final disabledInTest =
       !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
-  final cache = disabledInTest
-      ? CoverDiskCache.disabled()
-      : CoverDiskCache();
-  ref.onDispose(cache.dispose);
+  if (disabledInTest) {
+    final cache = CoverDiskCache.disabled();
+    ref.onDispose(cache.dispose);
+    return cache;
+  }
+  final httpClient = _ServerScopedCoverHttpClient(() {
+    if (!ref.mounted) return const [];
+    final srvState = ref.read(serversProvider);
+    final active = srvState.activeServer;
+    return [
+      ?active,
+      for (final s in srvState.servers)
+        if (active == null || s.id != active.id) s,
+    ];
+  });
+  final cache = CoverDiskCache(httpClient: httpClient);
+  ref.onDispose(() {
+    cache.dispose();
+    httpClient.close();
+  });
   return cache;
 });
 
@@ -3349,6 +3430,7 @@ class ServersNotifier extends Notifier<ServersState> {
         (prevServer.baseUrl != verified.baseUrl ||
             prevServer.normalizedLocalUrl != verified.normalizedLocalUrl ||
             prevServer.allowSelfSignedCert != verified.allowSelfSignedCert ||
+            !mapEquals(prevServer.customHeaders, verified.customHeaders) ||
             prevServer.username != verified.username ||
             prevServer.credential != verified.credential ||
             prevServer.authMode != verified.authMode);
@@ -3378,7 +3460,11 @@ class ServersNotifier extends Notifier<ServersState> {
     await db.setActiveServer(serverId);
     if (!ref.mounted) return;
     if (target != null && !target.isLocal) {
-      final probeClient = SubsonicClient(target, logger: logger);
+      final resolvedTarget = target.normalizedLocalUrl != null
+          ? await ref.read(serverUrlResolverProvider).resolveServer(target)
+          : target;
+      if (!ref.mounted) return;
+      final probeClient = SubsonicClient(resolvedTarget, logger: logger);
       try {
         final probe = await probeClient
             .probeServer()
@@ -3455,6 +3541,7 @@ class ServersNotifier extends Notifier<ServersState> {
     await db.clearUiCacheForServer(serverId);
     clearSessionTokenCache(serverId);
     if (!ref.mounted) return;
+    ref.read(serverUrlResolverProvider).invalidate(serverId);
     ref.read(serverCacheProvider).invalidateServer(serverId);
     ref.read(appLoggerProvider).info('[servers] Removed server $label');
     await load(force: true);

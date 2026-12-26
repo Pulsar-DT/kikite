@@ -229,6 +229,7 @@ class CastController {
                 prevPhase == CastConnectionPhase.disconnecting)) {
           _relayServer.clearRegistry();
           unawaited(_relayServer.stop());
+          unawaited(_cleanupStagedTempFiles());
         }
         _emit(
           _state.copyWith(
@@ -309,13 +310,23 @@ class CastController {
     );
     Uri? relayBase;
     if (needsRelay && _relayServer.isSupported) {
-      relayBase = await _relayServer.start(bindHost: localRelayBindHost);
-      if (relayBase != null) {
-        _logger?.info(
-          '[cast] Local HTTP relay started for ${sources.length} track(s)',
+      try {
+        relayBase = await _relayServer.start(bindHost: localRelayBindHost);
+        if (relayBase != null) {
+          _logger?.info(
+            '[cast] Local HTTP relay started for ${sources.length} track(s)',
+          );
+        }
+        _emit(_state.copyWith(relayUri: relayBase));
+      } catch (e) {
+        relayBase = null;
+        _logger?.warn(
+          '[cast] Local HTTP relay start failed, falling back to remote URLs: $e',
         );
+        if (_state.relayUri != null) {
+          _emit(_state.copyWith(clearRelayUri: true));
+        }
       }
-      _emit(_state.copyWith(relayUri: relayBase));
     } else if (!needsRelay) {
       await _relayServer.stop();
       if (_state.relayUri != null) {
@@ -492,6 +503,7 @@ class CastController {
         _logger?.warn('[cast] Connection rejected/failed for "${device.name}"');
         _relayServer.clearRegistry();
         await _relayServer.stop();
+        await _cleanupStagedTempFiles();
         _emit(
           _state.copyWith(
             connectionPhase: CastConnectionPhase.disconnected,
@@ -514,6 +526,7 @@ class CastController {
         );
         _relayServer.clearRegistry();
         await _relayServer.stop();
+        await _cleanupStagedTempFiles();
         _emit(
           _state.copyWith(
             connectionPhase: CastConnectionPhase.disconnected,
@@ -561,6 +574,7 @@ class CastController {
       }
       _relayServer.clearRegistry();
       await _relayServer.stop();
+      await _cleanupStagedTempFiles();
       _emit(
         _state.copyWith(
           connectionPhase: CastConnectionPhase.disconnected,
@@ -614,6 +628,7 @@ class CastController {
     } finally {
       _relayServer.clearRegistry();
       await _relayServer.stop();
+      await _cleanupStagedTempFiles();
       _emit(
         _state.copyWith(
           connectionPhase: CastConnectionPhase.disconnected,

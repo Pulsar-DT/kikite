@@ -12,6 +12,7 @@ import '../../../core/audio/playback_quality.dart';
 import '../../../core/theme/haptics.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets.dart';
+import '../../../shared/widgets/star_rating.dart';
 import '../workspace_layout.dart';
 import 'workspace_tile_colors.dart';
 
@@ -464,33 +465,23 @@ class WorkspaceRatingModule extends ConsumerWidget {
     int targetStar,
     int currentRating,
   ) async {
+    final ratingsNotifier = ref.read(workspaceTrackRatingsProvider.notifier);
     final nextRating = targetStar == currentRating ? 0 : targetStar;
     AppHaptics.selection();
-    ref
-        .read(workspaceTrackRatingsProvider.notifier)
-        .setRating(track.id, nextRating);
+    ratingsNotifier.setRating(track.id, nextRating);
 
-    final client = ref.read(subsonicClientProvider);
-    if (client == null) return;
-    try {
-      await client.call(
-        'setRating',
-        params: <String, String>{
-          'id': track.id,
-          'rating': '$nextRating',
-        },
-      );
-    } catch (e) {
-      ref
-          .read(workspaceTrackRatingsProvider.notifier)
-          .setRating(track.id, currentRating);
-      if (context.mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(context.l10n.wsCouldNotUpdateRating(e.toString())),
-          ),
-        );
-      }
+    final ok = await submitItemRating(
+      context,
+      ref,
+      itemId: track.id,
+      rating: nextRating,
+      isTrack: true,
+      albumId: track.albumId.isNotEmpty ? track.albumId : null,
+      artistId: track.artistId.isNotEmpty ? track.artistId : null,
+      showToast: false,
+    );
+    if (!ok) {
+      ratingsNotifier.setRating(track.id, currentRating);
     }
   }
 
@@ -498,8 +489,16 @@ class WorkspaceRatingModule extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final track = ref.watch(playbackProvider.select((s) => s.currentTrack));
+    final activeSrv = ref.watch(activeServerProvider);
+    final publicShare = ref.watch(publicShareSessionProvider);
+    final hasAccount =
+        track != null &&
+        activeSrv != null &&
+        !usesPublicShareFor(activeSrv, publicShare, track.id);
     final ratings = ref.watch(workspaceTrackRatingsProvider);
-    final currentRating = track == null ? 0 : (ratings[track.id] ?? 0);
+    final currentRating = track == null
+        ? 0
+        : (ratings[track.id] ?? track.userRating ?? 0);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -525,7 +524,7 @@ class WorkspaceRatingModule extends ConsumerWidget {
                         minWidth: maxIcon + 8,
                         minHeight: maxIcon + 8,
                       ),
-                      onPressed: track == null
+                      onPressed: (track == null || !hasAccount)
                           ? null
                           : () => unawaited(
                               _applyRating(

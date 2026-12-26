@@ -49,6 +49,8 @@ class LrclibPublisher {
       prefix: challenge.prefix,
       target: challenge.target,
       invalidTargetMessage: _l10n.plrLrclibChallengeInvalidTarget,
+      maxIterations: defaultMaxPowIterations,
+      maxDurationMs: defaultMaxPowDuration.inMilliseconds,
     ));
     final token = '${challenge.prefix}:$nonce';
     final body = <String, dynamic>{
@@ -168,27 +170,74 @@ class _LrclibChallenge {
   final String target;
 }
 
+/// Default hard iteration cap for LRCLIB proof-of-work solving.
+const int defaultMaxPowIterations = 50000000;
+
+/// Default hard elapsed-time cap for LRCLIB proof-of-work solving.
+const Duration defaultMaxPowDuration = Duration(seconds: 60);
+
+/// Solves the LRCLIB proof-of-work challenge synchronously with strict target
+/// validation and bounded iteration/time limits. Exposed for unit testing.
+@visibleForTesting
+String solveLrclibPow({
+  required String prefix,
+  required String target,
+  required String invalidTargetMessage,
+  int maxIterations = defaultMaxPowIterations,
+  Duration maxDuration = defaultMaxPowDuration,
+}) {
+  final targetBytes = _hexDecode(target, invalidTargetMessage);
+  final sw = Stopwatch()..start();
+  final maxMs = maxDuration.inMilliseconds;
+  for (var nonce = 0; nonce < maxIterations; nonce++) {
+    if ((nonce & 0xFFF) == 0 && sw.elapsedMilliseconds >= maxMs) {
+      throw Exception(
+        'LRCLIB proof-of-work challenge timed out after ${maxDuration.inSeconds}s.',
+      );
+    }
+    final digest = sha256.convert(utf8.encode('$prefix$nonce')).bytes;
+    if (_meetsTarget(digest, targetBytes)) return '$nonce';
+  }
+  throw Exception(
+    'LRCLIB proof-of-work challenge exceeded $maxIterations iterations.',
+  );
+}
+
 /// Runs in a [compute] isolate: brute-forces the smallest nonce whose
 /// uppercase hex SHA-256 of `prefix+nonce` is ≤ the challenge target.
 String _solvePowIsolate(
-  ({String prefix, String target, String invalidTargetMessage}) args,
-) {
-  final targetBytes = _hexDecode(args.target, args.invalidTargetMessage);
-  var nonce = 0;
-  while (true) {
-    final digest = sha256.convert(utf8.encode('${args.prefix}$nonce')).bytes;
-    if (_meetsTarget(digest, targetBytes)) return '$nonce';
-    nonce++;
-  }
-}
+  ({
+    String prefix,
+    String target,
+    String invalidTargetMessage,
+    int maxIterations,
+    int maxDurationMs,
+  })
+  args,
+) => solveLrclibPow(
+  prefix: args.prefix,
+  target: args.target,
+  invalidTargetMessage: args.invalidTargetMessage,
+  maxIterations: args.maxIterations,
+  maxDuration: Duration(milliseconds: args.maxDurationMs),
+);
 
 List<int> _hexDecode(String hex, String invalidTargetMessage) {
-  if (hex.length.isOdd || hex.length > 128) {
+  if (hex.length != 64) {
     throw Exception(invalidTargetMessage);
   }
-  final out = List<int>.filled(hex.length ~/ 2, 0);
-  for (var i = 0; i < out.length; i++) {
-    out[i] = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+  final out = List<int>.filled(32, 0);
+  var allZero = true;
+  for (var i = 0; i < 32; i++) {
+    final byte = int.tryParse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+    if (byte == null) {
+      throw Exception(invalidTargetMessage);
+    }
+    if (byte != 0) allZero = false;
+    out[i] = byte;
+  }
+  if (allZero) {
+    throw Exception(invalidTargetMessage);
   }
   return out;
 }

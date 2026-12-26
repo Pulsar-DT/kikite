@@ -278,7 +278,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         child: InkWell(
                           borderRadius:
                               BorderRadius.circular(AppTokens.radiusMd),
-                          onTap: () => context.push('/playlist/${pl.id}'),
+                          onTap: () => context.push(
+                            '/playlist/${Uri.encodeComponent(pl.id)}',
+                          ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -950,7 +952,9 @@ class _HeroSongSlide extends ConsumerWidget {
           ),
           child: InkWell(
             onTap: track.albumId.isNotEmpty
-                ? () => context.push('/album/${track.albumId}')
+                ? () => context.push(
+                      '/album/${Uri.encodeComponent(track.albumId)}',
+                    )
                 : null,
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -1130,7 +1134,8 @@ class _HeroAlbumSlide extends ConsumerWidget {
                 showAlbumContextMenu(context, ref, album, d.globalPosition),
             child: InkWell(
               borderRadius: BorderRadius.circular(AppTokens.radiusXl),
-              onTap: () => context.push('/album/${album.id}'),
+              onTap: () =>
+                  context.push('/album/${Uri.encodeComponent(album.id)}'),
               child: Container(
                 padding: EdgeInsets.all(
                   isWide ? AppTokens.spaceLg : AppTokens.spaceMd,
@@ -1429,7 +1434,7 @@ class _AlbumRowSection extends ConsumerWidget {
         return AlbumCard(
           album: alb,
           coverSize: cardSize,
-          onTap: () => context.push('/album/${alb.id}'),
+          onTap: () => context.push('/album/${Uri.encodeComponent(alb.id)}'),
           onPlay: () => unawaited(
             playAlbumById(
               context,

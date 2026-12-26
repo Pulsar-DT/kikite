@@ -86,6 +86,33 @@ String portalSenderSegment(String uniqueName) {
   return stripped.replaceAll('.', '_');
 }
 
+/// Builds the `org.freedesktop.portal.Request` object path for a portal call,
+/// validating that both the D-Bus sender segment and handle token are
+/// non-empty so an invalid double-slash path (`.../request//...`) is never
+/// sent over D-Bus.
+@visibleForTesting
+DBusObjectPath buildPortalRequestPath(String uniqueName, String token) {
+  final sender = portalSenderSegment(uniqueName.trim());
+  final cleanToken = token.trim();
+  if (sender.isEmpty) {
+    throw ArgumentError.value(
+      uniqueName,
+      'uniqueName',
+      'D-Bus unique sender name must be non-empty before building a portal request path',
+    );
+  }
+  if (cleanToken.isEmpty) {
+    throw ArgumentError.value(
+      token,
+      'token',
+      'Portal handle token must be non-empty',
+    );
+  }
+  return DBusObjectPath(
+    '/org/freedesktop/portal/desktop/request/$sender/$cleanToken',
+  );
+}
+
 /// Decodes a `file://` URI returned by `org.freedesktop.portal.FileChooser`
 /// into a local filesystem path, returning `null` for non-file URIs.
 @visibleForTesting
@@ -156,6 +183,38 @@ DBusArray? buildPortalFilters(List<XTypeGroup>? groups) {
   return DBusArray(DBusSignature('(sa(us))'), items);
 }
 
+/// Parses the `Response(u response, a{sv} results)` signal payload from
+/// `org.freedesktop.portal.Request` for a `FileChooser` call, returning local
+/// filesystem paths or an empty list on cancellation or malformed payloads.
+@visibleForTesting
+List<String> parsePortalFileChooserResponse(List<DBusValue> values) {
+  if (values.length < 2) return const <String>[];
+  final codeVal = values[0];
+  if (codeVal is! DBusUint32 || codeVal.value != 0) {
+    return const <String>[];
+  }
+  final resultsVal = values[1];
+  if (resultsVal is! DBusDict) {
+    return const <String>[];
+  }
+  final urisVal = resultsVal.children[const DBusString('uris')];
+  if (urisVal == null) {
+    return const <String>[];
+  }
+  final inner = urisVal is DBusVariant ? urisVal.value : urisVal;
+  if (inner is! DBusArray) {
+    return const <String>[];
+  }
+  final paths = <String>[];
+  for (final entry in inner.children) {
+    if (entry is DBusString) {
+      final decoded = decodePortalFileUri(entry.value);
+      if (decoded != null) paths.add(decoded);
+    }
+  }
+  return paths;
+}
+
 /// Pure-Dart, zero-GTK [FileSelectorPlatform] backed by
 /// `org.freedesktop.portal.FileChooser` over the session D-Bus.
 class LinuxPortalFileSelector extends FileSelectorPlatform {
@@ -179,50 +238,47 @@ class LinuxPortalFileSelector extends FileSelectorPlatform {
     final client = DBusClient.session();
     StreamSubscription<DBusSignal>? signalSub;
     try {
+      // DBusClient connects lazily on the first D-Bus method call, so
+      // `client.uniqueName` is empty until we complete the Hello handshake.
+      if (client.uniqueName.isEmpty) {
+        await client.getId();
+      }
       final token = _nextHandleToken();
-      final sender = portalSenderSegment(client.uniqueName);
-      final expectedPath = DBusObjectPath(
-        '/org/freedesktop/portal/desktop/request/$sender/$token',
-      );
+      final expectedPath = buildPortalRequestPath(client.uniqueName, token);
       options['handle_token'] = DBusString(token);
 
       final completer = Completer<List<String>>();
-      final signalStream = DBusSignalStream(
-        client,
-        sender: _portalDest,
-        interface: _requestIface,
-        name: 'Response',
-        path: expectedPath,
-      );
-      signalSub = signalStream.listen((signal) {
-        if (completer.isCompleted) return;
-        if (signal.values.length < 2) {
+
+      void completeEmpty() {
+        if (!completer.isCompleted) {
           completer.complete(const <String>[]);
-          return;
         }
-        final responseCode = (signal.values[0] as DBusUint32).value;
-        if (responseCode != 0) {
-          completer.complete(const <String>[]);
-          return;
-        }
-        final results = (signal.values[1] as DBusDict).children;
-        final urisVal = results[const DBusString('uris')];
-        if (urisVal == null) {
-          completer.complete(const <String>[]);
-          return;
-        }
-        final inner = urisVal is DBusVariant ? urisVal.value : urisVal;
-        final paths = <String>[];
-        if (inner is DBusArray) {
-          for (final entry in inner.children) {
-            if (entry is DBusString) {
-              final decoded = decodePortalFileUri(entry.value);
-              if (decoded != null) paths.add(decoded);
-            }
-          }
-        }
-        completer.complete(paths);
-      });
+      }
+
+      StreamSubscription<DBusSignal> subscribeToPath(DBusObjectPath path) {
+        final stream = DBusSignalStream(
+          client,
+          sender: _portalDest,
+          interface: _requestIface,
+          name: 'Response',
+          path: path,
+        );
+        return stream.listen(
+          (signal) {
+            if (completer.isCompleted) return;
+            completer.complete(parsePortalFileChooserResponse(signal.values));
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            debugPrint(
+              '[portal] FileChooser.$method response stream error: $error',
+            );
+            completeEmpty();
+          },
+          onDone: completeEmpty,
+        );
+      }
+
+      signalSub = subscribeToPath(expectedPath);
 
       final portalObject = DBusRemoteObject(
         client,
@@ -246,39 +302,9 @@ class LinuxPortalFileSelector extends FileSelectorPlatform {
           response.returnValues.first is DBusObjectPath) {
         final actualPath = response.returnValues.first as DBusObjectPath;
         if (actualPath != expectedPath && !completer.isCompleted) {
-          await signalSub.cancel();
-          final fallbackStream = DBusSignalStream(
-            client,
-            sender: _portalDest,
-            interface: _requestIface,
-            name: 'Response',
-            path: actualPath,
-          );
-          signalSub = fallbackStream.listen((signal) {
-            if (completer.isCompleted) return;
-            if (signal.values.length < 2) {
-              completer.complete(const <String>[]);
-              return;
-            }
-            final code = (signal.values[0] as DBusUint32).value;
-            if (code != 0) {
-              completer.complete(const <String>[]);
-              return;
-            }
-            final results = (signal.values[1] as DBusDict).children;
-            final urisVal = results[const DBusString('uris')];
-            final inner = urisVal is DBusVariant ? urisVal.value : urisVal;
-            final paths = <String>[];
-            if (inner is DBusArray) {
-              for (final entry in inner.children) {
-                if (entry is DBusString) {
-                  final decoded = decodePortalFileUri(entry.value);
-                  if (decoded != null) paths.add(decoded);
-                }
-              }
-            }
-            completer.complete(paths);
-          });
+          final previousSub = signalSub;
+          signalSub = subscribeToPath(actualPath);
+          await previousSub.cancel();
         }
       }
 
@@ -502,17 +528,6 @@ class LinuxPortalUrlLauncher extends UrlLauncherPlatform {
 
   @override
   Future<bool> launchUrl(String url, LaunchOptions options) async {
-    try {
-      await Process.start(
-        'xdg-open',
-        [url],
-        mode: ProcessStartMode.detached,
-      );
-      return true;
-    } catch (_) {
-      // Fall back to org.freedesktop.portal.OpenURI over session D-Bus.
-    }
-
     final client = DBusClient.session();
     try {
       final portal = DBusRemoteObject(
@@ -532,10 +547,19 @@ class LinuxPortalUrlLauncher extends UrlLauncherPlatform {
       );
       return true;
     } catch (e) {
-      debugPrint('[portal] OpenURI failed for $url: $e');
-      return false;
+      debugPrint(
+        '[portal] OpenURI failed for $url, falling back to xdg-open: $e',
+      );
     } finally {
       await client.close();
+    }
+
+    try {
+      await Process.start('xdg-open', [url], mode: ProcessStartMode.detached);
+      return true;
+    } catch (e) {
+      debugPrint('[portal] xdg-open failed for $url: $e');
+      return false;
     }
   }
 

@@ -43,6 +43,7 @@ class _FakeDiscordClient extends SubsonicClient {
     super.server, {
     OnzokuDiscordPresenceConfig? initialConfig,
     List<OnzokuDiscordQrSession>? qrResponses,
+    this.qrPollError,
   }) : _config = initialConfig ?? const OnzokuDiscordPresenceConfig(),
        _qrResponses = qrResponses ?? const [],
        super(
@@ -51,11 +52,13 @@ class _FakeDiscordClient extends SubsonicClient {
 
   OnzokuDiscordPresenceConfig _config;
   final List<OnzokuDiscordQrSession> _qrResponses;
+  final Object? qrPollError;
   int _qrIndex = 0;
 
   int updateCalls = 0;
   int deleteCalls = 0;
   int startQrCalls = 0;
+  int pollQrCalls = 0;
   int cancelQrCalls = 0;
   String? lastSavedToken;
   bool? lastEnabledArg;
@@ -124,6 +127,10 @@ class _FakeDiscordClient extends SubsonicClient {
   Future<OnzokuDiscordQrSession> getOnzokuDiscordQrStatus(
     String sessionId,
   ) async {
+    pollQrCalls++;
+    if (qrPollError != null) {
+      throw qrPollError!;
+    }
     if (_qrResponses.length > 1) {
       _qrIndex = (_qrIndex + 1).clamp(0, _qrResponses.length - 1);
       return _qrResponses[_qrIndex];
@@ -453,6 +460,144 @@ void main() {
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
         expect(fakeClient.cancelQrCalls, 1);
+      },
+    );
+
+    testWidgets(
+      'QR login dialog stops polling immediately on terminal server error (code 70)',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final db = AppDatabase(NativeDatabase.memory());
+        await db.upsertServer(_onzokuServer);
+        final fakePlayer = FakePlayerService();
+        final fakeClient = _FakeDiscordClient(
+          _onzokuServer,
+          initialConfig: const OnzokuDiscordPresenceConfig(
+            enabled: true,
+            status: 'idle',
+          ),
+          qrPollError: const SubsonicException(
+            code: 70,
+            message: 'QR session not found',
+          ),
+        );
+        addTearDown(db.close);
+        addTearDown(fakePlayer.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              playerServiceProvider.overrideWithValue(fakePlayer),
+              subsonicClientProvider.overrideWithValue(fakeClient),
+              activeServerProvider.overrideWithValue(_onzokuServer),
+              enableDesktopIntegrationsProvider.overrideWithValue(false),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+              home: const Scaffold(
+                body: SingleChildScrollView(
+                  child: DiscordSettingsSection(
+                    showServer: true,
+                    showLocal: false,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('settings-server-discord-qr-button')),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        // First poll hits code 70 -> cancels poll timer immediately.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(fakeClient.pollQrCalls, 1);
+        expect(find.text('QR session not found'), findsOneWidget);
+
+        // Advancing further does not continue polling.
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pump();
+        expect(fakeClient.pollQrCalls, 1);
+      },
+    );
+
+    testWidgets(
+      'QR login dialog stops polling after consecutive transient errors',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final db = AppDatabase(NativeDatabase.memory());
+        await db.upsertServer(_onzokuServer);
+        final fakePlayer = FakePlayerService();
+        final fakeClient = _FakeDiscordClient(
+          _onzokuServer,
+          initialConfig: const OnzokuDiscordPresenceConfig(
+            enabled: true,
+            status: 'idle',
+          ),
+          qrPollError: const SubsonicException(
+            code: 0,
+            message: 'Temporary network glitch',
+            isNetworkError: true,
+          ),
+        );
+        addTearDown(db.close);
+        addTearDown(fakePlayer.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(db),
+              playerServiceProvider.overrideWithValue(fakePlayer),
+              subsonicClientProvider.overrideWithValue(fakeClient),
+              activeServerProvider.overrideWithValue(_onzokuServer),
+              enableDesktopIntegrationsProvider.overrideWithValue(false),
+            ],
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemeMode.dark, AppAccent.teal),
+              home: const Scaffold(
+                body: SingleChildScrollView(
+                  child: DiscordSettingsSection(
+                    showServer: true,
+                    showLocal: false,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('settings-server-discord-qr-button')),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        // Advance through 3 consecutive transient failures (6s).
+        for (var i = 0; i < 3; i++) {
+          await tester.pump(const Duration(seconds: 2));
+          await tester.pump();
+        }
+        expect(fakeClient.pollQrCalls, 3);
+
+        // Advancing further does not poll past the consecutive-error cap.
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pump();
+        expect(fakeClient.pollQrCalls, 3);
       },
     );
   });

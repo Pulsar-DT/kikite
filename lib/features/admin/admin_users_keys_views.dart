@@ -122,8 +122,23 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
             roles: roles,
             musicFolderIds: selectedFolders.toList(),
           );
+          if (maxBitRate != null && maxBitRate > 0) {
+            await widget.client.updateUser(
+              username: username,
+              email: email,
+              maxBitRate: maxBitRate,
+              roles: roles,
+              musicFolderIds: selectedFolders.toList(),
+            );
+          }
         }
       } else {
+        ProviderContainer? container;
+        try {
+          container = ProviderScope.containerOf(context, listen: false);
+        } catch (_) {
+          // Ignore when rendered outside ProviderScope in isolated tests.
+        }
         final renamed = username != existing.username;
         await widget.client.updateUser(
           username: existing.username,
@@ -138,12 +153,8 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
           if (renamed) {
             await widget.onCurrentUserRenamed?.call(username);
           }
-          if (mounted) {
+          if (container != null) {
             try {
-              final container = ProviderScope.containerOf(
-                context,
-                listen: false,
-              );
               final activeSrv = container.read(activeServerProvider);
               if (activeSrv != null) {
                 if (password.isNotEmpty &&
@@ -783,6 +794,15 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
   String? _createdKey;
 
   @override
+  void didUpdateWidget(covariant AdminKeysTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_selectedUser.isNotEmpty &&
+        !widget.users.any((u) => u.username == _selectedUser)) {
+      _selectedUser = '';
+    }
+  }
+
+  @override
   void dispose() {
     _nameCtrl.dispose();
     super.dispose();
@@ -794,6 +814,9 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
       setState(() => _err = context.l10n.admKeyLabelRequired);
       return;
     }
+    final effectiveUser = widget.users.any((u) => u.username == _selectedUser)
+        ? _selectedUser
+        : '';
     setState(() {
       _busy = true;
       _err = null;
@@ -807,7 +830,7 @@ class _AdminKeysTabState extends State<AdminKeysTab> {
           : '';
       final item = await widget.client.createOnzokuApiKey(
         name: name,
-        user: _selectedUser,
+        user: effectiveUser,
         expiresIso: expires,
       );
       if (!mounted) return;

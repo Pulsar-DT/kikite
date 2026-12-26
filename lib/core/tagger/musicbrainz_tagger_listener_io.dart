@@ -92,6 +92,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
 
   HttpServer? _server;
   bool _disposed = false;
+  int _generation = 0;
 
   @override
   bool get isRunning => _server != null;
@@ -118,21 +119,52 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
         'Port must be between 1024 and 65535',
       );
     }
+    if (_server != null && _server!.port == port) {
+      return _server!.port;
+    }
+
+    final gen = ++_generation;
     if (_server != null) {
-      if (_server!.port == port) return _server!.port;
-      await stop();
+      await _closeServer();
+      if (_disposed) {
+        throw StateError('MusicBrainzTaggerListener has been disposed');
+      }
+      if (gen != _generation) {
+        throw StateError('MusicBrainzTaggerListener stopped during start');
+      }
     }
 
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    if (_disposed || gen != _generation) {
+      await server.close(force: true);
+      if (_disposed) {
+        throw StateError('MusicBrainzTaggerListener has been disposed');
+      }
+      throw StateError('MusicBrainzTaggerListener stopped during start');
+    }
+    final previous = _server;
     _server = server;
+    if (previous != null) {
+      unawaited(previous.close(force: true));
+    }
     unawaited(_serve(server));
     return server.port;
   }
 
+  void _closeResponse(HttpResponse response) =>
+      unawaited(response.close().catchError((Object _) {}));
+
   Future<void> _serve(HttpServer server) async {
     try {
       await for (final request in server) {
-        _handleRequest(request);
+        try {
+          _handleRequest(request);
+        } catch (_) {
+          try {
+            request.response.statusCode = HttpStatus.badRequest;
+            await request.response.close();
+          } catch (_) {}
+        }
       }
     } catch (_) {
       // Server closed or socket error during shutdown.
@@ -152,7 +184,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
 
     if (request.method == 'OPTIONS') {
       response.statusCode = HttpStatus.noContent;
-      unawaited(response.close());
+      _closeResponse(response);
       return;
     }
 
@@ -160,7 +192,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
       response.statusCode = HttpStatus.methodNotAllowed;
       response.headers.contentType = ContentType.text;
       response.write('Method not allowed');
-      unawaited(response.close());
+      _closeResponse(response);
       return;
     }
 
@@ -169,7 +201,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
       response.statusCode = HttpStatus.ok;
       response.headers.contentType = ContentType.text;
       response.write('Kikite MusicBrainz Tagger Listener');
-      unawaited(response.close());
+      _closeResponse(response);
       return;
     }
 
@@ -181,13 +213,13 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
         response.statusCode = HttpStatus.notFound;
         response.headers.contentType = ContentType.text;
         response.write('Release seed expired or not found');
-        unawaited(response.close());
+        _closeResponse(response);
         return;
       }
       response.statusCode = HttpStatus.ok;
       response.headers.contentType = ContentType.html;
       response.write(pending.html);
-      unawaited(response.close());
+      _closeResponse(response);
       return;
     }
 
@@ -204,7 +236,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
             l10n: loc,
           ),
         );
-        unawaited(response.close());
+        _closeResponse(response);
         return;
       }
       if (!_disposed && !_oauthRedirectsController.isClosed) {
@@ -221,7 +253,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
           l10n: loc,
         ),
       );
-      unawaited(response.close());
+      _closeResponse(response);
       return;
     }
 
@@ -239,7 +271,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
       response.statusCode = HttpStatus.ok;
       response.headers.contentType = ContentType.text;
       response.write('Nothing to see here.');
-      unawaited(response.close());
+      _closeResponse(response);
       return;
     }
 
@@ -250,14 +282,14 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
       response.statusCode = HttpStatus.badRequest;
       response.headers.contentType = ContentType.text;
       response.write('Invalid MusicBrainz ID');
-      unawaited(response.close());
+      _closeResponse(response);
       return;
     }
 
     response.statusCode = HttpStatus.notFound;
     response.headers.contentType = ContentType.text;
     response.write('Not found');
-    unawaited(response.close());
+    _closeResponse(response);
   }
 
   void _pruneExpiredSeeds() {
@@ -295,8 +327,7 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
     );
   }
 
-  @override
-  Future<void> stop() async {
+  Future<void> _closeServer() async {
     final server = _server;
     _server = null;
     _pendingSeeds.clear();
@@ -306,9 +337,16 @@ class _IoMusicBrainzTaggerListener implements MusicBrainzTaggerListener {
   }
 
   @override
+  Future<void> stop() async {
+    _generation++;
+    await _closeServer();
+  }
+
+  @override
   Future<void> dispose() async {
     _disposed = true;
-    await stop();
+    _generation++;
+    await _closeServer();
     if (!_eventsController.isClosed) {
       await _eventsController.close();
     }
@@ -370,27 +408,39 @@ Future<bool> launchPlatformMusicBrainzSeedPost({
     unawaited(() async {
       try {
         await for (final request in boundServer) {
-          final response = request.response;
-          response.headers.set('Cache-Control', 'no-store');
-          if (request.method == 'GET' &&
-              request.uri.path == '/seed' &&
-              (request.uri.queryParameters['token'] ?? '').trim() == token &&
-              !served) {
-            served = true;
-            response.statusCode = HttpStatus.ok;
-            response.headers.contentType = ContentType.html;
-            response.write(html);
-            await response.close();
-            // Brief grace delay so the browser finishes reading the response
-            // cleanly before the socket closes.
-            Timer(const Duration(milliseconds: 500), () {
-              unawaited(closeServer());
-            });
-          } else {
-            response.statusCode = HttpStatus.notFound;
-            response.headers.contentType = ContentType.text;
-            response.write('Release seed expired or not found');
-            await response.close();
+          try {
+            final response = request.response;
+            response.headers.set('Cache-Control', 'no-store');
+            if (request.method == 'GET' &&
+                request.uri.path == '/seed' &&
+                (request.uri.queryParameters['token'] ?? '').trim() == token &&
+                !served) {
+              served = true;
+              try {
+                response.statusCode = HttpStatus.ok;
+                response.headers.contentType = ContentType.html;
+                response.write(html);
+                await response.close();
+              } catch (_) {} finally {
+                // Brief grace delay so the browser finishes reading the response
+                // cleanly before the socket closes.
+                Timer(const Duration(milliseconds: 500), () {
+                  unawaited(closeServer());
+                });
+              }
+            } else {
+              response.statusCode = HttpStatus.notFound;
+              response.headers.contentType = ContentType.text;
+              response.write('Release seed expired or not found');
+              try {
+                await response.close();
+              } catch (_) {}
+            }
+          } catch (_) {
+            try {
+              request.response.statusCode = HttpStatus.badRequest;
+              await request.response.close();
+            } catch (_) {}
           }
         }
       } catch (_) {
@@ -454,48 +504,61 @@ class _IoEphemeralOAuthCallbackReceiver
   Future<void> _serve() async {
     try {
       await for (final request in _server) {
-        final response = request.response;
-        response.headers.set('Cache-Control', 'no-store');
-        if (request.method == 'GET' &&
-            (request.uri.path == '/auth' || request.uri.path == '/auth/')) {
-          final loc = _resolvedL10n;
-          final parsed = parseMusicBrainzOAuthRedirectUri(request.uri);
-          if (parsed == null) {
-            response.statusCode = HttpStatus.badRequest;
+        try {
+          final response = request.response;
+          response.headers.set('Cache-Control', 'no-store');
+          if (request.method == 'GET' &&
+              (request.uri.path == '/auth' || request.uri.path == '/auth/')) {
+            final loc = _resolvedL10n;
+            final parsed = parseMusicBrainzOAuthRedirectUri(request.uri);
+            if (parsed == null) {
+              response.statusCode = HttpStatus.badRequest;
+              response.headers.contentType = ContentType.html;
+              response.write(
+                _buildOAuthResultHtml(
+                  ok: false,
+                  errorMessage: loc.coreBMbOAuthMissingStateOrCode,
+                  l10n: loc,
+                ),
+              );
+              try {
+                await response.close();
+              } catch (_) {}
+              continue;
+            }
+            response.statusCode = HttpStatus.ok;
             response.headers.contentType = ContentType.html;
             response.write(
               _buildOAuthResultHtml(
-                ok: false,
-                errorMessage: loc.coreBMbOAuthMissingStateOrCode,
+                ok: parsed.hasCode && !parsed.hasError,
+                errorMessage: parsed.errorDescription.isNotEmpty
+                    ? parsed.errorDescription
+                    : parsed.error,
                 l10n: loc,
               ),
             );
-            await response.close();
-            continue;
+            try {
+              await response.close();
+            } catch (_) {}
+            if (!_completer.isCompleted) {
+              _completer.complete(parsed);
+            }
+            Timer(const Duration(milliseconds: 500), () {
+              unawaited(close());
+            });
+          } else {
+            response.statusCode = HttpStatus.notFound;
+            response.headers.contentType = ContentType.text;
+            response.write('Not found');
+            try {
+              await response.close();
+            } catch (_) {}
           }
-          response.statusCode = HttpStatus.ok;
-          response.headers.contentType = ContentType.html;
-          response.write(
-            _buildOAuthResultHtml(
-              ok: parsed.hasCode && !parsed.hasError,
-              errorMessage: parsed.errorDescription.isNotEmpty
-                  ? parsed.errorDescription
-                  : parsed.error,
-              l10n: loc,
-            ),
-          );
-          await response.close();
-          if (!_completer.isCompleted) {
-            _completer.complete(parsed);
-          }
-          Timer(const Duration(milliseconds: 500), () {
-            unawaited(close());
-          });
-        } else {
-          response.statusCode = HttpStatus.notFound;
-          response.headers.contentType = ContentType.text;
-          response.write('Not found');
-          await response.close();
+        } catch (_) {
+          try {
+            request.response.statusCode = HttpStatus.badRequest;
+            await request.response.close();
+          } catch (_) {}
         }
       }
     } catch (_) {
@@ -509,8 +572,9 @@ class _IoEphemeralOAuthCallbackReceiver
   }) async {
     try {
       return await _completer.future.timeout(timeout);
-    } finally {
+    } catch (_) {
       unawaited(close());
+      rethrow;
     }
   }
 
@@ -519,6 +583,7 @@ class _IoEphemeralOAuthCallbackReceiver
     if (_closed) return;
     _closed = true;
     if (!_completer.isCompleted) {
+      _completer.future.ignore();
       _completer.completeError(
         StateError(_resolvedL10n.coreBMbOAuthErrCancelled),
       );

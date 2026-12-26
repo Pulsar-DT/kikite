@@ -224,7 +224,14 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
   AudioSession? _session;
   bool _disposed = false;
   bool _playInterrupted = false;
+  bool _inInterruptionPause = false;
   bool suppressStreamEvents = false;
+
+  void clearPlayInterrupted({bool fromPause = false}) {
+    if (!fromPause || !_inInterruptionPause) {
+      _playInterrupted = false;
+    }
+  }
   double _duckMultiplier = 1.0;
   double get duckMultiplier => _duckMultiplier;
   bool _isCurrentTrackStarred = false;
@@ -656,7 +663,18 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
             '[mobile-audio] Audio becoming noisy (output disconnected) -> pausing',
           );
           _playInterrupted = false;
-          unawaited(_player.pause());
+          final hook = onPauseRequested;
+          if (hook != null) {
+            unawaited(
+              hook().catchError((Object e) {
+                _logWarn(
+                  '[mobile-audio] Becoming noisy pause hook failed: $e',
+                );
+              }),
+            );
+          } else {
+            unawaited(_player.pause());
+          }
         }
       }),
     );
@@ -689,7 +707,23 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
                   '[mobile-audio] Audio interruption begin (${event.type.name}) -> pausing',
                 );
                 _playInterrupted = true;
-                unawaited(_player.pause());
+                final hook = onPauseRequested;
+                if (hook != null) {
+                  _inInterruptionPause = true;
+                  unawaited(
+                    hook()
+                        .catchError((Object e) {
+                          _logWarn(
+                            '[mobile-audio] Interruption pause hook failed: $e',
+                          );
+                        })
+                        .whenComplete(() {
+                          _inInterruptionPause = false;
+                        }),
+                  );
+                } else {
+                  unawaited(_player.pause());
+                }
               }
           }
         } else {
@@ -714,11 +748,24 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
                   '[mobile-audio] Audio interruption end (pause) -> resuming',
                 );
                 _playInterrupted = false;
-                unawaited(
-                  _player.play().catchError((Object e) {
-                    _logWarn('[mobile-audio] Interruption resume play failed: $e');
-                  }),
-                );
+                final hook = _onPlayRequested;
+                if (hook != null) {
+                  unawaited(
+                    hook().catchError((Object e) {
+                      _logWarn(
+                        '[mobile-audio] Interruption resume play hook failed: $e',
+                      );
+                    }),
+                  );
+                } else {
+                  unawaited(
+                    _player.play().catchError((Object e) {
+                      _logWarn(
+                        '[mobile-audio] Interruption resume play failed: $e',
+                      );
+                    }),
+                  );
+                }
               } else {
                 _logInfo('[mobile-audio] Audio interruption end (pause)');
               }
@@ -802,7 +849,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     _syncAndroidHomeWidget();
   }
 
-  Future<void> swapToPreparedPlayer(
+  Future<bool> swapToPreparedPlayer(
     ja.AudioPlayer nextPlayer,
     List<PlaybackTrackSource> sources, {
     required int activeIndex,
@@ -811,9 +858,29 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
     ja.AndroidEqualizer? equalizer,
     ja.AndroidLoudnessEnhancer? loudnessEnhancer,
     double? targetVolume,
+    bool Function()? isCancelled,
   }) async {
+    if (_disposed || isCancelled?.call() == true) {
+      unawaited(
+        nextPlayer.dispose().catchError((Object e) {
+          _logWarn('[mobile-audio] Dispose of rejected swap player failed: $e');
+        }),
+      );
+      return false;
+    }
     final oldPlayer = _player;
     final resolvedVolume = (targetVolume ?? oldPlayer.volume).clamp(0.0, 1.0);
+
+    await nextPlayer.setVolume(resolvedVolume);
+    if (_disposed || isCancelled?.call() == true) {
+      unawaited(
+        nextPlayer.dispose().catchError((Object e) {
+          _logWarn('[mobile-audio] Dispose of rejected swap player failed: $e');
+        }),
+      );
+      return false;
+    }
+
     _offsetByUid
       ..clear()
       ..addEntries(sources.map((s) => MapEntry(s.uid, s.startOffset)));
@@ -835,14 +902,16 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
       );
     }
 
-    await nextPlayer.setVolume(resolvedVolume);
     resetIndexTracking();
     _player = nextPlayer;
     _androidEqualizer = equalizer;
     _androidLoudnessEnhancer = loudnessEnhancer;
     _bindPlayerEvents(nextPlayer);
 
-    if (shouldPlay && !nextPlayer.playing) {
+    if (shouldPlay &&
+        !nextPlayer.playing &&
+        !_disposed &&
+        isCancelled?.call() != true) {
       unawaited(
         nextPlayer.play().catchError((Object e) {
           _logWarn('[mobile-audio] Player swap play failed: $e');
@@ -867,6 +936,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
         _logWarn('[mobile-audio] Dispose during player swap failed: $e');
       }),
     );
+    return true;
   }
 
   asvc.MediaItem toMediaItem(PlaybackTrackSource src) {
@@ -952,6 +1022,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
   @override
   Future<void> play() async {
+    clearPlayInterrupted();
     final hook = await _waitForPlayHook();
     if (hook != null) {
       await hook();
@@ -968,6 +1039,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
   @override
   Future<void> pause() async {
+    clearPlayInterrupted(fromPause: true);
     final hook = onPauseRequested;
     if (hook != null) {
       await hook();
@@ -978,6 +1050,7 @@ class KikiteMobileAudioHandler extends asvc.BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    clearPlayInterrupted();
     _activeStartOffset = Duration.zero;
     resetIndexTracking();
     _syncAndroidHomeWidget(forceClear: true);
@@ -1246,12 +1319,40 @@ class MobileAudioPlayerService implements PlayerService {
       );
     });
     _playingSub = _handler.playingStream.listen(_onPlayingChangedForVisualizer);
+    if (_isAndroid) {
+      _visualizerCtrlChannel.setMethodCallHandler(_handleNativeVisualizerCall);
+    }
+  }
+
+  Future<dynamic> _handleNativeVisualizerCall(MethodCall call) async {
+    if (call.method == 'reattach') {
+      if (_disposed || !_visualizerEnabled || !_isAndroid) return null;
+      final gen = ++_visualizerGeneration;
+      unawaited(
+        _enqueueVisualizerOp(() async {
+          if (gen != _visualizerGeneration || _disposed || !_visualizerEnabled) {
+            return;
+          }
+          _activeVisualizerSessionId = null;
+          _nativeVisualizerStarted = false;
+          _visualizerPaused = false;
+          _visualizerUnavailable = false;
+          try {
+            await _nativeVisualizerSub?.cancel();
+          } catch (_) {}
+          _nativeVisualizerSub = null;
+          _startNativeVisualizerEventStream();
+          await _bindAndroidSessionForVisualizerLocked(gen);
+        }),
+      );
+    }
+    return null;
   }
 
   static KikiteMobileAudioHandler? _sharedHandler;
   static AndroidAutoBrowseDelegate? _pendingBrowseDelegate;
   static String? _pendingLocaleCode;
-  static bool _initAttempted = false;
+  static Future<void>? _initFuture;
 
   static String? lastInitError;
 
@@ -1272,16 +1373,24 @@ class MobileAudioPlayerService implements PlayerService {
     _handler.setLocaleCode(code);
   }
 
-  static Future<void> ensureInitialized({String? localeCode}) async {
-    if (_initAttempted || kIsWeb) return;
-    if (!Platform.isAndroid && !Platform.isIOS) return;
-    _initAttempted = true;
+  static Future<void> ensureInitialized({String? localeCode}) {
+    if (kIsWeb) return Future<void>.value();
+    if (!Platform.isAndroid && !Platform.isIOS) return Future<void>.value();
+    final existing = _initFuture;
+    if (existing != null) return existing;
+    final future = _initialize(localeCode: localeCode);
+    _initFuture = future;
+    return future;
+  }
+
+  static Future<void> _initialize({String? localeCode}) async {
     final effectiveLocaleCode = localeCode ?? _pendingLocaleCode;
     final l10n = lookupAppLocalizations(
       parseAppLocaleCode(effectiveLocaleCode) ?? const Locale('en'),
     );
+    AudioSession? session;
     try {
-      final session = await AudioSession.instance.timeout(
+      session = await AudioSession.instance.timeout(
         const Duration(seconds: 4),
       );
       await session
@@ -1334,6 +1443,9 @@ class MobileAudioPlayerService implements PlayerService {
       _sharedHandler ??= KikiteMobileAudioHandler(
         localeCode: effectiveLocaleCode,
       );
+      if (session != null) {
+        _sharedHandler?.bindAudioSession(session);
+      }
       if (_pendingBrowseDelegate != null) {
         _sharedHandler?.setBrowseDelegate(_pendingBrowseDelegate);
       }
@@ -1480,11 +1592,13 @@ class MobileAudioPlayerService implements PlayerService {
   ja.AndroidEqualizer? _boundEqualizer;
   ja.AndroidEqualizerParameters? _boundEqualizerParams;
   int _mutatingQueueDepth = 0;
+  bool _disposed = false;
 
   bool get _isAndroid => _isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
   bool get _isIos => _isIosOverride ?? (!kIsWeb && Platform.isIOS);
   int _playlistGen = 0;
   int _jumpGen = 0;
+  int _playIntentGen = 0;
   Future<void> _mutationTail = Future<void>.value();
 
   bool get _isMutatingQueue => _mutatingQueueDepth > 0;
@@ -1536,29 +1650,31 @@ class MobileAudioPlayerService implements PlayerService {
     );
   }
 
-  Future<void> _applyAndroidLoudnessEnhancer(
+  Future<bool> _applyAndroidLoudnessEnhancer(
     ja.AndroidLoudnessEnhancer? enhancer, {
     required bool enabled,
     required double gainDb,
     bool cacheOnPrimary = true,
   }) async {
-    if (enhancer == null) return;
+    if (enhancer == null) return false;
     final unchanged = cacheOnPrimary &&
         _lastSentEnhancerEnabled == enabled &&
         _lastSentEnhancerGainDb != null &&
         (gainDb - _lastSentEnhancerGainDb!).abs() < 0.01;
-    if (unchanged) return;
-    if (cacheOnPrimary) {
-      _lastSentEnhancerEnabled = enabled;
-      _lastSentEnhancerGainDb = gainDb;
-    }
+    if (unchanged) return true;
     try {
       await enhancer.setEnabled(enabled);
       if (enabled) {
         await enhancer.setTargetGain(gainDb);
       }
+      if (cacheOnPrimary) {
+        _lastSentEnhancerEnabled = enabled;
+        _lastSentEnhancerGainDb = gainDb;
+      }
+      return true;
     } catch (e) {
       _handler._logWarn('[mobile-audio] LoudnessEnhancer update failed: $e');
+      return false;
     }
   }
 
@@ -1812,6 +1928,10 @@ class MobileAudioPlayerService implements PlayerService {
   }) {
     final gen = ++_playlistGen;
     ++_jumpGen;
+    if (!play) {
+      ++_playIntentGen;
+    }
+    final playIntentGen = _playIntentGen;
     return _runPlaylistMutation(() {
       if (gen != _playlistGen) return Future<void>.value();
       return _openPlaylistUnlocked(
@@ -1819,6 +1939,8 @@ class MobileAudioPlayerService implements PlayerService {
         initialIndex: initialIndex,
         initialPosition: initialPosition,
         play: play,
+        expectedPlaylistGen: gen,
+        expectedPlayIntentGen: play ? playIntentGen : null,
       );
     });
   }
@@ -1828,8 +1950,12 @@ class MobileAudioPlayerService implements PlayerService {
     int initialIndex = 0,
     Duration initialPosition = Duration.zero,
     bool play = true,
+    int? expectedPlaylistGen,
+    int? expectedPlayIntentGen,
   }) async {
+    if (_disposed) return;
     await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+    if (_disposed) return;
     if (sources.isEmpty) {
       _sources.clear();
       _logicalIndex = -1;
@@ -1838,7 +1964,9 @@ class MobileAudioPlayerService implements PlayerService {
       _handler.clearTrackStarredOverrides();
       _handler.syncSourceOffsetsByUid(const {}, activeUid: '');
       await _player.stop();
+      if (_disposed) return;
       await _player.clearAudioSources();
+      if (_disposed) return;
       _handler.syncQueueMediaItems(const []);
       return;
     }
@@ -1853,6 +1981,7 @@ class MobileAudioPlayerService implements PlayerService {
       _handler.clearTrackStarredOverrides();
       if (switchingOffset) {
         await _player.stop();
+        if (_disposed) return;
       }
       _sources
         ..clear()
@@ -1912,21 +2041,36 @@ class MobileAudioPlayerService implements PlayerService {
             .timeout(const Duration(seconds: 20));
         _handler.emitLogicalIndexTransition(safeIdx, sources[safeIdx]);
       }
+      if (_disposed) return;
       if (play) {
-        _requestAndroidNotificationPermissionIfNeeded();
-        unawaited(
-          _player.play().catchError((Object e) {
-            _handler._logWarn('[mobile-audio] Open playlist play failed: $e');
-          }),
-        );
+        if ((expectedPlaylistGen == null ||
+                expectedPlaylistGen == _playlistGen) &&
+            (expectedPlayIntentGen == null ||
+                expectedPlayIntentGen == _playIntentGen)) {
+          _requestAndroidNotificationPermissionIfNeeded();
+          unawaited(
+            _player.play().catchError((Object e) {
+              _handler._logWarn('[mobile-audio] Open playlist play failed: $e');
+            }),
+          );
+        }
       } else {
-        _handler._rebroadcastPlaybackState();
+        if (_player.playing) {
+          await _player.pause();
+        }
+        if (!_disposed) {
+          _handler._rebroadcastPlaybackState();
+        }
       }
     } finally {
       _handler.suppressOffsetSync = false;
-      _handler.resolveActiveOffsetFromPlayer(index: _gaplessEnabled ? safeIdx : 0);
+      if (!_disposed) {
+        _handler.resolveActiveOffsetFromPlayer(
+          index: _gaplessEnabled ? safeIdx : 0,
+        );
+      }
       _handler.suppressStreamEvents = false;
-      if (switchingOffset) {
+      if (switchingOffset && !_disposed) {
         _handler.emitActivePositionSnapshot();
       }
     }
@@ -1958,10 +2102,13 @@ class MobileAudioPlayerService implements PlayerService {
 
   Future<void> _advanceSingleItemTo(int nextIdx) {
     final myGen = ++_jumpGen;
+    final playIntentGen = _playIntentGen;
     return _runPlaylistMutation(() async {
-      if (myGen != _jumpGen || _gaplessEnabled) return;
+      if (_disposed || myGen != _jumpGen || _gaplessEnabled) return;
       if (nextIdx < 0 || nextIdx >= _sources.length) return;
       await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+      if (_disposed || myGen != _jumpGen || _gaplessEnabled) return;
+      if (nextIdx < 0 || nextIdx >= _sources.length) return;
       final src = _sources[nextIdx];
       _logicalIndex = nextIdx;
       _handler.logicalIndex = nextIdx;
@@ -1970,6 +2117,7 @@ class MobileAudioPlayerService implements PlayerService {
       _handler.setActiveMediaItem(item);
       // Apply ReplayGain strictly BEFORE loading & starting the next track.
       await _applyEffectiveVolume(index: nextIdx);
+      if (_disposed || myGen != _jumpGen || _gaplessEnabled) return;
       await _player
           .setAudioSources(
             [_handler.toAudioSource(src, item: item)],
@@ -1978,19 +2126,24 @@ class MobileAudioPlayerService implements PlayerService {
             preload: false,
           )
           .timeout(const Duration(seconds: 20));
+      if (_disposed || myGen != _jumpGen) return;
       _handler.emitLogicalIndexTransition(nextIdx, src);
-      _requestAndroidNotificationPermissionIfNeeded();
-      unawaited(
-        _player.play().catchError((Object e) {
-          _handler._logWarn('[mobile-audio] Single-item advance play failed: $e');
-        }),
-      );
+      if (playIntentGen == _playIntentGen) {
+        _requestAndroidNotificationPermissionIfNeeded();
+        unawaited(
+          _player.play().catchError((Object e) {
+            _handler._logWarn('[mobile-audio] Single-item advance play failed: $e');
+          }),
+        );
+      }
     });
   }
 
   @override
   Future<void> appendSource(PlaybackTrackSource source) {
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen) return;
       _sources.add(source);
       _handler.putSourceOffset(source.uid, source.startOffset);
       if (_gaplessEnabled) {
@@ -2023,7 +2176,9 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> insertSource(int index, PlaybackTrackSource source) {
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen) return;
       if (!_gaplessEnabled) {
         final clamped = index.clamp(0, _sources.length);
         _sources.insert(clamped, source);
@@ -2081,7 +2236,10 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> removeSourceAt(int index) {
+    final gen = _playlistGen;
+    final playIntentGen = _playIntentGen;
     return _runPlaylistMutation(() async {
+      if (_disposed || gen != _playlistGen) return;
       if (!_gaplessEnabled) {
         if (index < 0 || index >= _sources.length) return;
         final removed = _sources.removeAt(index);
@@ -2090,7 +2248,9 @@ class MobileAudioPlayerService implements PlayerService {
           _logicalIndex = -1;
           _handler.logicalIndex = -1;
           await _player.stop();
+          if (_disposed || gen != _playlistGen) return;
           await _player.clearAudioSources();
+          if (_disposed || gen != _playlistGen) return;
         } else if (index < _logicalIndex) {
           _logicalIndex--;
           _handler.logicalIndex = _logicalIndex;
@@ -2100,14 +2260,16 @@ class MobileAudioPlayerService implements PlayerService {
           final wasPlaying = _player.playing;
           final nextSrc = _sources[_logicalIndex];
           await _applyEffectiveVolume(index: _logicalIndex);
+          if (_disposed || gen != _playlistGen) return;
           await _player.setAudioSources(
             [_handler.toAudioSource(nextSrc)],
             initialIndex: 0,
             initialPosition: Duration.zero,
             preload: false,
           );
+          if (_disposed || gen != _playlistGen) return;
           _handler.emitLogicalIndexTransition(_logicalIndex, nextSrc);
-          if (wasPlaying) {
+          if (wasPlaying && playIntentGen == _playIntentGen) {
             unawaited(_player.play().catchError((Object _) {}));
           }
         }
@@ -2132,7 +2294,9 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> moveSource(int oldIndex, int targetIndex) {
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen) return;
       if (!_gaplessEnabled) {
         if (oldIndex < 0 ||
             oldIndex >= _sources.length ||
@@ -2175,7 +2339,9 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> clearAfter(int index) {
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen) return;
       if (!_gaplessEnabled) {
         if (index + 1 < _sources.length) {
           for (var i = index + 1; i < _sources.length; i++) {
@@ -2208,7 +2374,9 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> replaceSourceAt(int index, PlaybackTrackSource source) {
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen) return;
       if (!_gaplessEnabled) {
         if (index < 0 || index >= _sources.length) return;
         if (index == _logicalIndex && playing) return;
@@ -2251,7 +2419,9 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> updateTrackMetadata(int index, Track track) {
+    final gen = _playlistGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen) return;
       if (index < 0 || index >= _sources.length) return;
       final prev = _sources[index];
       _sources[index] = PlaybackTrackSource(
@@ -2274,18 +2444,37 @@ class MobileAudioPlayerService implements PlayerService {
     List<PlaybackTrackSource> nextSources,
     int nextCurrentIndex,
   ) {
+    final gen = ++_playlistGen;
+    ++_jumpGen;
+    final playIntentGen = _playIntentGen;
     return _runPlaylistMutation(() async {
+      if (gen != _playlistGen || _disposed) return;
+      await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+      if (gen != _playlistGen || _disposed) return;
       final len = _player.audioSources.length;
       final oldIdx = currentIndex;
-      if (len == 0 || oldIdx < 0 || oldIdx >= len || nextSources.isEmpty) {
+      if (nextSources.isEmpty) {
         await _openPlaylistUnlocked(
           nextSources,
           initialIndex: nextCurrentIndex,
+          play: false,
+          expectedPlaylistGen: gen,
+          expectedPlayIntentGen: playIntentGen,
         );
         return;
       }
       final safeNextIdx = nextCurrentIndex.clamp(0, nextSources.length - 1);
       if (!_gaplessEnabled) {
+        if (len == 0 || oldIdx < 0 || oldIdx >= _sources.length) {
+          await _openPlaylistUnlocked(
+            nextSources,
+            initialIndex: nextCurrentIndex,
+            play: _player.playing,
+            expectedPlaylistGen: gen,
+            expectedPlayIntentGen: playIntentGen,
+          );
+          return;
+        }
         _sources
           ..clear()
           ..addAll(nextSources);
@@ -2294,6 +2483,16 @@ class MobileAudioPlayerService implements PlayerService {
         _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
         _handler.syncQueueMediaItems(nextSources, currentIndex: safeNextIdx);
         await _applyEffectiveVolume(index: safeNextIdx);
+        return;
+      }
+      if (len == 0 || oldIdx < 0 || oldIdx >= len) {
+        await _openPlaylistUnlocked(
+          nextSources,
+          initialIndex: nextCurrentIndex,
+          play: _player.playing,
+          expectedPlaylistGen: gen,
+          expectedPlayIntentGen: playIntentGen,
+        );
         return;
       }
       _handler.suppressOffsetSync = true;
@@ -2330,8 +2529,10 @@ class MobileAudioPlayerService implements PlayerService {
         );
       } finally {
         _handler.suppressOffsetSync = false;
-        _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
-        await _applyEffectiveVolume(index: safeNextIdx);
+        if (!_disposed) {
+          _syncOffsets(activeUid: nextSources[safeNextIdx].uid);
+          await _applyEffectiveVolume(index: safeNextIdx);
+        }
       }
     });
   }
@@ -2345,7 +2546,10 @@ class MobileAudioPlayerService implements PlayerService {
     bool play = true,
     bool Function()? isCancelled,
   }) async {
-    if (sources.isEmpty || isCancelled?.call() == true) return false;
+    if (_disposed || sources.isEmpty || isCancelled?.call() == true) {
+      return false;
+    }
+    final playIntentGen = _playIntentGen;
     final safeIdx = initialIndex.clamp(0, sources.length - 1);
     _handler._logInfo(
       '[mobile-audio] Handoff started '
@@ -2386,7 +2590,8 @@ class MobileAudioPlayerService implements PlayerService {
       final mediaItems = [
         for (final s in sources) _handler.toMediaItem(s),
       ];
-      if (_gaplessEnabled) {
+      final gaplessAtStart = _gaplessEnabled;
+      if (gaplessAtStart) {
         final audioSources = [
           for (var i = 0; i < sources.length; i++)
             _handler.toAudioSource(sources[i], item: mediaItems[i]),
@@ -2414,11 +2619,13 @@ class MobileAudioPlayerService implements PlayerService {
               (s) =>
                   s == ja.ProcessingState.ready ||
                   s == ja.ProcessingState.completed ||
+                  _disposed ||
                   isCancelled?.call() == true,
             )
             .timeout(const Duration(seconds: 15));
       }
-      if (isCancelled?.call() == true ||
+      if (_disposed ||
+          isCancelled?.call() == true ||
           standby.processingState == ja.ProcessingState.idle) {
         _handler._logWarn(
           '[mobile-audio] Handoff cancelled/idle before swap (index=$safeIdx)',
@@ -2438,6 +2645,7 @@ class MobileAudioPlayerService implements PlayerService {
                 (p) =>
                     p >= targetMargin ||
                     !_player.playing ||
+                    _disposed ||
                     isCancelled?.call() == true,
               )
               .timeout(waitLimit, onTimeout: () => position);
@@ -2459,7 +2667,7 @@ class MobileAudioPlayerService implements PlayerService {
         }
       }
 
-      if (isCancelled?.call() == true) {
+      if (_disposed || isCancelled?.call() == true) {
         _handler._logWarn(
           '[mobile-audio] Handoff cancelled after wait (index=$safeIdx)',
         );
@@ -2467,17 +2675,21 @@ class MobileAudioPlayerService implements PlayerService {
         return false;
       }
 
+      var standbyConsumedBySwap = false;
       final swapped = await _runPlaylistMutation(() async {
-        if (isCancelled?.call() == true) {
+        if (_disposed ||
+            isCancelled?.call() == true ||
+            _gaplessEnabled != gaplessAtStart) {
           return false;
         }
-        final activeStillPlaying = play && _player.playing;
-        _sources
-          ..clear()
-          ..addAll(sources);
-        _logicalIndex = safeIdx;
-        final standbyRgScale = _currentReplayGainScale(index: safeIdx);
+        final standbyRgScale = _currentReplayGainScale(
+          index: safeIdx,
+          sourcesOverride: sources,
+        );
         final double standbyVol;
+        bool? enhancerEnabled;
+        double? enhancerGainDb;
+        var enhancerApplied = false;
         if (_isAndroid) {
           final plan = computeAndroidGainPlan(
             userVolume: _userVolume,
@@ -2487,12 +2699,14 @@ class MobileAudioPlayerService implements PlayerService {
             eqEnabled: _equalizerConfig.enabled,
             eqPreampDb: _equalizerConfig.preampDb,
           );
+          enhancerEnabled = plan.loudnessEnhancerEnabled;
+          enhancerGainDb = plan.loudnessEnhancerGainDb;
           standbyVol = plan.playerVolume;
-          await _applyAndroidLoudnessEnhancer(
+          enhancerApplied = await _applyAndroidLoudnessEnhancer(
             standbyEnhancer,
             enabled: plan.loudnessEnhancerEnabled,
             gainDb: plan.loudnessEnhancerGainDb,
-            cacheOnPrimary: true,
+            cacheOnPrimary: false,
           );
         } else {
           standbyVol =
@@ -2502,17 +2716,49 @@ class MobileAudioPlayerService implements PlayerService {
                       _duckMultiplier)
                   .clamp(0.0, 1.0);
         }
+        await standby.setLoopMode(_lastSentLoopMode);
         await standby.setVolume(standbyVol);
-        await _handler.swapToPreparedPlayer(
+        if (_disposed || isCancelled?.call() == true) {
+          return false;
+        }
+        await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+        if (_disposed ||
+            isCancelled?.call() == true ||
+            (play && playIntentGen != _playIntentGen)) {
+          return false;
+        }
+        final activeStillPlaying = play && _player.playing;
+        standbyConsumedBySwap = true;
+        final didSwap = await _handler.swapToPreparedPlayer(
           standby,
-          List<PlaybackTrackSource>.unmodifiable(_sources),
+          List<PlaybackTrackSource>.unmodifiable(sources),
           activeIndex: safeIdx,
           shouldPlay: activeStillPlaying,
           prebuiltItems: mediaItems,
           equalizer: standbyEq,
           loudnessEnhancer: standbyEnhancer,
           targetVolume: standbyVol,
+          isCancelled: () =>
+              _disposed ||
+              isCancelled?.call() == true ||
+              (activeStillPlaying && playIntentGen != _playIntentGen),
         );
+        if (!didSwap) {
+          return false;
+        }
+        _sources
+          ..clear()
+          ..addAll(sources);
+        _logicalIndex = safeIdx;
+        if (_isAndroid) {
+          if (enhancerApplied) {
+            _lastSentEnhancerEnabled = enhancerEnabled;
+            _lastSentEnhancerGainDb = enhancerGainDb;
+          } else {
+            _lastSentEnhancerEnabled = null;
+            _lastSentEnhancerGainDb = null;
+          }
+        }
         if (standbyEq != null) {
           unawaited(_applyEqualizerToCurrentLocked(_equalizerGeneration));
         }
@@ -2535,7 +2781,9 @@ class MobileAudioPlayerService implements PlayerService {
         _handler._logWarn(
           '[mobile-audio] Handoff cancelled at swap (index=$safeIdx)',
         );
-        await standby.dispose();
+        if (!standbyConsumedBySwap) {
+          await standby.dispose();
+        }
         return false;
       }
       return true;
@@ -2623,11 +2871,17 @@ class MobileAudioPlayerService implements PlayerService {
     List<PlaybackTrackSource> sources, {
     required int nextIndex,
   }) async {
-    if (sources.isEmpty || nextIndex < 0 || nextIndex >= sources.length) {
+    if (_disposed ||
+        sources.isEmpty ||
+        nextIndex < 0 ||
+        nextIndex >= sources.length) {
       return false;
     }
     final myGen = ++_crossfadePrepareGen;
     await _disposeCrossfadeStandbyUnlocked();
+    if (_disposed || myGen != _crossfadePrepareGen) {
+      return false;
+    }
 
     final standbyEq = (_standbyPlayerFactory == null && _isAndroid)
         ? ja.AndroidEqualizer()
@@ -2722,13 +2976,15 @@ class MobileAudioPlayerService implements PlayerService {
             .timeout(const Duration(seconds: 15));
       }
 
-      if (standby.processingState != ja.ProcessingState.ready &&
+      if (!_disposed &&
+          standby.processingState != ja.ProcessingState.ready &&
           myGen == _crossfadePrepareGen) {
         await standby.processingStateStream
             .firstWhere(
               (s) =>
                   s == ja.ProcessingState.ready ||
                   s == ja.ProcessingState.completed ||
+                  _disposed ||
                   myGen != _crossfadePrepareGen,
             )
             .timeout(
@@ -2736,7 +2992,7 @@ class MobileAudioPlayerService implements PlayerService {
               onTimeout: () => standby.processingState,
             );
       }
-      if (myGen != _crossfadePrepareGen) {
+      if (_disposed || myGen != _crossfadePrepareGen) {
         unawaited(standby.dispose().catchError((Object _) {}));
         return false;
       }
@@ -2772,12 +3028,18 @@ class MobileAudioPlayerService implements PlayerService {
     double incomingMultiplier = 0.0,
   }) async {
     final standby = _crossfadePlayer;
-    if (standby == null) return false;
+    if (_disposed || standby == null) return false;
+    final playIntentGen = _playIntentGen;
     // Apply ReplayGain + initial overlap gains BEFORE starting standby playback.
     await setDualDeckCrossfadeMultipliers(
       outgoingMultiplier: outgoingMultiplier,
       incomingMultiplier: incomingMultiplier,
     );
+    if (_disposed ||
+        playIntentGen != _playIntentGen ||
+        !identical(_crossfadePlayer, standby)) {
+      return false;
+    }
     unawaited(
       standby.play().catchError((Object e) {
         _handler._logWarn('[mobile-audio] Crossfade standby play failed: $e');
@@ -2803,9 +3065,14 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<bool> commitCrossfadeSwap() async {
-    if (_crossfadePlayer == null) return false;
+    if (_disposed || _crossfadePlayer == null) return false;
     ++_jumpGen;
+    final playIntentGen = _playIntentGen;
     return _runPlaylistMutation(() async {
+      if (_disposed || playIntentGen != _playIntentGen) {
+        await _disposeCrossfadeStandbyUnlocked();
+        return false;
+      }
       final standby = _crossfadePlayer;
       if (standby == null) return false;
       final standbyEq = _crossfadeEqualizer;
@@ -2823,77 +3090,112 @@ class MobileAudioPlayerService implements PlayerService {
       _crossfadeStandbyMultiplier = 0.0;
       _lastSentStandbyVolume = null;
 
-      if (nextSources.isNotEmpty) {
-        _sources
-          ..clear()
-          ..addAll(nextSources);
-      }
-      _logicalIndex = nextIdx;
-      _crossfadeMultiplier = 1.0;
-      _lastSentVolume = null;
-      _lastSentEnhancerEnabled = null;
-      _lastSentEnhancerGainDb = null;
+      var swapped = false;
+      try {
+        final targetSources = nextSources.isNotEmpty
+            ? nextSources
+            : List<PlaybackTrackSource>.of(_sources);
+        final nextRgScale = _currentReplayGainScale(
+          index: nextIdx,
+          sourcesOverride: targetSources,
+        );
+        final double targetVol;
+        bool? enhancerEnabled;
+        double? enhancerGainDb;
+        var enhancerApplied = false;
+        if (_isAndroid) {
+          final plan = computeAndroidGainPlan(
+            userVolume: _userVolume,
+            replayGainScale: nextRgScale,
+            crossfadeMultiplier: 1.0,
+            duckMultiplier: _duckMultiplier,
+            eqEnabled: _equalizerConfig.enabled,
+            eqPreampDb: _equalizerConfig.preampDb,
+          );
+          enhancerEnabled = plan.loudnessEnhancerEnabled;
+          enhancerGainDb = plan.loudnessEnhancerGainDb;
+          targetVol = plan.playerVolume;
+          enhancerApplied = await _applyAndroidLoudnessEnhancer(
+            standbyEnhancer,
+            enabled: plan.loudnessEnhancerEnabled,
+            gainDb: plan.loudnessEnhancerGainDb,
+            cacheOnPrimary: false,
+          );
+        } else {
+          targetVol =
+              (_userVolume * nextRgScale.clamp(0.0, 1.0) * _duckMultiplier)
+                  .clamp(0.0, 1.0);
+        }
 
-      final nextRgScale = _currentReplayGainScale(index: nextIdx);
-      final double targetVol;
-      if (_isAndroid) {
-        final plan = computeAndroidGainPlan(
-          userVolume: _userVolume,
-          replayGainScale: nextRgScale,
-          crossfadeMultiplier: 1.0,
-          duckMultiplier: _duckMultiplier,
-          eqEnabled: _equalizerConfig.enabled,
-          eqPreampDb: _equalizerConfig.preampDb,
+        final mediaItems = [
+          for (final s in targetSources) _handler.toMediaItem(s),
+        ];
+        await standby.setLoopMode(_lastSentLoopMode);
+        if (_disposed || playIntentGen != _playIntentGen) {
+          unawaited(standby.dispose().catchError((Object _) {}));
+          return false;
+        }
+        swapped = await _handler.swapToPreparedPlayer(
+          standby,
+          List<PlaybackTrackSource>.unmodifiable(targetSources),
+          activeIndex: nextIdx,
+          shouldPlay: true,
+          prebuiltItems: mediaItems,
+          equalizer: standbyEq,
+          loudnessEnhancer: standbyEnhancer,
+          targetVolume: targetVol,
+          isCancelled: () => _disposed || playIntentGen != _playIntentGen,
         );
-        targetVol = plan.playerVolume;
-        await _applyAndroidLoudnessEnhancer(
-          standbyEnhancer,
-          enabled: plan.loudnessEnhancerEnabled,
-          gainDb: plan.loudnessEnhancerGainDb,
-          cacheOnPrimary: true,
-        );
-      } else {
-        if (_isIos) {
+        if (!swapped) {
+          return false;
+        }
+        if (nextSources.isNotEmpty) {
+          _sources
+            ..clear()
+            ..addAll(nextSources);
+        }
+        _logicalIndex = nextIdx;
+        _crossfadeMultiplier = 1.0;
+        _lastSentVolume = targetVol;
+        if (_isAndroid) {
+          if (enhancerApplied) {
+            _lastSentEnhancerEnabled = enhancerEnabled;
+            _lastSentEnhancerGainDb = enhancerGainDb;
+          } else {
+            _lastSentEnhancerEnabled = null;
+            _lastSentEnhancerGainDb = null;
+          }
+        } else if (_isIos) {
           final boostDb = computePositiveReplayGainBoostDb(nextRgScale);
           unawaited(_syncIosAudioDsp(replayGainBoostDb: boostDb));
         }
-        targetVol =
-            (_userVolume * nextRgScale.clamp(0.0, 1.0) * _duckMultiplier)
-                .clamp(0.0, 1.0);
-      }
-
-      final mediaItems = [
-        for (final s in _sources) _handler.toMediaItem(s),
-      ];
-      await _handler.swapToPreparedPlayer(
-        standby,
-        List<PlaybackTrackSource>.unmodifiable(_sources),
-        activeIndex: nextIdx,
-        shouldPlay: true,
-        prebuiltItems: mediaItems,
-        equalizer: standbyEq,
-        loudnessEnhancer: standbyEnhancer,
-        targetVolume: targetVol,
-      );
-      _lastSentVolume = targetVol;
-      if (standbyEq != null) {
-        unawaited(_applyEqualizerToCurrentLocked(_equalizerGeneration));
-      }
-      if (!_gaplessEnabled && nextIdx >= 0 && nextIdx < _sources.length) {
-        _handler.emitLogicalIndexTransition(nextIdx, _sources[nextIdx]);
-      }
-      if (_visualizerEnabled && _isAndroid) {
-        final gen = _visualizerGeneration;
-        unawaited(
-          _enqueueVisualizerOp(
-            () => _bindAndroidSessionForVisualizerLocked(gen),
-          ),
+        if (standbyEq != null) {
+          unawaited(_applyEqualizerToCurrentLocked(_equalizerGeneration));
+        }
+        if (!_gaplessEnabled && nextIdx >= 0 && nextIdx < _sources.length) {
+          _handler.emitLogicalIndexTransition(nextIdx, _sources[nextIdx]);
+        }
+        if (_visualizerEnabled && _isAndroid) {
+          final gen = _visualizerGeneration;
+          unawaited(
+            _enqueueVisualizerOp(
+              () => _bindAndroidSessionForVisualizerLocked(gen),
+            ),
+          );
+        }
+        _handler._logInfo(
+          '[mobile-audio] Dual-deck crossfade swap completed (index=$nextIdx)',
         );
+        return true;
+      } catch (e, st) {
+        _handler._logWarn(
+          '[mobile-audio] Dual-deck crossfade swap failed: $e\n$st',
+        );
+        if (!swapped) {
+          unawaited(standby.dispose().catchError((Object _) {}));
+        }
+        return false;
       }
-      _handler._logInfo(
-        '[mobile-audio] Dual-deck crossfade swap completed (index=$nextIdx)',
-      );
-      return true;
     });
   }
 
@@ -2906,9 +3208,14 @@ class MobileAudioPlayerService implements PlayerService {
   @override
   Future<void> jumpToIndex(int index, {bool? play}) {
     final myGen = ++_jumpGen;
+    if (play == false) {
+      ++_playIntentGen;
+    }
+    final playIntentGen = _playIntentGen;
     return _runPlaylistMutation(() async {
-      if (myGen != _jumpGen) return;
+      if (_disposed || myGen != _jumpGen) return;
       await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+      if (_disposed || myGen != _jumpGen) return;
       if (!_gaplessEnabled) {
         if (index < 0 || index >= _sources.length) return;
         final src = _sources[index];
@@ -2918,6 +3225,7 @@ class MobileAudioPlayerService implements PlayerService {
         _handler.syncQueueMediaItems(_sources, currentIndex: index);
         _handler.setActiveMediaItem(item);
         await _applyEffectiveVolume(index: index);
+        if (_disposed || myGen != _jumpGen) return;
         await _player
             .setAudioSources(
               [_handler.toAudioSource(src, item: item)],
@@ -2926,14 +3234,17 @@ class MobileAudioPlayerService implements PlayerService {
               preload: false,
             )
             .timeout(const Duration(seconds: 20));
+        if (_disposed || myGen != _jumpGen) return;
         _handler.emitLogicalIndexTransition(index, src);
         if (play == true && !_player.playing) {
-          _requestAndroidNotificationPermissionIfNeeded();
-          unawaited(
-            _player.play().catchError((Object e) {
-              _handler._logWarn('[mobile-audio] Jump play failed: $e');
-            }),
-          );
+          if (playIntentGen == _playIntentGen) {
+            _requestAndroidNotificationPermissionIfNeeded();
+            unawaited(
+              _player.play().catchError((Object e) {
+                _handler._logWarn('[mobile-audio] Jump play failed: $e');
+              }),
+            );
+          }
         } else if (play == false && _player.playing) {
           await _player.pause();
         }
@@ -2949,22 +3260,27 @@ class MobileAudioPlayerService implements PlayerService {
           // Proceed with seek even if loading did not settle within 120ms.
         }
       }
-      if (myGen != _jumpGen) return;
+      if (myGen != _jumpGen || _disposed) return;
       if (index < 0 || index >= _player.audioSources.length) return;
       await _applyEffectiveVolume(index: index);
+      if (myGen != _jumpGen || _disposed) return;
       await _player.seek(Duration.zero, index: index);
+      if (myGen != _jumpGen || _disposed) return;
       if (_player.currentIndex != index &&
           index >= 0 &&
           index < _player.audioSources.length) {
         await _player.seek(Duration.zero, index: index);
       }
+      if (myGen != _jumpGen || _disposed) return;
       if (play == true && !_player.playing) {
-        _requestAndroidNotificationPermissionIfNeeded();
-        unawaited(
-          _player.play().catchError((Object e) {
-            _handler._logWarn('[mobile-audio] Jump play failed: $e');
-          }),
-        );
+        if (playIntentGen == _playIntentGen) {
+          _requestAndroidNotificationPermissionIfNeeded();
+          unawaited(
+            _player.play().catchError((Object e) {
+              _handler._logWarn('[mobile-audio] Jump play failed: $e');
+            }),
+          );
+        }
       } else if (play == false && _player.playing) {
         await _player.pause();
       }
@@ -2973,23 +3289,45 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> play() async {
+    final playIntentGen = _playIntentGen;
+    _handler.clearPlayInterrupted();
     _requestAndroidNotificationPermissionIfNeeded();
     if (_player.processingState == ja.ProcessingState.idle &&
         _sources.isNotEmpty) {
-      try {
-        if (_player.audioSources.isNotEmpty) {
-          await _player.load().timeout(const Duration(seconds: 15));
-        } else {
-          final safeIdx = currentIndex.clamp(0, _sources.length - 1);
-          await _openPlaylistUnlocked(
-            List<PlaybackTrackSource>.of(_sources),
-            initialIndex: safeIdx,
-            play: true,
-          );
-          return;
+      final gen = _playlistGen;
+      final reopened = await _runPlaylistMutation<bool>(() async {
+        if (_disposed ||
+            gen != _playlistGen ||
+            playIntentGen != _playIntentGen ||
+            _player.processingState != ja.ProcessingState.idle ||
+            _sources.isEmpty) {
+          return false;
         }
-      } catch (_) {
-        // Fall through to _player.play() so normal retry handling still fires.
+        try {
+          if (_player.audioSources.isNotEmpty) {
+            await _player.load().timeout(const Duration(seconds: 15));
+            return false;
+          } else {
+            final safeIdx = currentIndex.clamp(0, _sources.length - 1);
+            await _openPlaylistUnlocked(
+              List<PlaybackTrackSource>.of(_sources),
+              initialIndex: safeIdx,
+              play: true,
+              expectedPlaylistGen: gen,
+              expectedPlayIntentGen: playIntentGen,
+            );
+            return true;
+          }
+        } catch (_) {
+          // Fall through to _player.play() so normal retry handling still fires.
+          return false;
+        }
+      });
+      if (reopened ||
+          _disposed ||
+          gen != _playlistGen ||
+          playIntentGen != _playIntentGen) {
+        return;
       }
     }
     if (_sources.isNotEmpty) {
@@ -2997,6 +3335,7 @@ class MobileAudioPlayerService implements PlayerService {
         index: currentIndex.clamp(0, _sources.length - 1),
       );
     }
+    if (_disposed || _playIntentGen != playIntentGen) return;
     // just_audio's AudioPlayer.play() sets playing=true synchronously and then
     // awaits playback completion/pause. Never await it here, or callers like
     // PlaybackController and SharedSessionController deadlock for the entire
@@ -3010,16 +3349,24 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> pause() async {
-    await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
-    await _player.pause();
+    ++_playIntentGen;
+    _handler.clearPlayInterrupted(fromPause: true);
+    await Future.wait<void>([
+      _player.pause(),
+      _disposeCrossfadeStandbyUnlocked(bumpGen: true),
+    ]);
   }
 
   @override
   Future<void> stop() {
+    ++_playIntentGen;
+    _handler.clearPlayInterrupted();
     ++_playlistGen;
     ++_jumpGen;
     return _runPlaylistMutation(() async {
+      if (_disposed) return;
       await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+      if (_disposed) return;
       _handler._activeStartOffset = Duration.zero;
       _handler.resetIndexTracking();
       await _player.stop();
@@ -3054,6 +3401,10 @@ class MobileAudioPlayerService implements PlayerService {
     if (_lastSentLoopMode == loopMode) return;
     _lastSentLoopMode = loopMode;
     await _player.setLoopMode(loopMode);
+    final standby = _crossfadePlayer;
+    if (standby != null) {
+      await standby.setLoopMode(loopMode);
+    }
   }
 
   @override
@@ -3091,7 +3442,9 @@ class MobileAudioPlayerService implements PlayerService {
   Future<void> setGapless(bool enabled) async {
     if (_gaplessEnabled == enabled) return;
     await _runPlaylistMutation(() async {
-      if (_gaplessEnabled == enabled) return;
+      if (_disposed || _gaplessEnabled == enabled) return;
+      await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
+      if (_disposed || _gaplessEnabled == enabled) return;
       final prevIdx = currentIndex;
       _gaplessEnabled = enabled;
       _handler.singleItemMode = !enabled;
@@ -3197,7 +3550,7 @@ class MobileAudioPlayerService implements PlayerService {
     final gen = _visualizerGeneration;
     if (!playing) {
       _visualizerController.add(_zeroVisualizerBands);
-      if (!_isIos || (_nativeVisualizerStarted && !_visualizerPaused)) {
+      if (_nativeVisualizerStarted && !_visualizerPaused) {
         unawaited(
           _enqueueVisualizerOp(
             () => _pauseNativeVisualizerLocked(generation: gen),
@@ -3208,7 +3561,9 @@ class MobileAudioPlayerService implements PlayerService {
       final sid = _player.androidAudioSessionId;
       if (sid != null &&
           sid > 0 &&
-          (_activeVisualizerSessionId != sid || _visualizerPaused)) {
+          (_activeVisualizerSessionId != sid ||
+              !_nativeVisualizerStarted ||
+              _visualizerPaused)) {
         unawaited(
           _enqueueVisualizerOp(
             () => _invokeStartNativeVisualizerLocked(
@@ -3345,7 +3700,8 @@ class MobileAudioPlayerService implements PlayerService {
   }) async {
     if (generation != _visualizerGeneration ||
         _visualizerUnavailable ||
-        !_visualizerEnabled) {
+        !_visualizerEnabled ||
+        !_player.playing) {
       return;
     }
     final isAndroid = _isAndroid;
@@ -3643,6 +3999,13 @@ class MobileAudioPlayerService implements PlayerService {
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
+    ++_playlistGen;
+    ++_jumpGen;
+    ++_playIntentGen;
+    if (_isAndroid) {
+      _visualizerCtrlChannel.setMethodCallHandler(null);
+    }
     await _disposeCrossfadeStandbyUnlocked(bumpGen: true);
     _handler.onSingleItemCompleted = null;
     await _indexSub?.cancel();

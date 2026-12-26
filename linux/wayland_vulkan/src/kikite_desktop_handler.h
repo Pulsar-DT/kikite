@@ -15,7 +15,9 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -50,6 +52,13 @@ class KikiteDesktopHandler {
   KikiteDesktopHandler& operator=(const KikiteDesktopHandler&) = delete;
 
  private:
+  struct ChannelGuard {
+    std::mutex mutex;
+    bool alive{true};
+  };
+
+  void PostToPlatform(std::function<void()> fn);
+
   void HandleWindowMethodCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
@@ -80,9 +89,11 @@ class KikiteDesktopHandler {
   int32_t saved_mini_width_{1280};
   int32_t saved_mini_height_{800};
   bool minimize_to_tray_{false};
-  bool window_visible_{true};
+  std::atomic<bool> window_visible_{true};
 
+  std::shared_ptr<ChannelGuard> channel_guard_;
   int server_fd_{-1};
+  int wake_fd_{-1};
   std::string socket_path_;
   std::atomic<bool> stop_server_{false};
   std::thread server_thread_;

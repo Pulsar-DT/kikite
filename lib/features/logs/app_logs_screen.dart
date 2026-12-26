@@ -35,7 +35,10 @@ class _AppLogsScreenState extends ConsumerState<AppLogsScreen> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(() => ref.read(appLogsProvider.notifier).refresh());
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(appLogsProvider.notifier).refresh();
+    });
   }
 
   Future<void> _saveExportToFile(
