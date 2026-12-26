@@ -224,6 +224,7 @@ void main() {
       );
       final recorded = _RecordingUploadHttpClient((req, body) async {
         expect(body, isNotEmpty);
+        expect(req.headers['Authorization'], 'Bearer secret-key');
         return http.StreamedResponse(
           Stream<List<int>>.value(
             utf8.encode(
@@ -267,7 +268,7 @@ void main() {
       expect(progressEvents, [(4, 10), (10, 10)]);
       expect(recorded.uris.length, 1);
       final qp = recorded.uris.first.queryParameters;
-      expect(qp['apiKey'], 'secret-key');
+      expect(qp['apiKey'], isNull);
       expect(qp['sid'], 'lib-2');
       expect(qp['relativePath'], 'My Album/01 - Song.flac');
       expect(qp['batchId'], 'batch-abc');

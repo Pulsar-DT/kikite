@@ -1040,6 +1040,9 @@ class LocalLibraryClient extends SubsonicClient {
     bool? isPublic,
     List<String> songIdsToAdd = const [],
     List<int> songIndexesToRemove = const [],
+    List<String> allowedUsersToAdd = const [],
+    List<String> allowedUsersToRemove = const [],
+    String? role,
   }) async {
     final existing = await db.getLocalPlaylist(playlistId);
     if (existing == null) {

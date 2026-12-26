@@ -151,6 +151,27 @@ class SubsonicClient {
     return completer.future;
   }
 
+  bool get _useBearerApiKeyAuth =>
+      server.authMode == AuthMode.apiKey && server.credential.trim().isNotEmpty;
+
+  Map<String, String> _restAuthHeaders([Map<String, String>? extra]) {
+    if (!_useBearerApiKeyAuth) {
+      return extra ?? const {};
+    }
+    return <String, String>{
+      'Authorization': 'Bearer ${server.credential.trim()}',
+      ...?extra,
+    };
+  }
+
+  Map<String, String> _restAuthParams({Map<String, String> extra = const {}}) {
+    final params = buildAuthParams(server, extra: extra);
+    if (_useBearerApiKeyAuth) {
+      params.remove('apiKey');
+    }
+    return params;
+  }
+
   Future<Map<String, dynamic>> call(
     String endpoint, {
     Map<String, String> params = const {},
@@ -162,7 +183,8 @@ class SubsonicClient {
         ? endpoint
         : '$endpoint.view';
     final rawName = cleanEndpoint.substring(0, cleanEndpoint.length - 5);
-    final authParams = buildAuthParams(server, extra: params);
+    final authParams = _restAuthParams(extra: params);
+    final authHeaders = _restAuthHeaders();
 
     final usePost = preferFormPost &&
         server.supportsExtension('formPost') &&
@@ -176,6 +198,7 @@ class SubsonicClient {
         postUri,
         formBody,
         timeout,
+        headers: authHeaders.isEmpty ? null : authHeaders,
         logger: logger,
         logApiErrors: logApiErrors,
         l10n: _l10n,
@@ -200,6 +223,7 @@ class SubsonicClient {
       _http,
       uri,
       timeout,
+      headers: authHeaders.isEmpty ? null : authHeaders,
       logger: logger,
       logApiErrors: logApiErrors,
       l10n: _l10n,
@@ -556,11 +580,12 @@ class SubsonicClient {
     http.Client client,
     Uri uri,
     Duration timeout, {
+    Map<String, String>? headers,
     AppLogger? logger,
     bool logApiErrors = true,
     AppLocalizations? l10n,
   }) => _sendRequest(
-    () => client.get(uri).timeout(timeout),
+    () => client.get(uri, headers: headers).timeout(timeout),
     uri: uri,
     method: 'GET',
     logger: logger,
@@ -573,6 +598,7 @@ class SubsonicClient {
     Uri uri,
     String formBody,
     Duration timeout, {
+    Map<String, String>? headers,
     AppLogger? logger,
     bool logApiErrors = true,
     AppLocalizations? l10n,
@@ -580,7 +606,10 @@ class SubsonicClient {
     () => client
         .post(
           uri,
-          headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            ...?headers,
+          },
           body: formBody,
         )
         .timeout(timeout),
@@ -914,7 +943,7 @@ class SubsonicClient {
     return obj == null ? null : Playlist.fromJson(obj);
   }
 
-  /// Updates playlist metadata or adds/removes tracks (`updatePlaylist`).
+  /// Updates playlist metadata, tracks, or collaborator access (`updatePlaylist`).
   Future<void> updatePlaylist({
     required String playlistId,
     String? name,
@@ -922,7 +951,11 @@ class SubsonicClient {
     bool? isPublic,
     List<String> songIdsToAdd = const [],
     List<int> songIndexesToRemove = const [],
+    List<String> allowedUsersToAdd = const [],
+    List<String> allowedUsersToRemove = const [],
+    String? role,
   }) async {
+    final trimmedRole = role?.trim();
     await call(
       'updatePlaylist',
       params: {
@@ -930,12 +963,212 @@ class SubsonicClient {
         if (name != null) 'name': name.trim(),
         if (comment != null) 'comment': comment.trim(),
         if (isPublic != null) 'public': isPublic ? 'true' : 'false',
+        if (trimmedRole != null && trimmedRole.isNotEmpty) 'role': trimmedRole,
       },
       multiParams: {
         if (songIdsToAdd.isNotEmpty) 'songIdToAdd': songIdsToAdd,
         if (songIndexesToRemove.isNotEmpty)
           'songIndexToRemove': [for (final i in songIndexesToRemove) '$i'],
+        if (allowedUsersToAdd.isNotEmpty) 'allowedUserToAdd': allowedUsersToAdd,
+        if (allowedUsersToRemove.isNotEmpty)
+          'allowedUserToRemove': allowedUsersToRemove,
       },
+    );
+  }
+
+  /// Fetches collaborator access details (usernames and `'viewer'`/`'editor'`
+  /// roles) for [playlistId] (`GET /rest/onzokuPlaylistAccess`).
+  Future<PlaylistAccessInfo> getPlaylistAccess(String playlistId) async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzokuPlaylistAccess',
+      params: {'playlistId': playlistId.trim()},
+    );
+    return PlaylistAccessInfo.fromJson(data);
+  }
+
+  /// Updates per-user shared access and collaborator roles (`'viewer'` /
+  /// `'editor'`) for [playlistId] (`POST /rest/onzokuPlaylistAccess`).
+  Future<PlaylistAccessInfo> updatePlaylistAccess({
+    required String playlistId,
+    List<String>? allowedUsersToAdd,
+    List<String>? allowedUsersToRemove,
+    List<String>? allowedUsers,
+    String? role,
+    List<PlaylistCollaborator>? collaborators,
+  }) async {
+    final trimmedRole = role?.trim();
+    final body = <String, dynamic>{
+      'playlistId': playlistId.trim(),
+      if (trimmedRole != null && trimmedRole.isNotEmpty) 'role': trimmedRole,
+      if (allowedUsersToAdd != null && allowedUsersToAdd.isNotEmpty)
+        'allowedUserToAdd': allowedUsersToAdd,
+      if (allowedUsersToRemove != null && allowedUsersToRemove.isNotEmpty)
+        'allowedUserToRemove': allowedUsersToRemove,
+      'allowedUsers': ?allowedUsers,
+      if (collaborators != null)
+        'collaborators': [
+          for (final c in collaborators) c.toJson(),
+        ],
+    };
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzokuPlaylistAccess',
+      jsonBody: body,
+    );
+    return PlaylistAccessInfo.fromJson(data);
+  }
+
+  /// Applies atomic ID-based mutations to [playlistId] with optional optimistic
+  /// concurrency checking (`POST /rest/onzoku/playlists/patch`).
+  ///
+  /// Returns a [PlaylistPatchResult] with [PlaylistPatchResult.isConflict] set
+  /// to `true` (along with [PlaylistPatchResult.currentRevision] and
+  /// [PlaylistPatchResult.currentTrackIds]) on HTTP `409 Conflict`.
+  Future<PlaylistPatchResult> patchPlaylist({
+    required String playlistId,
+    String? expectedRevision,
+    required List<Map<String, dynamic>> ops,
+  }) async {
+    final baseUri = _parseBaseUri(server.effectiveBaseUrl, l10n: _l10n);
+    final uri = baseUri.replace(
+      path: '${baseUri.path}/rest/onzoku/playlists/patch',
+      queryParameters: _restAuthParams(),
+    );
+    final trimmedRev = expectedRevision?.trim();
+    final body = <String, dynamic>{
+      'playlistId': playlistId.trim(),
+      if (trimmedRev != null && trimmedRev.isNotEmpty)
+        'expectedRevision': trimmedRev,
+      'ops': ops,
+    };
+    final headers = _restAuthHeaders(
+      const {'Content-Type': 'application/json; charset=utf-8'},
+    );
+
+    final sw = Stopwatch()..start();
+    http.Response resp;
+    try {
+      resp = await _http
+          .post(uri, headers: headers, body: jsonEncode(body))
+          .timeout(timeout);
+    } on TimeoutException {
+      sw.stop();
+      logger?.warn(
+        '[api] POST ${AppLogger.redactUri(uri)} timed out after ${sw.elapsedMilliseconds}ms',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: _l10n.coreCErrRequestTimedOut,
+        isNetworkError: true,
+      );
+    } on SocketException catch (e) {
+      sw.stop();
+      logger?.warn(
+        '[api] POST ${AppLogger.redactUri(uri)} network error (${sw.elapsedMilliseconds}ms): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: _l10n.coreCErrServerUnreachable(e.message),
+        isNetworkError: true,
+      );
+    } on TlsException catch (e) {
+      sw.stop();
+      logger?.warn(
+        '[api] POST ${AppLogger.redactUri(uri)} TLS error (${sw.elapsedMilliseconds}ms): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: _l10n.coreCErrNetworkError(e.message),
+        isNetworkError: true,
+      );
+    } on http.ClientException catch (e) {
+      sw.stop();
+      logger?.warn(
+        '[api] POST ${AppLogger.redactUri(uri)} client error (${sw.elapsedMilliseconds}ms): ${e.message}',
+      );
+      throw SubsonicException(
+        code: 0,
+        message: _l10n.coreCErrNetworkError(e.message),
+        isNetworkError: true,
+      );
+    }
+    sw.stop();
+
+    if (resp.statusCode == 401 || resp.statusCode == 403) {
+      throw SubsonicException(
+        code: resp.statusCode == 401 ? 40 : 50,
+        message: _l10n.coreCErrHttpAuthFailed(resp.statusCode),
+      );
+    }
+
+    Map<String, dynamic> decoded = const {};
+    if (resp.bodyBytes.isNotEmpty) {
+      try {
+        final rawText = utf8.decode(resp.bodyBytes).trim();
+        if (rawText.isNotEmpty) {
+          final parsed = jsonDecode(rawText);
+          if (parsed is Map<String, dynamic>) {
+            decoded = parsed;
+          }
+        }
+      } on FormatException catch (e) {
+        if (resp.statusCode >= 400) {
+          throw SubsonicException(
+            code: resp.statusCode,
+            message: _l10n.coreCErrHttpFromServer(resp.statusCode),
+            isNetworkError: resp.statusCode >= 500,
+          );
+        }
+        throw SubsonicException(
+          code: 0,
+          message: _l10n.coreCErrInvalidServerResponse(e.message),
+        );
+      }
+    }
+
+    if (resp.statusCode == 409) {
+      final currentRev = decoded['currentRevision']?.toString() ?? '';
+      final currentIds =
+          (decoded['currentTrackIds'] as List<dynamic>? ?? const [])
+              .map((e) => e.toString())
+              .toList(growable: false);
+      return PlaylistPatchResult(
+        isConflict: true,
+        revision: currentRev,
+        trackCount: currentIds.length,
+        trackIds: currentIds,
+        currentRevision: currentRev,
+        currentTrackIds: currentIds,
+      );
+    }
+
+    if (resp.statusCode >= 400 || decoded['ok'] == false) {
+      final errMsg =
+          decoded['error']?.toString() ??
+          decoded['message']?.toString() ??
+          _l10n.coreCErrHttpFromServer(resp.statusCode);
+      throw SubsonicException(
+        code: resp.statusCode,
+        message: errMsg,
+        isNetworkError: resp.statusCode >= 500,
+      );
+    }
+
+    onApiSuccess?.call();
+    final rev = decoded['revision']?.toString() ?? '';
+    final ids = (decoded['trackIds'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .toList(growable: false);
+    final rawCount = decoded['trackCount'];
+    final count = rawCount is num ? rawCount.toInt() : ids.length;
+    return PlaylistPatchResult(
+      isConflict: false,
+      revision: rev,
+      trackCount: count,
+      trackIds: ids,
+      currentRevision: rev,
+      currentTrackIds: ids,
     );
   }
 
@@ -1476,6 +1709,79 @@ class SubsonicClient {
     return tracks;
   }
 
+  /// Generates a multi-seed centroid sonic mix with optional implicit feedback
+  /// modifiers (`POST /rest/onzoku/sonic/mix`).
+  Future<List<Track>> getSonicMix({
+    List<String>? seedTrackIds,
+    String? playlistId,
+    List<String>? excludeTrackIds,
+    int count = 25,
+    bool respectFeedback = true,
+  }) async {
+    final trimmedPlaylistId = playlistId?.trim();
+    final body = <String, dynamic>{
+      if (seedTrackIds != null && seedTrackIds.isNotEmpty)
+        'seedTrackIds': seedTrackIds,
+      if (trimmedPlaylistId != null && trimmedPlaylistId.isNotEmpty)
+        'playlistId': trimmedPlaylistId,
+      if (excludeTrackIds != null && excludeTrackIds.isNotEmpty)
+        'excludeTrackIds': excludeTrackIds,
+      'count': count,
+      'respectFeedback': respectFeedback,
+    };
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/sonic/mix',
+      jsonBody: body,
+    );
+    final songsBox = data['songs'];
+    final raw = songsBox is Map<String, dynamic>
+        ? (songsBox['song'] as List<dynamic>? ?? const [])
+        : (data['song'] as List<dynamic>? ?? const []);
+    return raw.whereType<Map<String, dynamic>>().map(Track.fromJson).toList();
+  }
+
+  /// Generates an acoustic radio station filtered by vibe [preset] and/or
+  /// explicit BPM / energy descriptor ranges (`GET /rest/onzoku/sonic/radio`).
+  Future<List<Track>> getAcousticRadio({
+    String? preset,
+    double? bpmMin,
+    double? bpmMax,
+    double? energyMin,
+    double? energyMax,
+    int count = 25,
+  }) async {
+    final trimmedPreset = preset?.trim();
+    final params = <String, String>{
+      if (trimmedPreset != null && trimmedPreset.isNotEmpty)
+        'preset': trimmedPreset,
+      if (bpmMin != null) 'bpmMin': bpmMin.toString(),
+      if (bpmMax != null) 'bpmMax': bpmMax.toString(),
+      if (energyMin != null) 'energyMin': energyMin.toString(),
+      if (energyMax != null) 'energyMax': energyMax.toString(),
+      'count': count.toString(),
+    };
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/sonic/radio',
+      params: params,
+    );
+    final box = data['sonicRadio'] as Map<String, dynamic>? ?? data;
+    final rawTracks = box['tracks'] as List<dynamic>? ?? const [];
+    final tracks = <Track>[];
+    for (final item in rawTracks) {
+      if (item is Map<String, dynamic>) {
+        final entry = item['entry'];
+        if (entry is Map<String, dynamic>) {
+          tracks.add(Track.fromJson(entry));
+        } else if (item['id'] != null) {
+          tracks.add(Track.fromJson(item));
+        }
+      }
+    }
+    return tracks;
+  }
+
   /// Standard OpenSubsonic similar tracks (`getSimilarSongs2`).
   Future<List<Track>> getSimilarSongs2(String id, {int count = 30}) async {
     final env = await call(
@@ -1660,8 +1966,7 @@ class SubsonicClient {
     }
 
     final baseUri = _parseBaseUri(server.effectiveBaseUrl, l10n: _l10n);
-    final params = buildAuthParams(
-      server,
+    final params = _restAuthParams(
       extra: {
         if (folderId != null && folderId.isNotEmpty) 'sid': folderId,
         if (relativePath != null && relativePath.isNotEmpty)
@@ -1690,6 +1995,7 @@ class SubsonicClient {
           });
 
     final req = http.MultipartRequest('POST', uri)
+      ..headers.addAll(_restAuthHeaders())
       ..files.add(
         http.MultipartFile(
           'file',
@@ -2611,12 +2917,15 @@ class SubsonicClient {
     final cleanEndpoint = endpoint.startsWith('/') ? endpoint.substring(1) : endpoint;
     final uri = baseUri.replace(
       path: '${baseUri.path}/rest/$cleanEndpoint',
-      queryParameters: buildAuthParams(server, extra: params),
+      queryParameters: _restAuthParams(extra: params),
     );
+    final authHeaders = _restAuthHeaders();
     final sw = Stopwatch()..start();
     http.Response resp;
     try {
-      resp = await _http.get(uri).timeout(timeout);
+      resp = await _http
+          .get(uri, headers: authHeaders.isEmpty ? null : authHeaders)
+          .timeout(timeout);
     } on TimeoutException {
       sw.stop();
       logger?.error(
@@ -2729,7 +3038,13 @@ class SubsonicClient {
     final pathPrefix = rawApiPath ? '' : '/rest';
     final uri = baseUri.replace(
       path: '${baseUri.path}$pathPrefix/$cleanEndpoint',
-      queryParameters: buildAuthParams(server, extra: params),
+      queryParameters: _restAuthParams(extra: params),
+    );
+    final baseHeaders = _restAuthHeaders();
+    final jsonHeaders = _restAuthHeaders(
+      jsonBody != null
+          ? const {'Content-Type': 'application/json; charset=utf-8'}
+          : null,
     );
     final sw = Stopwatch()..start();
     http.Response resp;
@@ -2739,9 +3054,7 @@ class SubsonicClient {
         resp = await _http
             .post(
               uri,
-              headers: jsonBody != null
-                  ? const {'Content-Type': 'application/json; charset=utf-8'}
-                  : null,
+              headers: jsonHeaders.isEmpty ? null : jsonHeaders,
               body: jsonBody != null ? jsonEncode(jsonBody) : null,
             )
             .timeout(timeout);
@@ -2749,16 +3062,18 @@ class SubsonicClient {
         resp = await _http
             .put(
               uri,
-              headers: jsonBody != null
-                  ? const {'Content-Type': 'application/json; charset=utf-8'}
-                  : null,
+              headers: jsonHeaders.isEmpty ? null : jsonHeaders,
               body: jsonBody != null ? jsonEncode(jsonBody) : null,
             )
             .timeout(timeout);
       } else if (upper == 'DELETE') {
-        resp = await _http.delete(uri).timeout(timeout);
+        resp = await _http
+            .delete(uri, headers: baseHeaders.isEmpty ? null : baseHeaders)
+            .timeout(timeout);
       } else {
-        resp = await _http.get(uri).timeout(timeout);
+        resp = await _http
+            .get(uri, headers: baseHeaders.isEmpty ? null : baseHeaders)
+            .timeout(timeout);
       }
     } on TimeoutException {
       sw.stop();
@@ -3077,6 +3392,30 @@ class SubsonicClient {
       'onzoku/smartPlaylist',
       params: {'id': id},
     );
+  }
+
+  /// Evaluates [smartPlaylistId] and materializes its matching tracks as a new
+  /// static playlist owned by the caller
+  /// (`POST /rest/onzoku/smartPlaylist/freeze`).
+  Future<Playlist> freezeSmartPlaylist(
+    String smartPlaylistId, {
+    String? name,
+    String? comment,
+    bool? isPublic,
+  }) async {
+    final trimmedName = name?.trim();
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/smartPlaylist/freeze',
+      jsonBody: <String, dynamic>{
+        'id': smartPlaylistId.trim(),
+        if (trimmedName != null && trimmedName.isNotEmpty) 'name': trimmedName,
+        'comment': ?comment,
+        'public': ?isPublic,
+      },
+    );
+    final box = data['playlist'] as Map<String, dynamic>? ?? data;
+    return Playlist.fromJson(box);
   }
 
   // ---------------------------------------------------------------------------
@@ -3873,6 +4212,224 @@ class SubsonicClient {
         if (trimmedName != null && trimmedName.isNotEmpty)
           'deviceName': trimmedName,
       },
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Onzoku ListenBrainz-Compatible Scrobble Targets (#O-20)
+  // ---------------------------------------------------------------------------
+
+  /// Lists all ListenBrainz-compatible scrobble targets configured for the
+  /// signed-in user (`GET /rest/onzoku/integrations/scrobbleTargets`).
+  Future<List<ScrobbleTarget>> getScrobbleTargets() async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/integrations/scrobbleTargets',
+    );
+    final raw = data['targets'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(ScrobbleTarget.fromJson)
+        .toList(growable: false);
+  }
+
+  /// Creates (`POST`) or updates (`PUT`) a ListenBrainz-compatible scrobble
+  /// target (`POST/PUT /rest/onzoku/integrations/scrobbleTargets[/{id}]`).
+  Future<ScrobbleTarget> upsertScrobbleTarget({
+    String? id,
+    String? name,
+    required String baseUrl,
+    String? token,
+    bool? enabled,
+    bool? scrobbleEnabled,
+    bool? nowPlayingEnabled,
+    bool? loveEnabled,
+    bool? verify,
+  }) async {
+    final trimmedId = id?.trim();
+    final isUpdate = trimmedId != null && trimmedId.isNotEmpty;
+    final endpoint = isUpdate
+        ? 'onzoku/integrations/scrobbleTargets/${Uri.encodeComponent(trimmedId)}'
+        : 'onzoku/integrations/scrobbleTargets';
+    final body = <String, dynamic>{
+      'baseUrl': baseUrl.trim(),
+      if (name != null) 'name': name.trim(),
+      if (token != null) 'token': token.trim(),
+      'enabled': ?enabled,
+      'scrobbleEnabled': ?scrobbleEnabled,
+      'nowPlayingEnabled': ?nowPlayingEnabled,
+      'loveEnabled': ?loveEnabled,
+      'verify': ?verify,
+    };
+    final data = await _callOnzokuJson(
+      isUpdate ? 'PUT' : 'POST',
+      endpoint,
+      jsonBody: body,
+    );
+    final box = data['target'] as Map<String, dynamic>? ?? data;
+    return ScrobbleTarget.fromJson(box);
+  }
+
+  /// Deletes a configured ListenBrainz-compatible scrobble target
+  /// (`DELETE /rest/onzoku/integrations/scrobbleTargets/{id}`).
+  Future<void> deleteScrobbleTarget(String id) async {
+    final encodedId = Uri.encodeComponent(id.trim());
+    await _callOnzokuJson(
+      'DELETE',
+      'onzoku/integrations/scrobbleTargets/$encodedId',
+    );
+  }
+
+  /// Tests connectivity and token validity for a ListenBrainz-compatible
+  /// scrobble target (`POST /rest/onzoku/integrations/scrobbleTargets/{id}/test`).
+  Future<ScrobbleTargetTestResult> testScrobbleTarget(String id) async {
+    final encodedId = Uri.encodeComponent(id.trim());
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/integrations/scrobbleTargets/$encodedId/test',
+    );
+    return ScrobbleTargetTestResult.fromJson(data);
+  }
+}
+
+/// A collaborator entry with per-playlist role (`'viewer'` or `'editor'`).
+class PlaylistCollaborator {
+  const PlaylistCollaborator({
+    this.userId = '',
+    required this.username,
+    this.role = 'viewer',
+  });
+
+  final String userId;
+  final String username;
+  final String role;
+
+  factory PlaylistCollaborator.fromJson(Map<String, dynamic> json) =>
+      PlaylistCollaborator(
+        userId: json['userId']?.toString() ?? '',
+        username: json['username']?.toString() ?? '',
+        role: json['role']?.toString() ?? 'viewer',
+      );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    if (userId.isNotEmpty) 'userId': userId,
+    'username': username,
+    'role': role,
+  };
+}
+
+/// Collaborator access summary returned by `/rest/onzokuPlaylistAccess`.
+class PlaylistAccessInfo {
+  const PlaylistAccessInfo({
+    required this.playlistId,
+    required this.allowedUsers,
+    required this.collaborators,
+    required this.role,
+  });
+
+  final String playlistId;
+  final List<String> allowedUsers;
+  final List<PlaylistCollaborator> collaborators;
+  final String role;
+
+  factory PlaylistAccessInfo.fromJson(Map<String, dynamic> json) {
+    final rawAllowed = json['allowedUser'] as List<dynamic>? ?? const [];
+    final rawCollabs = json['collaborators'] as List<dynamic>? ?? const [];
+    return PlaylistAccessInfo(
+      playlistId: json['playlistId']?.toString() ?? '',
+      allowedUsers: rawAllowed.map((e) => e.toString()).toList(growable: false),
+      collaborators: rawCollabs
+          .whereType<Map<String, dynamic>>()
+          .map(PlaylistCollaborator.fromJson)
+          .toList(growable: false),
+      role: json['role']?.toString() ?? '',
+    );
+  }
+}
+
+/// Result of `POST /rest/onzoku/playlists/patch`, capturing both successful
+/// revisions and HTTP `409 Conflict` server state.
+class PlaylistPatchResult {
+  const PlaylistPatchResult({
+    required this.isConflict,
+    required this.revision,
+    required this.trackCount,
+    required this.trackIds,
+    this.currentRevision,
+    this.currentTrackIds = const [],
+  });
+
+  final bool isConflict;
+  final String revision;
+  final int trackCount;
+  final List<String> trackIds;
+  final String? currentRevision;
+  final List<String> currentTrackIds;
+}
+
+/// A ListenBrainz-compatible scrobble target configured on Onzoku.
+class ScrobbleTarget {
+  const ScrobbleTarget({
+    required this.id,
+    required this.name,
+    required this.baseUrl,
+    this.username = '',
+    this.hasToken = false,
+    this.enabled = true,
+    this.scrobbleEnabled = true,
+    this.nowPlayingEnabled = true,
+    this.loveEnabled = true,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String name;
+  final String baseUrl;
+  final String username;
+  final bool hasToken;
+  final bool enabled;
+  final bool scrobbleEnabled;
+  final bool nowPlayingEnabled;
+  final bool loveEnabled;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  factory ScrobbleTarget.fromJson(Map<String, dynamic> json) => ScrobbleTarget(
+    id: json['id']?.toString() ?? '',
+    name: json['name']?.toString() ?? '',
+    baseUrl: json['baseUrl']?.toString() ?? '',
+    username: json['username']?.toString() ?? '',
+    hasToken: json['hasToken'] == true,
+    enabled: json['enabled'] != false,
+    scrobbleEnabled: json['scrobbleEnabled'] != false,
+    nowPlayingEnabled: json['nowPlayingEnabled'] != false,
+    loveEnabled: json['loveEnabled'] != false,
+    createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? ''),
+    updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
+  );
+}
+
+/// Result of testing a ListenBrainz-compatible scrobble target.
+class ScrobbleTargetTestResult {
+  const ScrobbleTargetTestResult({
+    required this.ok,
+    this.username = '',
+    this.latencyMs = 0,
+  });
+
+  final bool ok;
+  final String username;
+  final int latencyMs;
+
+  factory ScrobbleTargetTestResult.fromJson(Map<String, dynamic> json) {
+    final rawLatency = json['latencyMs'];
+    return ScrobbleTargetTestResult(
+      ok: json['ok'] == true,
+      username: json['username']?.toString() ?? '',
+      latencyMs: rawLatency is num
+          ? rawLatency.toInt()
+          : int.tryParse(rawLatency?.toString() ?? '') ?? 0,
     );
   }
 }
