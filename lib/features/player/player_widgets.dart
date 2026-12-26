@@ -612,12 +612,15 @@ class MiniPlayerBar extends ConsumerWidget {
                                           fontWeight: FontWeight.w600,
                                           color: c.text,
                                         ),
+                                        trailing: track != null && track.isExplicit
+                                            ? const ExplicitBadge(compact: true)
+                                            : null,
+                                        trailingWidth: track != null && track.isExplicit
+                                            ? ExplicitBadge.boxSizeFor(compact: true)
+                                            : 0.0,
+                                        trailingSpacing: 6.0,
                                       ),
                                     ),
-                                    if (track != null && track.isExplicit) ...[
-                                      const SizedBox(width: 6),
-                                      const ExplicitBadge(compact: true),
-                                    ],
                                     if (track != null) ...[
                                       const SizedBox(width: 8),
                                       const QualityChip(dense: true),
@@ -2215,12 +2218,15 @@ class MiniPlayerCard extends ConsumerWidget {
                         fontWeight: FontWeight.w600,
                         color: c.text,
                       ),
+                      trailing: rowTrack != null && rowTrack.isExplicit
+                          ? const ExplicitBadge(compact: true)
+                          : null,
+                      trailingWidth: rowTrack != null && rowTrack.isExplicit
+                          ? ExplicitBadge.boxSizeFor(compact: true)
+                          : 0.0,
+                      trailingSpacing: 5.0,
                     ),
                   ),
-                  if (rowTrack != null && rowTrack.isExplicit) ...[
-                    const SizedBox(width: 5),
-                    const ExplicitBadge(compact: true),
-                  ],
                   if (rowTrack != null) ...[
                     const SizedBox(width: 6),
                     const QualityChip(dense: true),

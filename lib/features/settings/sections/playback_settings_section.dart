@@ -287,6 +287,68 @@ class PlaybackSettingsSection extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
+                children: [
+                  Icon(LucideIcons.search, size: 17, color: c.dim),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Search song tap behavior',
+                          style: TextStyle(
+                            color: c.text,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Choose what gets queued when tapping a song in search results',
+                          style: TextStyle(color: c.dim, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SegmentedButton<SearchSongTapBehavior>(
+                key: const Key('settings-search-song-tap-behavior'),
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(
+                    value: SearchSongTapBehavior.singleTrack,
+                    label: Text('Only this song'),
+                  ),
+                  ButtonSegment(
+                    value: SearchSongTapBehavior.songMix,
+                    label: Text('Song mix'),
+                  ),
+                  ButtonSegment(
+                    value: SearchSongTapBehavior.searchResults,
+                    label: Text('All results'),
+                  ),
+                ],
+                selected: {settings.searchSongTapBehavior},
+                onSelectionChanged: (sel) {
+                  if (sel.isEmpty) return;
+                  unawaited(
+                    ref
+                        .read(settingsProvider.notifier)
+                        .setSearchSongTapBehavior(sel.first),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(

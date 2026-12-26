@@ -4513,7 +4513,11 @@ class _WorkspaceModuleBody extends StatelessWidget {
       case WorkspaceModuleType.rating:
         return WorkspaceRatingModule(tileColors: tileColors);
       case WorkspaceModuleType.quickChips:
-        return WorkspaceQuickChipsModule(tileColors: tileColors);
+        return WorkspaceQuickChipsModule(
+          tile: tile,
+          tileColors: tileColors,
+          onSwitchLayout: onSwitchLayout,
+        );
       case WorkspaceModuleType.albumTracklist:
         return WorkspaceAlbumTracklistModule(
           tile: tile,

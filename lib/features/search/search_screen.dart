@@ -1117,12 +1117,83 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                   const SizedBox(height: AppTokens.spaceLg),
                                 ],
                                 if (showSongs)
-                                  SectionHeader(
-                                    title: l10n.searchTracks,
-                                    trailing: BulkSelectToggleButton(
-                                      controller: _selection,
-                                      compact: true,
-                                    ),
+                                  Builder(
+                                    builder: (context) {
+                                      final tapBehavior = ref.watch(
+                                        settingsProvider.select(
+                                          (s) => s.searchSongTapBehavior,
+                                        ),
+                                      );
+                                      final isMix =
+                                          tapBehavior ==
+                                          SearchSongTapBehavior.songMix;
+                                      return SectionHeader(
+                                        title: l10n.searchTracks,
+                                        trailing: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Tooltip(
+                                              message: isMix
+                                                  ? 'Tap starts song mix (tap to switch to single song)'
+                                                  : 'Tap queues only this song (tap to switch to song mix)',
+                                              child: ActionChip(
+                                                key: const Key(
+                                                  'search-song-tap-mode-chip',
+                                                ),
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                avatar: Icon(
+                                                  isMix
+                                                      ? LucideIcons.radio
+                                                      : LucideIcons.music,
+                                                  size: 13,
+                                                  color: isMix
+                                                      ? c.accent
+                                                      : c.dim,
+                                                ),
+                                                label: Text(
+                                                  isMix
+                                                      ? 'Song mix'
+                                                      : (tapBehavior ==
+                                                              SearchSongTapBehavior
+                                                                  .searchResults
+                                                          ? 'All results'
+                                                          : 'Single song'),
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    color: isMix
+                                                        ? c.accent
+                                                        : c.text,
+                                                  ),
+                                                ),
+                                                onPressed: () {
+                                                  final next = isMix
+                                                      ? SearchSongTapBehavior
+                                                          .singleTrack
+                                                      : SearchSongTapBehavior
+                                                          .songMix;
+                                                  unawaited(
+                                                    ref
+                                                        .read(
+                                                          settingsProvider
+                                                              .notifier,
+                                                        )
+                                                        .setSearchSongTapBehavior(
+                                                          next,
+                                                        ),
+                                                  );
+                                                },
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            BulkSelectToggleButton(
+                                              controller: _selection,
+                                              compact: true,
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
                                   ),
                               ],
                             ),
@@ -1140,14 +1211,44 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             ),
                             sliver: SliverList.builder(
                               itemCount: songs.length,
-                              itemBuilder: (context, i) => SelectableTrackRow(
-                                controller: _selection,
-                                track: songs[i],
-                                trackList: songs,
-                                listIndex: i,
-                                showCover: true,
-                                includeAlbumAction: true,
-                              ),
+                              itemBuilder: (context, i) {
+                                final song = songs[i];
+                                final tapBehavior = ref.watch(
+                                  settingsProvider.select(
+                                    (s) => s.searchSongTapBehavior,
+                                  ),
+                                );
+                                return SelectableTrackRow(
+                                  controller: _selection,
+                                  track: song,
+                                  trackList: songs,
+                                  listIndex: i,
+                                  showCover: true,
+                                  includeAlbumAction: true,
+                                  onPlayTap: () {
+                                    final ctrl = ref.read(
+                                      playbackControllerProvider,
+                                    );
+                                    switch (tapBehavior) {
+                                      case SearchSongTapBehavior.singleTrack:
+                                        unawaited(
+                                          ctrl.playTracks([song], startIndex: 0),
+                                        );
+                                      case SearchSongTapBehavior.songMix:
+                                        unawaited(
+                                          ctrl.startRadio(
+                                            song,
+                                            fallbackPool: songs,
+                                          ),
+                                        );
+                                      case SearchSongTapBehavior.searchResults:
+                                        unawaited(
+                                          ctrl.playTracks(songs, startIndex: i),
+                                        );
+                                    }
+                                  },
+                                );
+                              },
                             ),
                           ),
                         if (showSongs &&

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:kikite/l10n/l10n.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,8 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/theme/haptics.dart';
 import '../../../core/theme/tokens.dart';
-import '../../../core/theme/widgets.dart';
-import '../../player/player_widgets.dart';
 import '../workspace_layout.dart';
 import 'workspace_tile_colors.dart';
 
@@ -664,15 +661,26 @@ class WorkspaceActionButtonModule extends ConsumerWidget {
 class WorkspaceQuickChipsModule extends ConsumerWidget {
   const WorkspaceQuickChipsModule({
     super.key,
+    required this.tile,
     required this.tileColors,
+    this.onSwitchLayout,
   });
 
+  final WorkspaceTile tile;
   final WorkspaceTileColors tileColors;
+  final void Function(String targetLayoutId, {int backSteps})? onSwitchLayout;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final pb = ref.watch(playbackProvider);
+    final eqEnabled = ref.watch(
+      settingsProvider.select((s) => s.equalizerConfig.enabled),
+    );
+    final castSupported = ref.watch(castProvider.select((s) => s.isSupported));
+    final sessionsSupported = ref.watch(
+      sharedSessionProvider.select((s) => s.supported),
+    );
     final track = pb.currentTrack;
     final activeSrv = ref.watch(activeServerProvider);
     final publicShare = ref.watch(publicShareSessionProvider);
@@ -686,105 +694,71 @@ class WorkspaceQuickChipsModule extends ConsumerWidget {
         hasAccount && track.navigableArtists.any((a) => a.id.isNotEmpty);
 
     final chips =
-        <({IconData icon, String label, bool active, VoidCallback? onTap})>[
-          (
-            icon: isStarred
-                ? Icons.favorite_rounded
-                : Icons.favorite_border_rounded,
-            label: isStarred ? l10n.wsQuickChipLiked : l10n.wsActionShortLike,
-            active: isStarred,
-            onTap: track == null
-                ? null
-                : () => unawaited(
-                    toggleWorkspaceTrackFavorite(context, ref, track),
-                  ),
-          ),
-          (
-            icon: LucideIcons.listPlus,
-            label: l10n.wsActionAddToPlaylist,
-            active: false,
-            onTap: track == null
-                ? null
-                : () => unawaited(
-                    executeWorkspaceAction(
-                      context: context,
-                      ref: ref,
-                      actionId: 'addToPlaylist',
-                    ),
-                  ),
-          ),
-          if (hasAccount && track.albumId.isNotEmpty)
-            (
-              icon: LucideIcons.disc3,
-              label: l10n.librarySortAlbum,
-              active: false,
-              onTap: () {
-                AppHaptics.selection();
-                ref.read(playerSurfaceProvider.notifier).collapseToMini();
-                unawaited(
-                  context.push('/album/${Uri.encodeComponent(track.albumId)}'),
-                );
-              },
-            ),
-          if (hasNavigableArtist)
-            (
-              icon: LucideIcons.user,
-              label: l10n.librarySortArtist,
-              active: false,
-              onTap: () {
-                AppHaptics.selection();
-                unawaited(
-                  navigateToArtistOrPick(
-                    context,
-                    track.navigableArtists,
-                    onBeforeNavigate: () => ref
-                        .read(playerSurfaceProvider.notifier)
-                        .collapseToMini(),
-                  ),
-                );
-              },
-            ),
-          (
-            icon: LucideIcons.share2,
-            label: l10n.commonShare,
-            active: false,
-            onTap: track == null
-                ? null
-                : () => unawaited(
-                    executeWorkspaceAction(
-                      context: context,
-                      ref: ref,
-                      actionId: 'share',
-                    ),
-                  ),
-          ),
-          (
-            icon: LucideIcons.timer,
-            label: l10n.wsActionSleepTimer,
-            active: false,
-            onTap: () => unawaited(
-              executeWorkspaceAction(
-                context: context,
-                ref: ref,
-                actionId: 'sleepTimer',
+        <({IconData icon, String label, bool active, VoidCallback? onTap})>[];
+
+    for (final actionId in tile.quickChipIds) {
+      if (actionId == 'cast' && !castSupported) continue;
+      if (actionId == 'devices' && !sessionsSupported) continue;
+      if (actionId == 'goToAlbum' && (!hasAccount || track.albumId.isEmpty)) {
+        continue;
+      }
+      if (actionId == 'goToArtist' && !hasNavigableArtist) continue;
+
+      final icon = workspaceActionDefaultIcon(
+        actionId,
+        pb,
+        isStarred: isStarred,
+      );
+      final label = switch (actionId) {
+        'favorite' => isStarred ? l10n.wsQuickChipLiked : l10n.wsActionShortLike,
+        'addToPlaylist' => l10n.wsActionAddToPlaylist,
+        'startRadio' => l10n.actionStartRadio,
+        'goToAlbum' => l10n.librarySortAlbum,
+        'goToArtist' => l10n.librarySortArtist,
+        'share' => l10n.commonShare,
+        'sleepTimer' => l10n.wsActionSleepTimer,
+        'speed' =>
+          speedActive ? '${pb.playbackSpeed.toStringAsFixed(2)}×' : l10n.wsSpeed,
+        'equalizer' => l10n.playerEqualizer,
+        'quality' => l10n.wsActionQuality,
+        'devices' => l10n.wsActionShortDevices,
+        'cast' => l10n.playerCast,
+        'queue' => l10n.commonQueue,
+        'lyrics' => l10n.playerLyrics,
+        'more' => l10n.wsActionShortMore,
+        _ => workspaceActionShortLabel(actionId, pb, l10n: l10n),
+      };
+      final active = workspaceActionIsActive(
+        actionId,
+        pb,
+        isStarred: isStarred,
+        eqEnabled: eqEnabled,
+      );
+      final requiresTrack =
+          actionId == 'favorite' ||
+          actionId == 'startRadio' ||
+          actionId == 'addToPlaylist' ||
+          actionId == 'goToAlbum' ||
+          actionId == 'goToArtist' ||
+          actionId == 'share' ||
+          actionId == 'more';
+
+      chips.add((
+        icon: icon,
+        label: label,
+        active: active,
+        onTap: (requiresTrack && track == null)
+            ? null
+            : () => unawaited(
+                executeWorkspaceAction(
+                  context: context,
+                  ref: ref,
+                  actionId: actionId,
+                  onSwitchLayout: onSwitchLayout,
+                ),
               ),
-            ),
-          ),
-          (
-            icon: LucideIcons.gauge,
-            label: speedActive
-                ? '${pb.playbackSpeed.toStringAsFixed(2)}×'
-                : l10n.wsSpeed,
-            active: speedActive,
-            onTap: () => unawaited(
-              executeWorkspaceAction(
-                context: context,
-                ref: ref,
-                actionId: 'speed',
-              ),
-            ),
-          ),
-        ];
+      ));
+    }
 
     return Center(
       child: SingleChildScrollView(

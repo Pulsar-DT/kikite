@@ -345,6 +345,23 @@ final appLoggerProvider = Provider<AppLogger>((ref) {
   return logger;
 });
 
+enum SearchSongTapBehavior {
+  singleTrack('single'),
+  songMix('mix'),
+  searchResults('results');
+
+  const SearchSongTapBehavior(this.id);
+
+  final String id;
+
+  static SearchSongTapBehavior fromId(String? raw) {
+    for (final v in values) {
+      if (v.id == raw) return v;
+    }
+    return SearchSongTapBehavior.singleTrack;
+  }
+}
+
 @immutable
 class SettingsState {
   const SettingsState({
@@ -363,6 +380,7 @@ class SettingsState {
     this.replayGainMode = ReplayGainMode.auto,
     this.replayGainPreAmpDb = 0.0,
     this.gaplessEnabled = true,
+    this.searchSongTapBehavior = SearchSongTapBehavior.singleTrack,
     this.audioDeviceId = 'auto',
     this.equalizerConfig = const EqualizerConfig.flat(),
     this.customEqualizerPresets = const <EqualizerPreset>[],
@@ -460,6 +478,7 @@ class SettingsState {
   final ReplayGainMode replayGainMode;
   final double replayGainPreAmpDb;
   final bool gaplessEnabled;
+  final SearchSongTapBehavior searchSongTapBehavior;
   final String audioDeviceId;
   final EqualizerConfig equalizerConfig;
   final List<EqualizerPreset> customEqualizerPresets;
@@ -589,6 +608,7 @@ class SettingsState {
     ReplayGainMode? replayGainMode,
     double? replayGainPreAmpDb,
     bool? gaplessEnabled,
+    SearchSongTapBehavior? searchSongTapBehavior,
     String? audioDeviceId,
     EqualizerConfig? equalizerConfig,
     List<EqualizerPreset>? customEqualizerPresets,
@@ -691,6 +711,8 @@ class SettingsState {
     replayGainMode: replayGainMode ?? this.replayGainMode,
     replayGainPreAmpDb: replayGainPreAmpDb ?? this.replayGainPreAmpDb,
     gaplessEnabled: gaplessEnabled ?? this.gaplessEnabled,
+    searchSongTapBehavior:
+        searchSongTapBehavior ?? this.searchSongTapBehavior,
     audioDeviceId: audioDeviceId ?? this.audioDeviceId,
     equalizerConfig: equalizerConfig ?? this.equalizerConfig,
     customEqualizerPresets:
@@ -881,6 +903,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static const _kReplayGain = 'playback.replayGain';
   static const _kReplayGainPreAmp = 'playback.replayGainPreAmpDb';
   static const _kGapless = 'playback.gapless';
+  static const _kSearchSongTapBehavior = 'playback.search_song_tap';
   static const _kAudioDeviceId = 'playback.audioDeviceId';
   static const _kEqualizerConfig = 'playback.equalizerConfig';
   static const _kCustomEqualizerPresets = 'playback.customEqualizerPresets';
@@ -970,6 +993,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     _kReplayGain,
     _kReplayGainPreAmp,
     _kGapless,
+    _kSearchSongTapBehavior,
     _kEqualizerConfig,
     _kCrossfadeSeconds,
     _kAutoExtend,
@@ -1313,6 +1337,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
                 .toDouble()
           : 0.0,
       gaplessEnabled: userMap[_kGapless] != 'false',
+      searchSongTapBehavior: SearchSongTapBehavior.fromId(
+        userMap[_kSearchSongTapBehavior],
+      ),
       equalizerConfig: parsedEq,
       customEqualizerPresets: parsedCustomPresets,
       skipSilence: userMap[_kSkipSilence] == 'true',
@@ -1504,6 +1531,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     );
     _onVolumeLoaded?.call(state.volume);
     _onPlaybackSettingsLoaded?.call(state);
+    _syncMobilePlayerLocale(state.appLocale);
     _onDownloadSettingsLoaded?.call(state);
     ref.read(coverDiskCacheProvider).setMaxBytes(state.coverCacheMaxBytes);
     ref.read(audioStreamCacheProvider).setMaxBytes(state.audioCacheMaxBytes);
@@ -1636,6 +1664,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       _kReplayGain: s.replayGainMode.id,
       _kReplayGainPreAmp: s.replayGainPreAmpDb.toStringAsFixed(1),
       _kGapless: s.gaplessEnabled ? 'true' : 'false',
+      _kSearchSongTapBehavior: s.searchSongTapBehavior.id,
       _kEqualizerConfig: jsonEncode(s.equalizerConfig.toJson()),
       _kCustomEqualizerPresets: encodeCustomEqualizerPresets(
         s.customEqualizerPresets,
@@ -1739,6 +1768,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
             );
           }
           _onPlaybackSettingsLoaded?.call(state);
+          _syncMobilePlayerLocale(state.appLocale);
         }
         if (syncedWorkspaceJson != null) {
           _onWorkspaceLayoutSynced?.call(syncedWorkspaceJson);
@@ -1907,14 +1937,24 @@ class SettingsNotifier extends Notifier<SettingsState> {
     }
   }
 
+  void _syncMobilePlayerLocale(String? locale) {
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      MobileAudioPlayerService.setSharedLocaleCode(
+        _effectiveAppLocaleCode(locale),
+      );
+    }
+  }
+
   Future<void> setAppLocale(String? localeCode) async {
     final normalized = localeCode?.trim();
     if (normalized == null || normalized.isEmpty) {
       state = state.copyWith(clearAppLocale: true);
+      _syncMobilePlayerLocale(null);
       await _persistBootAppearance(state);
       await _persistUserSetting(_kLocale, '');
     } else {
       state = state.copyWith(appLocale: normalized);
+      _syncMobilePlayerLocale(normalized);
       await _persistBootAppearance(state);
       await _persistUserSetting(_kLocale, normalized);
     }
@@ -2021,6 +2061,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
     await _persistUserSetting(_kGapless, enabled ? 'true' : 'false');
     if (!ref.mounted) return;
     await ref.read(playbackControllerProvider).applyPlaybackPreferences();
+  }
+
+  Future<void> setSearchSongTapBehavior(SearchSongTapBehavior behavior) async {
+    state = state.copyWith(searchSongTapBehavior: behavior);
+    await _persistUserSetting(_kSearchSongTapBehavior, behavior.id);
   }
 
   Future<void> setAudioDeviceId(String deviceId) async {
@@ -4590,13 +4635,6 @@ final playerServiceProvider = Provider<PlayerService>((ref) {
       : MediaKitPlayerService(
           getActiveServer: () => ref.read(activeServerProvider),
         );
-  if (isMobile) {
-    ref.listen<String?>(settingsProvider.select((s) => s.appLocale), (_, next) {
-      MobileAudioPlayerService.setSharedLocaleCode(
-        _effectiveAppLocaleCode(next),
-      );
-    });
-  }
   ref.onDispose(() {
     unawaited(service.dispose());
   });

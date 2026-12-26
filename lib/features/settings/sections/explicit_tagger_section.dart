@@ -231,6 +231,23 @@ class _ExplicitTaggerSectionState extends ConsumerState<ExplicitTaggerSection> {
     }
   }
 
+  Future<void> _openTracksSheet({required String initialStatus}) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ExplicitTracksSheet(
+        initialStatus: initialStatus,
+        libraryId: _selectedLibraryId,
+        writeTags: _writeTags,
+        onStatusUpdated: (updated) {
+          if (!mounted) return;
+          setState(() => _status = updated);
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -377,27 +394,44 @@ class _ExplicitTaggerSectionState extends ConsumerState<ExplicitTaggerSection> {
                   runSpacing: 6,
                   children: [
                     _ExplicitStatChip(
+                      key: const Key('settings-explicit-stat-explicit'),
                       label: l10n.setATagExplicitStatExplicit(
                         st.explicitTracks,
                       ),
                       color: c.accent,
+                      onTap: () => unawaited(
+                        _openTracksSheet(initialStatus: 'explicit'),
+                      ),
                     ),
                     _ExplicitStatChip(
+                      key: const Key('settings-explicit-stat-clean'),
                       label: l10n.setATagExplicitStatClean(st.cleanTracks),
                       color: c.ok,
+                      onTap: () => unawaited(
+                        _openTracksSheet(initialStatus: 'clean'),
+                      ),
                     ),
                     _ExplicitStatChip(
+                      key: const Key('settings-explicit-stat-untagged'),
                       label: l10n.setATagExplicitStatUntagged(
                         st.untaggedTracks,
                       ),
                       color: c.dim,
+                      showChevron: true,
+                      onTap: () => unawaited(
+                        _openTracksSheet(initialStatus: 'untagged'),
+                      ),
                     ),
                   ],
                 ),
               ],
               if (showProgress) ...[
                 const SizedBox(height: 12),
-                Row(
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       running
@@ -416,7 +450,6 @@ class _ExplicitTaggerSectionState extends ConsumerState<ExplicitTaggerSection> {
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                    const Spacer(),
                     Text(
                       l10n.setATagExplicitRunSummary(
                         st.taggedExplicit,
@@ -518,29 +551,412 @@ class _ExplicitTaggerSectionState extends ConsumerState<ExplicitTaggerSection> {
 
 class _ExplicitStatChip extends StatelessWidget {
   const _ExplicitStatChip({
+    super.key,
     required this.label,
     required this.color,
+    this.onTap,
+    this.showChevron = false,
   });
 
   final String label;
   final Color color;
+  final VoidCallback? onTap;
+  final bool showChevron;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final child = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(AppTokens.radiusSm),
         border: Border.all(color: color.withValues(alpha: 0.30)),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          fontFeatures: const [FontFeature.tabularFigures()],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          if (showChevron) ...[
+            const SizedBox(width: 4),
+            Icon(LucideIcons.chevronRight, size: 13, color: color),
+          ],
+        ],
+      ),
+    );
+    if (onTap == null) return child;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: child,
+      ),
+    );
+  }
+}
+
+class _ExplicitTracksSheet extends ConsumerStatefulWidget {
+  const _ExplicitTracksSheet({
+    required this.initialStatus,
+    required this.libraryId,
+    required this.writeTags,
+    required this.onStatusUpdated,
+  });
+
+  final String initialStatus;
+  final int? libraryId;
+  final bool writeTags;
+  final ValueChanged<OnzokuExplicitTaggerStatus> onStatusUpdated;
+
+  @override
+  ConsumerState<_ExplicitTracksSheet> createState() =>
+      _ExplicitTracksSheetState();
+}
+
+class _ExplicitTracksSheetState extends ConsumerState<_ExplicitTracksSheet> {
+  static const int _pageSize = 80;
+
+  late String _status = widget.initialStatus;
+  final TextEditingController _searchCtrl = TextEditingController();
+  Timer? _debounce;
+  List<OnzokuExplicitTrackItem> _tracks = const [];
+  int _total = 0;
+  bool _loading = true;
+  bool _loadingMore = false;
+  String? _error;
+  final Set<String> _updatingIds = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_load(reset: true));
+    });
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load({required bool reset}) async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null) return;
+    final offset = reset ? 0 : _tracks.length;
+    setState(() {
+      if (reset) {
+        _loading = true;
+        _error = null;
+      } else {
+        _loadingMore = true;
+      }
+    });
+    try {
+      final page = await client.listExplicitTaggerTracks(
+        status: _status,
+        libraryId: widget.libraryId,
+        query: _searchCtrl.text.trim(),
+        limit: _pageSize,
+        offset: offset,
+      );
+      if (!mounted) return;
+      setState(() {
+        _tracks = reset ? page.tracks : [..._tracks, ...page.tracks];
+        _total = page.total;
+        _loading = false;
+        _loadingMore = false;
+        _error = null;
+      });
+    } on SubsonicException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        _error = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  Future<void> _setStatus(OnzokuExplicitTrackItem item, String next) async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null || _updatingIds.contains(item.id)) return;
+    setState(() => _updatingIds.add(item.id));
+    try {
+      final updated = await client.setTrackExplicitStatus(
+        trackId: item.id,
+        explicitStatus: next,
+        writeTags: widget.writeTags,
+        libraryId: widget.libraryId,
+      );
+      if (!mounted) return;
+      widget.onStatusUpdated(updated);
+      invalidateTagCaches(ref);
+      setState(() {
+        _updatingIds.remove(item.id);
+        final matchesFilter =
+            (_status == 'untagged' && next.isEmpty) || _status == next;
+        if (!matchesFilter) {
+          _tracks = _tracks.where((t) => t.id != item.id).toList();
+          if (_total > 0) _total--;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _updatingIds.remove(item.id));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final hasMore = _tracks.length < _total;
+
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.78,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      switch (_status) {
+                        'explicit' => 'Explicit tracks ($_total)',
+                        'clean' => 'Clean tracks ($_total)',
+                        _ => 'Untagged tracks ($_total)',
+                      },
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(LucideIcons.x, size: 18),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final opt in const [
+                    ('untagged', 'Untagged'),
+                    ('explicit', 'Explicit'),
+                    ('clean', 'Clean'),
+                  ])
+                    ChoiceChip(
+                      label: Text(opt.$2, style: const TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      selected: _status == opt.$1,
+                      onSelected: (sel) {
+                        if (!sel || _status == opt.$1) return;
+                        setState(() => _status = opt.$1);
+                        unawaited(_load(reset: true));
+                      },
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+              child: TextField(
+                controller: _searchCtrl,
+                decoration: InputDecoration(
+                  isDense: true,
+                  prefixIcon: Icon(LucideIcons.search, size: 15, color: c.dim),
+                  hintText: 'Filter by title, artist, or album…',
+                  suffixIcon: _searchCtrl.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(LucideIcons.x, size: 14),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            unawaited(_load(reset: true));
+                          },
+                        )
+                      : null,
+                ),
+                onChanged: (_) {
+                  _debounce?.cancel();
+                  _debounce = Timer(const Duration(milliseconds: 250), () {
+                    if (mounted) unawaited(_load(reset: true));
+                  });
+                },
+              ),
+            ),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(_error!, style: TextStyle(color: c.err)),
+                      ),
+                    )
+                  : _tracks.isEmpty
+                  ? Center(
+                      child: Text(
+                        'No tracks found',
+                        style: TextStyle(color: c.dim, fontSize: 13),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      itemCount: _tracks.length + (hasMore ? 1 : 0),
+                      separatorBuilder: (_, _) =>
+                          Divider(height: 1, color: c.line),
+                      itemBuilder: (context, idx) {
+                        if (idx >= _tracks.length) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Center(
+                              child: _loadingMore
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : OutlinedButton(
+                                      onPressed: () =>
+                                          unawaited(_load(reset: false)),
+                                      child: Text(
+                                        'Load more (${_tracks.length} / $_total)',
+                                      ),
+                                    ),
+                            ),
+                          );
+                        }
+                        final item = _tracks[idx];
+                        final busy = _updatingIds.contains(item.id);
+                        final subtitle = [
+                          if (item.artist.isNotEmpty) item.artist,
+                          if (item.album.isNotEmpty) item.album,
+                        ].join(' · ');
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      item.title.isNotEmpty
+                                          ? item.title
+                                          : item.path,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: c.text,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    if (subtitle.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        subtitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: c.dim,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              if (busy)
+                                const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              else ...[
+                                if (_status != 'explicit')
+                                  OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: () => unawaited(
+                                      _setStatus(item, 'explicit'),
+                                    ),
+                                    child: const Text(
+                                      'E',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                if (_status != 'explicit' && _status != 'clean')
+                                  const SizedBox(width: 6),
+                                if (_status != 'clean')
+                                  OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: () =>
+                                        unawaited(_setStatus(item, 'clean')),
+                                    child: const Text(
+                                      'Clean',
+                                      style: TextStyle(fontSize: 11.5),
+                                    ),
+                                  ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
         ),
       ),
     );

@@ -164,6 +164,7 @@ class SelectableTrackRow extends ConsumerWidget {
     this.showCover = false,
     this.includeAlbumAction = false,
     this.onNavigateAway,
+    this.onPlayTap,
   });
 
   final TrackSelectionController controller;
@@ -174,6 +175,7 @@ class SelectableTrackRow extends ConsumerWidget {
   final bool showCover;
   final bool includeAlbumAction;
   final VoidCallback? onNavigateAway;
+  final VoidCallback? onPlayTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -223,6 +225,8 @@ class SelectableTrackRow extends ConsumerWidget {
           }
           if (isActive) {
             unawaited(ctrl.togglePlayPause());
+          } else if (onPlayTap != null) {
+            onPlayTap!();
           } else {
             unawaited(ctrl.playTracks(trackList, startIndex: listIndex));
           }

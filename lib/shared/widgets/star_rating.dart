@@ -11,7 +11,7 @@ import '../../core/theme/haptics.dart';
 import '../../core/theme/tokens.dart';
 import '../../l10n/l10n.dart';
 
-/// Subtle `[E]` explicit content indicator badge.
+/// Subtle square `[E]` explicit content indicator badge.
 class ExplicitBadge extends StatelessWidget {
   const ExplicitBadge({
     super.key,
@@ -24,6 +24,8 @@ class ExplicitBadge extends StatelessWidget {
   final bool onDarkOverlay;
   final Color? color;
 
+  static double boxSizeFor({bool compact = false}) => compact ? 14.0 : 16.0;
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -31,18 +33,18 @@ class ExplicitBadge extends StatelessWidget {
     final labelColor = onDarkOverlay
         ? Colors.white.withValues(alpha: 0.92)
         : (color != null ? color!.withValues(alpha: 0.85) : c.dim);
+    final size = boxSizeFor(compact: compact);
     return Semantics(
       label: context.l10n.explicitBadgeLabel,
       child: Tooltip(
         message: context.l10n.explicitBadgeLabel,
         child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 4 : 5,
-            vertical: compact ? 0.5 : 1,
-          ),
+          width: size,
+          height: size,
+          alignment: Alignment.center,
           decoration: BoxDecoration(
             color: base.withValues(alpha: onDarkOverlay ? 0.22 : 0.14),
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(compact ? 3 : 3.5),
             border: Border.all(
               color: base.withValues(alpha: onDarkOverlay ? 0.40 : 0.24),
               width: 0.75,
@@ -50,12 +52,12 @@ class ExplicitBadge extends StatelessWidget {
           ),
           child: Text(
             'E',
+            textAlign: TextAlign.center,
             style: TextStyle(
               color: labelColor,
-              fontSize: compact ? 9 : 10,
-              fontWeight: FontWeight.w700,
-              height: 1.15,
-              letterSpacing: 0.2,
+              fontSize: compact ? 8.5 : 10,
+              fontWeight: FontWeight.w800,
+              height: 1.0,
             ),
           ),
         ),

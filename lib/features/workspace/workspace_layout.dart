@@ -400,6 +400,9 @@ enum WorkspaceActionId {
   quality('quality', 'Streaming Quality'),
   equalizer('equalizer', 'Equalizer'),
   addToPlaylist('addToPlaylist', 'Add to Playlist'),
+  startRadio('startRadio', 'Start Radio'),
+  goToAlbum('goToAlbum', 'Album'),
+  goToArtist('goToArtist', 'Artist'),
   share('share', 'Share'),
   mute('mute', 'Mute'),
   layoutSwitch('layoutSwitch', 'Switch Layout'),
@@ -431,6 +434,9 @@ enum WorkspaceActionId {
     WorkspaceActionId.quality => l10n.wsActionQuality,
     WorkspaceActionId.equalizer => l10n.playerEqualizer,
     WorkspaceActionId.addToPlaylist => l10n.wsActionAddToPlaylist,
+    WorkspaceActionId.startRadio => l10n.actionStartRadio,
+    WorkspaceActionId.goToAlbum => l10n.librarySortAlbum,
+    WorkspaceActionId.goToArtist => l10n.librarySortArtist,
     WorkspaceActionId.share => l10n.commonShare,
     WorkspaceActionId.mute => l10n.playerMute,
     WorkspaceActionId.layoutSwitch => l10n.wsActionSwitchLayout,
@@ -469,11 +475,45 @@ const List<String> kWorkspaceActionIds = <String>[
   'quality',
   'equalizer',
   'addToPlaylist',
+  'startRadio',
+  'goToAlbum',
+  'goToArtist',
   'share',
   'mute',
   'layoutSwitch',
   'layoutBack',
   'editLayout',
+];
+
+/// Default action IDs shown by a [WorkspaceModuleType.quickChips] tile when
+/// `config['quickChips']` is unset.
+const List<String> kDefaultQuickChipActionIds = <String>[
+  'favorite',
+  'addToPlaylist',
+  'goToAlbum',
+  'goToArtist',
+  'share',
+  'sleepTimer',
+  'speed',
+];
+
+/// Ordered catalog of actions users can add to a [WorkspaceModuleType.quickChips] tile.
+const List<String> kQuickChipSelectableActionIds = <String>[
+  'favorite',
+  'startRadio',
+  'addToPlaylist',
+  'goToAlbum',
+  'goToArtist',
+  'share',
+  'sleepTimer',
+  'speed',
+  'equalizer',
+  'quality',
+  'devices',
+  'cast',
+  'queue',
+  'lyrics',
+  'more',
 ];
 
 const String kQueueSubLayoutId = 'saved:preset_sub_queue';
@@ -1495,6 +1535,24 @@ class WorkspaceTile {
 
   List<String> get actionItems =>
       resolvedActionItems.map((e) => e.actionId).toList(growable: false);
+
+  /// Ordered list of action IDs rendered by a [WorkspaceModuleType.quickChips] tile.
+  List<String> get quickChipIds {
+    final raw = config['quickChips'];
+    if (raw is List) {
+      final parsed = <String>[];
+      for (final entry in raw) {
+        if (entry is String &&
+            entry.isNotEmpty &&
+            kQuickChipSelectableActionIds.contains(entry) &&
+            !parsed.contains(entry)) {
+          parsed.add(entry);
+        }
+      }
+      return List<String>.unmodifiable(parsed);
+    }
+    return kDefaultQuickChipActionIds;
+  }
 
   String get actionBarStyle {
     final raw = config['actionBarStyle'];

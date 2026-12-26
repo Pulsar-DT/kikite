@@ -3843,6 +3843,49 @@ class SubsonicClient {
     return OnzokuExplicitTaggerStatus.fromJson(data);
   }
 
+  /// Lists tracks filtered by explicit status (`untagged`, `explicit`, or `clean`).
+  Future<OnzokuExplicitTrackPage> listExplicitTaggerTracks({
+    String status = 'untagged',
+    int? libraryId,
+    String? query,
+    int limit = 100,
+    int offset = 0,
+  }) async {
+    final data = await _callOnzokuJson(
+      'GET',
+      'onzoku/explicit/tracks',
+      params: {
+        'status': status,
+        if (libraryId != null) 'libraryId': '$libraryId',
+        if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+        'limit': '$limit',
+        'offset': '$offset',
+      },
+    );
+    return OnzokuExplicitTrackPage.fromJson(data);
+  }
+
+  /// Manually updates a track's explicit status (`explicit`, `clean`, or `""`)
+  /// and returns the refreshed [OnzokuExplicitTaggerStatus].
+  Future<OnzokuExplicitTaggerStatus> setTrackExplicitStatus({
+    required String trackId,
+    required String explicitStatus,
+    bool writeTags = true,
+    int? libraryId,
+  }) async {
+    final data = await _callOnzokuJson(
+      'POST',
+      'onzoku/explicit/set',
+      jsonBody: {
+        'trackId': trackId,
+        'explicitStatus': explicitStatus,
+        'writeTags': writeTags,
+        'libraryId': ?libraryId,
+      },
+    );
+    return OnzokuExplicitTaggerStatus.fromJson(data);
+  }
+
   // ---------------------------------------------------------------------------
   // Onzoku Sonic Analyzer (Admin)
   // ---------------------------------------------------------------------------

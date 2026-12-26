@@ -2877,6 +2877,79 @@ class OnzokuExplicitTaggerStatus {
   }
 }
 
+/// Single track entry returned by `GET /rest/onzoku/explicit/tracks`.
+@immutable
+class OnzokuExplicitTrackItem {
+  const OnzokuExplicitTrackItem({
+    required this.id,
+    this.libraryId = 0,
+    this.albumId = '',
+    this.title = '',
+    this.artist = '',
+    this.album = '',
+    this.path = '',
+    this.duration = 0,
+    this.explicitStatus = '',
+  });
+
+  final String id;
+  final int libraryId;
+  final String albumId;
+  final String title;
+  final String artist;
+  final String album;
+  final String path;
+  final int duration;
+  final String explicitStatus;
+
+  factory OnzokuExplicitTrackItem.fromJson(Map<String, dynamic> json) =>
+      OnzokuExplicitTrackItem(
+        id: _asString(json['id']),
+        libraryId: _asInt(json['libraryId']),
+        albumId: _asString(json['albumId']),
+        title: _asString(json['title']),
+        artist: _asString(json['artist']),
+        album: _asString(json['album']),
+        path: _asString(json['path']),
+        duration: _asInt(json['duration']),
+        explicitStatus: _asString(json['explicitStatus']),
+      );
+}
+
+/// Paginated response from `GET /rest/onzoku/explicit/tracks`.
+@immutable
+class OnzokuExplicitTrackPage {
+  const OnzokuExplicitTrackPage({
+    this.filter = 'untagged',
+    this.total = 0,
+    this.limit = 100,
+    this.offset = 0,
+    this.tracks = const [],
+  });
+
+  final String filter;
+  final int total;
+  final int limit;
+  final int offset;
+  final List<OnzokuExplicitTrackItem> tracks;
+
+  factory OnzokuExplicitTrackPage.fromJson(Map<String, dynamic> json) {
+    final raw = json['tracks'] as List<dynamic>? ?? const [];
+    final filter = _asString(json['filter']);
+    final limit = _asInt(json['limit']);
+    return OnzokuExplicitTrackPage(
+      filter: filter.isNotEmpty ? filter : 'untagged',
+      total: _asInt(json['total']),
+      limit: limit > 0 ? limit : 100,
+      offset: _asInt(json['offset']),
+      tracks: raw
+          .whereType<Map<String, dynamic>>()
+          .map(OnzokuExplicitTrackItem.fromJson)
+          .toList(growable: false),
+    );
+  }
+}
+
 /// Lightweight album summary returned inside [EditableArtistTags].
 @immutable
 class EditableArtistAlbumSummary {

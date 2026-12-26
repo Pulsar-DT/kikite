@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kikite/l10n/l10n.dart';
@@ -11,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/api/subsonic_models.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets.dart';
 import '../../../shared/widgets/star_rating.dart';
 import '../../player/player_widgets.dart';
 import '../workspace_layout.dart';
@@ -155,33 +155,27 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
             lines.add(const SizedBox(height: 2));
           }
 
+          final compactExplicit = titleSize < 15;
           lines.add(
-            Row(
-              mainAxisAlignment: mainRowAlign,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: textAlign,
-                    style: TextStyle(
-                      fontSize: titleSize,
-                      fontWeight: FontWeight.w700,
-                      height: 1.15,
+            MarqueeText(
+              track.title,
+              textAlign: textAlign,
+              style: TextStyle(
+                fontSize: titleSize,
+                fontWeight: FontWeight.w700,
+                height: 1.15,
+                color: tileColors.fg,
+              ),
+              trailing: track.isExplicit
+                  ? ExplicitBadge(
+                      compact: compactExplicit,
                       color: tileColors.fg,
-                    ),
-                  ),
-                ),
-                if (track.isExplicit) ...[
-                  const SizedBox(width: 6),
-                  ExplicitBadge(
-                    compact: titleSize < 15,
-                    color: tileColors.fg,
-                  ),
-                ],
-              ],
+                    )
+                  : null,
+              trailingWidth: track.isExplicit
+                  ? ExplicitBadge.boxSizeFor(compact: compactExplicit)
+                  : 0.0,
+              trailingSpacing: 6.0,
             ),
           );
 
@@ -228,26 +222,30 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
             if (showSeparateAlbum) {
               lines.add(const SizedBox(height: 1));
               lines.add(
-                GestureDetector(
-                  onTap: (hasAccount && track.albumId.isNotEmpty)
-                      ? () {
-                          ref
-                              .read(playerSurfaceProvider.notifier)
-                              .collapseToMini();
-                          unawaited(context.push('/album/${Uri.encodeComponent(track.albumId)}'));
-                        }
-                      : null,
-                  child: Text(
-                    track.album,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: textAlign,
-                    style: TextStyle(
-                      fontSize: albumSize,
-                      height: 1.2,
-                      color: tileColors.faint,
+                InteractiveMarquee(
+                  textAlign: textAlign,
+                  segments: [
+                    MarqueeSegment(
+                      text: track.album,
+                      style: TextStyle(
+                        fontSize: albumSize,
+                        height: 1.2,
+                        color: tileColors.faint,
+                      ),
+                      onTap: (hasAccount && track.albumId.isNotEmpty)
+                          ? () {
+                              ref
+                                  .read(playerSurfaceProvider.notifier)
+                                  .collapseToMini();
+                              unawaited(
+                                context.push(
+                                  '/album/${Uri.encodeComponent(track.albumId)}',
+                                ),
+                              );
+                            }
+                          : null,
                     ),
-                  ),
+                  ],
                 ),
               );
             }
@@ -406,8 +404,9 @@ class WorkspaceTrackInfoModule extends ConsumerWidget {
 }
 
 /// Renders individually tappable multi-artist links (with non-accented joiners)
-/// and an optional independently tappable album link for [WorkspaceTrackInfoModule].
-class _WorkspaceArtistAlbumText extends StatefulWidget {
+/// and an optional independently tappable album link inside a smooth marquee
+/// for [WorkspaceTrackInfoModule].
+class _WorkspaceArtistAlbumText extends StatelessWidget {
   const _WorkspaceArtistAlbumText({
     required this.track,
     required this.showAlbum,
@@ -435,68 +434,47 @@ class _WorkspaceArtistAlbumText extends StatefulWidget {
   final VoidCallback onNavigateAway;
 
   @override
-  State<_WorkspaceArtistAlbumText> createState() =>
-      _WorkspaceArtistAlbumTextState();
-}
-
-class _WorkspaceArtistAlbumTextState extends State<_WorkspaceArtistAlbumText> {
-  final List<TapGestureRecognizer> _recognizers = [];
-
-  void _clearRecognizers() {
-    for (final rec in _recognizers) {
-      rec.dispose();
-    }
-    _recognizers.clear();
-  }
-
-  @override
-  void dispose() {
-    _clearRecognizers();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    _clearRecognizers();
-    final track = widget.track;
     final artists = track.navigableArtists;
     final joinerStyle = TextStyle(
-      color: widget.joinerColor,
+      fontSize: fontSize,
+      height: 1.2,
+      color: joinerColor,
       fontWeight: FontWeight.w500,
     );
-    final spans = <InlineSpan>[];
+    final segments = <MarqueeSegment>[];
 
     if (artists.isNotEmpty) {
       for (var i = 0; i < artists.length; i++) {
         final a = artists[i];
-        final canTap = widget.canNavigate && a.id.isNotEmpty;
-        TapGestureRecognizer? rec;
-        if (canTap) {
-          rec = TapGestureRecognizer()
-            ..onTap = () {
-              widget.onNavigateAway();
-              unawaited(context.push('/artist/${Uri.encodeComponent(a.id)}'));
-            };
-          _recognizers.add(rec);
-        }
-        spans.add(
-          TextSpan(
+        final canTap = canNavigate && a.id.isNotEmpty;
+        segments.add(
+          MarqueeSegment(
             text: a.name.isNotEmpty ? a.name : track.formattedArtist,
             style: TextStyle(
-              color: (widget.accentArtist && canTap)
-                  ? widget.artistAccentColor
-                  : widget.artistDimColor,
-              fontWeight: (widget.accentArtist && canTap)
+              fontSize: fontSize,
+              height: 1.2,
+              color: (accentArtist && canTap)
+                  ? artistAccentColor
+                  : artistDimColor,
+              fontWeight: (accentArtist && canTap)
                   ? FontWeight.w600
                   : FontWeight.w500,
             ),
-            recognizer: rec,
+            onTap: canTap
+                ? () {
+                    onNavigateAway();
+                    unawaited(
+                      context.push('/artist/${Uri.encodeComponent(a.id)}'),
+                    );
+                  }
+                : null,
           ),
         );
         if (i < artists.length - 1) {
           final isSecondToLast = i == artists.length - 2;
-          spans.add(
-            TextSpan(
+          segments.add(
+            MarqueeSegment(
               text: isSecondToLast ? ' & ' : ', ',
               style: joinerStyle,
             ),
@@ -504,49 +482,48 @@ class _WorkspaceArtistAlbumTextState extends State<_WorkspaceArtistAlbumText> {
         }
       }
     } else if (track.formattedArtist.isNotEmpty) {
-      spans.add(
-        TextSpan(
+      segments.add(
+        MarqueeSegment(
           text: track.formattedArtist,
           style: TextStyle(
-            color: widget.artistDimColor,
+            fontSize: fontSize,
+            height: 1.2,
+            color: artistDimColor,
             fontWeight: FontWeight.w500,
           ),
         ),
       );
     }
 
-    if (widget.showAlbum && track.album.isNotEmpty) {
-      if (spans.isNotEmpty) {
-        spans.add(TextSpan(text: ' · ', style: joinerStyle));
+    if (showAlbum && track.album.isNotEmpty) {
+      if (segments.isNotEmpty) {
+        segments.add(MarqueeSegment(text: ' · ', style: joinerStyle));
       }
-      TapGestureRecognizer? albumRec;
-      if (widget.canNavigate && track.albumId.isNotEmpty) {
-        albumRec = TapGestureRecognizer()
-          ..onTap = () {
-            widget.onNavigateAway();
-            unawaited(context.push('/album/${Uri.encodeComponent(track.albumId)}'));
-          };
-        _recognizers.add(albumRec);
-      }
-      spans.add(
-        TextSpan(
+      segments.add(
+        MarqueeSegment(
           text: track.album,
           style: TextStyle(
-            color: widget.albumColor,
+            fontSize: fontSize,
+            height: 1.2,
+            color: albumColor,
             fontWeight: FontWeight.w500,
           ),
-          recognizer: albumRec,
+          onTap: (canNavigate && track.albumId.isNotEmpty)
+              ? () {
+                  onNavigateAway();
+                  unawaited(
+                    context.push('/album/${Uri.encodeComponent(track.albumId)}'),
+                  );
+                }
+              : null,
         ),
       );
     }
 
-    if (spans.isEmpty) return const SizedBox.shrink();
-    return Text.rich(
-      TextSpan(children: spans),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      textAlign: widget.textAlign,
-      style: TextStyle(fontSize: widget.fontSize, height: 1.2),
+    if (segments.isEmpty) return const SizedBox.shrink();
+    return InteractiveMarquee(
+      segments: segments,
+      textAlign: textAlign,
     );
   }
 }

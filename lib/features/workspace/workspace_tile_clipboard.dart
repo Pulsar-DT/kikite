@@ -40,6 +40,7 @@ const Set<String> kStructuralTileConfigKeys = <String>{
   'backSteps',
   'actionId',
   'actionItems',
+  'quickChips',
   'actionIconOverrides',
   'headerSubtitle',
   'lyricsTapAction',

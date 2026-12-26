@@ -23,6 +23,7 @@ import '../../core/utils/formatters.dart';
 import '../../l10n/l10n.dart';
 import '../../shared/bulk_track_selection.dart';
 import '../../shared/widgets/music_folder_filter_pill.dart';
+import '../../shared/widgets/star_rating.dart';
 import '../player/player_widgets.dart';
 import '../playlists/playlist_dialogs.dart';
 import '../playlists/smart_playlist_dialog.dart';
@@ -3443,15 +3444,25 @@ class _AlbumTableRowState extends State<_AlbumTableRow> {
               const SizedBox(width: 12),
               Expanded(
                 flex: 3,
-                child: Text(
-                  al.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _hovered ? c.accent : c.text,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        al.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: _hovered ? c.accent : c.text,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (al.isExplicit) ...[
+                      const SizedBox(width: 6),
+                      const ExplicitBadge(compact: true),
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(width: 10),

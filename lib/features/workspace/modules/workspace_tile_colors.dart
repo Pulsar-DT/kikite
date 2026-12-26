@@ -14,6 +14,7 @@ import '../../../core/audio/playback_quality.dart';
 import '../../../core/audio/queue_engine.dart';
 import '../../../core/theme/haptics.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets.dart';
 import '../../player/cast_sheet.dart';
 import '../../player/equalizer_sheet.dart';
 import '../../player/expanded_player_screen.dart';
@@ -274,6 +275,9 @@ IconData workspaceActionDefaultIcon(
     'quality' => LucideIcons.sparkles,
     'equalizer' => LucideIcons.slidersVertical,
     'addToPlaylist' => LucideIcons.listPlus,
+    'startRadio' => LucideIcons.radio,
+    'goToAlbum' => LucideIcons.disc3,
+    'goToArtist' => LucideIcons.user,
     'share' => LucideIcons.share2,
     'mute' =>
       pb.volume <= 0.01
@@ -318,6 +322,9 @@ String workspaceActionShortLabel(
       'quality' => l10n.wsActionShortQuality,
       'equalizer' => l10n.wsActionShortEq,
       'addToPlaylist' => l10n.wsActionShortPlaylist,
+      'startRadio' => l10n.actionStartRadio,
+      'goToAlbum' => l10n.librarySortAlbum,
+      'goToArtist' => l10n.librarySortArtist,
       'share' => l10n.commonShare,
       'mute' => pb.volume <= 0.01 ? l10n.playerUnmute : l10n.playerMute,
       'layoutSwitch' => l10n.wsActionShortLayout,
@@ -346,6 +353,9 @@ String workspaceActionShortLabel(
     'quality' => 'Quality',
     'equalizer' => 'EQ',
     'addToPlaylist' => 'Playlist',
+    'startRadio' => 'Start Radio',
+    'goToAlbum' => 'Album',
+    'goToArtist' => 'Artist',
     'share' => 'Share',
     'mute' => pb.volume <= 0.01 ? 'Unmute' : 'Mute',
     'layoutSwitch' => 'Layout',
@@ -481,6 +491,32 @@ Future<void> executeWorkspaceAction({
           ref,
           songIds: <String>[track.id],
           itemLabel: track.title,
+        );
+      }
+    case 'startRadio':
+      if (track != null) {
+        AppHaptics.selection();
+        await ctrl.startRadio(track);
+      }
+    case 'goToAlbum':
+      if (track != null && track.albumId.isNotEmpty) {
+        AppHaptics.selection();
+        ref.read(playerSurfaceProvider.notifier).collapseToMini();
+        if (context.mounted) {
+          unawaited(
+            context.push('/album/${Uri.encodeComponent(track.albumId)}'),
+          );
+        }
+      }
+    case 'goToArtist':
+      if (track != null &&
+          track.navigableArtists.any((a) => a.id.isNotEmpty)) {
+        AppHaptics.selection();
+        await navigateToArtistOrPick(
+          context,
+          track.navigableArtists,
+          onBeforeNavigate: () =>
+              ref.read(playerSurfaceProvider.notifier).collapseToMini(),
         );
       }
     case 'share':

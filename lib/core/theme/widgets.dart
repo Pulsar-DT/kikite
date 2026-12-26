@@ -1326,6 +1326,10 @@ class MarqueeText extends StatelessWidget {
     this.gap = 40.0,
     this.pixelsPerSecond = 28.0,
     this.pauseDuration = const Duration(milliseconds: 1800),
+    this.trailing,
+    this.trailingWidth = 0.0,
+    this.trailingSpacing = 6.0,
+    this.textAlign = TextAlign.left,
   });
 
   final String text;
@@ -1333,6 +1337,10 @@ class MarqueeText extends StatelessWidget {
   final double gap;
   final double pixelsPerSecond;
   final Duration pauseDuration;
+  final Widget? trailing;
+  final double trailingWidth;
+  final double trailingSpacing;
+  final TextAlign textAlign;
 
   @override
   Widget build(BuildContext context) => InteractiveMarquee(
@@ -1340,10 +1348,15 @@ class MarqueeText extends StatelessWidget {
         gap: gap,
         pixelsPerSecond: pixelsPerSecond,
         pauseDuration: pauseDuration,
+        trailing: trailing,
+        trailingWidth: trailingWidth,
+        trailingSpacing: trailingSpacing,
+        textAlign: textAlign,
       );
 }
 
-/// Smooth GPU-translated horizontal marquee supporting individually clickable inline text segments.
+/// Smooth GPU-translated horizontal marquee supporting individually clickable inline text segments
+/// and an optional inline [trailing] widget (e.g. a square [ExplicitBadge]) that scrolls with the text.
 class InteractiveMarquee extends StatefulWidget {
   const InteractiveMarquee({
     super.key,
@@ -1351,12 +1364,20 @@ class InteractiveMarquee extends StatefulWidget {
     this.gap = 40.0,
     this.pixelsPerSecond = 28.0,
     this.pauseDuration = const Duration(milliseconds: 1800),
+    this.trailing,
+    this.trailingWidth = 0.0,
+    this.trailingSpacing = 6.0,
+    this.textAlign = TextAlign.left,
   });
 
   final List<MarqueeSegment> segments;
   final double gap;
   final double pixelsPerSecond;
   final Duration pauseDuration;
+  final Widget? trailing;
+  final double trailingWidth;
+  final double trailingSpacing;
+  final TextAlign textAlign;
 
   @override
   State<InteractiveMarquee> createState() => _InteractiveMarqueeState();
@@ -1413,14 +1434,13 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
   }
 
   String get _signature =>
-      widget.segments.map((s) => '${s.text}:${s.style?.fontSize}').join('|');
+      '${widget.segments.map((s) => '${s.text}:${s.style?.fontSize}').join('|')}|t:${widget.trailing != null ? widget.trailingWidth : 0}';
 
   @override
   void didUpdateWidget(covariant InteractiveMarquee oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final oldSig = oldWidget.segments
-        .map((s) => '${s.text}:${s.style?.fontSize}')
-        .join('|');
+    final oldSig =
+        '${oldWidget.segments.map((s) => '${s.text}:${s.style?.fontSize}').join('|')}|t:${oldWidget.trailing != null ? oldWidget.trailingWidth : 0}';
     if (oldSig != _signature) {
       _scrollDistance = 0;
       _pauseTimer?.cancel();
@@ -1473,7 +1493,21 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
       }
       children.add(item);
     }
-    return Row(mainAxisSize: MainAxisSize.min, children: children);
+    if (widget.trailing != null) {
+      children.add(SizedBox(width: widget.trailingSpacing));
+      children.add(widget.trailing!);
+    }
+    final mainAlign = switch (widget.textAlign) {
+      TextAlign.center => MainAxisAlignment.center,
+      TextAlign.right || TextAlign.end => MainAxisAlignment.end,
+      _ => MainAxisAlignment.start,
+    };
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: mainAlign,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: children,
+    );
   }
 
   Widget _buildEllipsizedRichText(TextStyle baseStyle) {
@@ -1495,11 +1529,28 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
         ),
       );
     }
-    return Text.rich(
+    final rich = Text.rich(
       TextSpan(children: spans),
       maxLines: 1,
       softWrap: false,
       overflow: TextOverflow.ellipsis,
+      textAlign: widget.textAlign,
+    );
+    if (widget.trailing == null) return rich;
+    final mainAlign = switch (widget.textAlign) {
+      TextAlign.center => MainAxisAlignment.center,
+      TextAlign.right || TextAlign.end => MainAxisAlignment.end,
+      _ => MainAxisAlignment.start,
+    };
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: mainAlign,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Flexible(child: rich),
+        SizedBox(width: widget.trailingSpacing),
+        widget.trailing!,
+      ],
     );
   }
 
@@ -1519,28 +1570,48 @@ class _InteractiveMarqueeState extends State<InteractiveMarquee>
       textDirection: dir,
       textScaler: MediaQuery.textScalerOf(context),
     )..layout();
-    final textWidth = painter.width;
-    final textHeight = painter.height;
+    final trailingExtra = widget.trailing != null
+        ? widget.trailingSpacing + widget.trailingWidth
+        : 0.0;
+    final contentWidth = painter.width + trailingExtra;
+    final contentHeight = math.max(
+      painter.height,
+      widget.trailing != null ? widget.trailingWidth : 0.0,
+    );
     painter.dispose();
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxW = constraints.maxWidth;
-        final overflows = maxW.isFinite && textWidth > maxW + 1;
+        final overflows = maxW.isFinite && contentWidth > maxW + 1;
         if (reduceMotion || !overflows) {
-          _syncMetrics(textWidth, double.infinity);
+          _syncMetrics(contentWidth, double.infinity);
           if (reduceMotion && overflows) {
             return _buildEllipsizedRichText(baseStyle);
           }
-          return _buildRow(baseStyle, allowEllipsis: false);
+          final row = _buildRow(baseStyle, allowEllipsis: false);
+          if (maxW.isFinite && widget.textAlign != TextAlign.left) {
+            return SizedBox(
+              width: maxW,
+              child: Align(
+                alignment: switch (widget.textAlign) {
+                  TextAlign.center => Alignment.center,
+                  TextAlign.right || TextAlign.end => Alignment.centerRight,
+                  _ => Alignment.centerLeft,
+                },
+                child: row,
+              ),
+            );
+          }
+          return row;
         }
 
-        _syncMetrics(textWidth, maxW);
+        _syncMetrics(contentWidth, maxW);
         return ClipRect(
           child: RepaintBoundary(
             child: SizedBox(
               width: maxW,
-              height: textHeight,
+              height: contentHeight,
               child: AnimatedBuilder(
                 animation: _ctrl,
                 builder: (context, child) {

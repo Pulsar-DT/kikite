@@ -3274,15 +3274,12 @@ class _TrackTitleWithExplicit extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!track.isExplicit) {
-      return MarqueeText(track.title, style: style);
-    }
-    return Row(
-      children: [
-        Expanded(child: MarqueeText(track.title, style: style)),
-        const SizedBox(width: 6),
-        const ExplicitBadge(),
-      ],
+    return MarqueeText(
+      track.title,
+      style: style,
+      trailing: track.isExplicit ? const ExplicitBadge() : null,
+      trailingWidth: track.isExplicit ? ExplicitBadge.boxSizeFor() : 0.0,
+      trailingSpacing: 6.0,
     );
   }
 }

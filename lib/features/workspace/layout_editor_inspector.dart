@@ -2632,6 +2632,243 @@ class _LayoutTileInspectorContentState
           ),
         ],
 
+        if (tile.type == WorkspaceModuleType.quickChips) ...[
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final activeIds = List<String>.of(tile.quickChipIds);
+              final availableToAdd = [
+                for (final id in kQuickChipSelectableActionIds)
+                  if (!activeIds.contains(id)) id,
+              ];
+              final isCustom = tile.config.containsKey('quickChips');
+
+              void saveQuickChips(List<String> next) {
+                _patchConfig(<String, dynamic>{
+                  'quickChips': next,
+                });
+              }
+
+              String chipLabel(String id) => switch (id) {
+                'favorite' => l10n.wsActionFavorite,
+                'startRadio' => l10n.actionStartRadio,
+                'addToPlaylist' => l10n.wsActionAddToPlaylist,
+                'goToAlbum' => l10n.librarySortAlbum,
+                'goToArtist' => l10n.librarySortArtist,
+                'share' => l10n.commonShare,
+                'sleepTimer' => l10n.wsActionSleepTimer,
+                'speed' => l10n.wsActionSpeed,
+                'equalizer' => l10n.playerEqualizer,
+                'quality' => l10n.wsActionQuality,
+                'devices' => l10n.wsActionDevices,
+                'cast' => l10n.playerCast,
+                'queue' => l10n.commonQueue,
+                'lyrics' => l10n.playerLyrics,
+                'more' => l10n.wsActionMoreOptions,
+                _ => WorkspaceActionId.fromId(id)?.localizedLabel(l10n) ?? id,
+              };
+
+              IconData chipIcon(String id) => switch (id) {
+                'favorite' => Icons.favorite_border_rounded,
+                'startRadio' => LucideIcons.radio,
+                'addToPlaylist' => LucideIcons.listPlus,
+                'goToAlbum' => LucideIcons.disc3,
+                'goToArtist' => LucideIcons.user,
+                'share' => LucideIcons.share2,
+                'sleepTimer' => LucideIcons.timer,
+                'speed' => LucideIcons.gauge,
+                'equalizer' => LucideIcons.slidersVertical,
+                'quality' => LucideIcons.sparkles,
+                'devices' => LucideIcons.monitorSpeaker,
+                'cast' => LucideIcons.cast,
+                'queue' => LucideIcons.listMusic,
+                'lyrics' => LucideIcons.micVocal,
+                'more' => LucideIcons.ellipsisVertical,
+                _ => LucideIcons.circleDot,
+              };
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      _SectionLabel(l10n.wsActionItems),
+                      const Spacer(),
+                      if (isCustom)
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () {
+                            AppHaptics.selection();
+                            _patchConfig(<String, dynamic>{'quickChips': null});
+                          },
+                          child: Text(
+                            l10n.commonReset,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${activeIds.length}',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: c.dim,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  for (var i = 0; i < activeIds.length; i++) ...[
+                    Container(
+                      key: Key('quick-chip-item-${activeIds[i]}'),
+                      margin: const EdgeInsets.only(bottom: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.elevated,
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                        border: Border.all(color: c.line),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            chipIcon(activeIds[i]),
+                            size: 14,
+                            color: c.accent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              chipLabel(activeIds[i]),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: c.text,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Move up',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 26,
+                              minHeight: 26,
+                            ),
+                            onPressed: i > 0
+                                ? () {
+                                    AppHaptics.selection();
+                                    final next = List<String>.of(activeIds);
+                                    final moved = next.removeAt(i);
+                                    next.insert(i - 1, moved);
+                                    saveQuickChips(next);
+                                  }
+                                : null,
+                            icon: Icon(
+                              LucideIcons.chevronUp,
+                              size: 14,
+                              color: i > 0 ? c.dim : c.faint.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Move down',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 26,
+                              minHeight: 26,
+                            ),
+                            onPressed: i < activeIds.length - 1
+                                ? () {
+                                    AppHaptics.selection();
+                                    final next = List<String>.of(activeIds);
+                                    final moved = next.removeAt(i);
+                                    next.insert(i + 1, moved);
+                                    saveQuickChips(next);
+                                  }
+                                : null,
+                            icon: Icon(
+                              LucideIcons.chevronDown,
+                              size: 14,
+                              color: i < activeIds.length - 1
+                                  ? c.dim
+                                  : c.faint.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          IconButton(
+                            key: Key('quick-chip-remove-${activeIds[i]}'),
+                            tooltip: l10n.commonRemove,
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 26,
+                              minHeight: 26,
+                            ),
+                            onPressed: () {
+                              AppHaptics.selection();
+                              final next = List<String>.of(activeIds)
+                                ..removeAt(i);
+                              saveQuickChips(next);
+                            },
+                            icon: Icon(
+                              LucideIcons.x,
+                              size: 14,
+                              color: c.err.withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (availableToAdd.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      l10n.commonAdd,
+                      style: TextStyle(fontSize: 11, color: c.dim),
+                    ),
+                    const SizedBox(height: 5),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final id in availableToAdd)
+                          ActionChip(
+                            key: Key('quick-chip-add-$id'),
+                            visualDensity: VisualDensity.compact,
+                            avatar: Icon(
+                              chipIcon(id),
+                              size: 13,
+                              color: c.accent,
+                            ),
+                            label: Text(
+                              chipLabel(id),
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            onPressed: () {
+                              AppHaptics.selection();
+                              saveQuickChips([...activeIds, id]);
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+        ],
+
         if (tile.type == WorkspaceModuleType.actionButton) ...[
           const SizedBox(height: 12),
           _SectionLabel(l10n.wsModuleActionButton),
