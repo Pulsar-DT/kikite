@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
@@ -39,6 +40,12 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
   DateTime? _lastFreshAt;
   String? _lastFreshServerId;
   bool _revalidating = false;
+  bool _isForceRefreshing = false;
+
+  /// True while [fetchRemote] is executing as part of an explicit [refresh]
+  /// call, allowing subclasses to bypass server-side caches or rotate picks.
+  @protected
+  bool get isForceRefreshing => _isForceRefreshing;
 
   /// Unique cache key for this resource (e.g. `'homeFeed'`, `'playlists'`).
   String get cacheKey;
@@ -85,6 +92,7 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
     watchDependencies();
     final epoch = ++_epoch;
     _revalidating = false;
+    _isForceRefreshing = false;
     _lastJson = null;
 
     if (srv == null || client == null) {
@@ -183,6 +191,7 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
     if (!force && ref.read(isDeviceOfflineProvider)) return;
 
     _revalidating = true;
+    _isForceRefreshing = force;
     final scopeKey = _scopeKeyFor(srv);
     try {
       final fresh = await fetchRemote(srv, client);
@@ -231,6 +240,7 @@ abstract class StaleWhileRevalidateNotifier<T> extends AsyncNotifier<T> {
     } finally {
       if (epoch == _epoch) {
         _revalidating = false;
+        _isForceRefreshing = false;
       }
     }
   }

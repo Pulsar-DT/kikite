@@ -742,6 +742,11 @@ class TaggerTrackTags {
     this.format = '',
     this.mbRecordingId = '',
     this.mbReleaseId = '',
+    this.mbReleaseGroupId = '',
+    this.isrc = '',
+    this.barcode = '',
+    this.catalogNum = '',
+    this.label = '',
   });
 
   final String path;
@@ -762,6 +767,11 @@ class TaggerTrackTags {
   final String format;
   final String mbRecordingId;
   final String mbReleaseId;
+  final String mbReleaseGroupId;
+  final String isrc;
+  final String barcode;
+  final String catalogNum;
+  final String label;
 
   factory TaggerTrackTags.fromJson(Map<String, dynamic> json) =>
       TaggerTrackTags(
@@ -783,6 +793,11 @@ class TaggerTrackTags {
         format: _asStr(json['format']),
         mbRecordingId: _asStr(json['mbRecordingId']),
         mbReleaseId: _asStr(json['mbReleaseId']),
+        mbReleaseGroupId: _asStr(json['mbReleaseGroupId']),
+        isrc: _asStr(json['isrc']),
+        barcode: _asStr(json['barcode']),
+        catalogNum: _asStr(json['catalogNum']),
+        label: _asStr(json['label']),
       );
 
   TaggerTrackTags copyWith({
@@ -804,6 +819,11 @@ class TaggerTrackTags {
     String? format,
     String? mbRecordingId,
     String? mbReleaseId,
+    String? mbReleaseGroupId,
+    String? isrc,
+    String? barcode,
+    String? catalogNum,
+    String? label,
   }) => TaggerTrackTags(
     path: path ?? this.path,
     filename: filename ?? this.filename,
@@ -823,6 +843,11 @@ class TaggerTrackTags {
     format: format ?? this.format,
     mbRecordingId: mbRecordingId ?? this.mbRecordingId,
     mbReleaseId: mbReleaseId ?? this.mbReleaseId,
+    mbReleaseGroupId: mbReleaseGroupId ?? this.mbReleaseGroupId,
+    isrc: isrc ?? this.isrc,
+    barcode: barcode ?? this.barcode,
+    catalogNum: catalogNum ?? this.catalogNum,
+    label: label ?? this.label,
   );
 
   Map<String, dynamic> toJson() => {
@@ -844,6 +869,11 @@ class TaggerTrackTags {
     if (format.isNotEmpty) 'format': format,
     if (mbRecordingId.isNotEmpty) 'mbRecordingId': mbRecordingId,
     if (mbReleaseId.isNotEmpty) 'mbReleaseId': mbReleaseId,
+    if (mbReleaseGroupId.isNotEmpty) 'mbReleaseGroupId': mbReleaseGroupId,
+    if (isrc.isNotEmpty) 'isrc': isrc,
+    if (barcode.isNotEmpty) 'barcode': barcode,
+    if (catalogNum.isNotEmpty) 'catalogNum': catalogNum,
+    if (label.isNotEmpty) 'label': label,
   };
 }
 

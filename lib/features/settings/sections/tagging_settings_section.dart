@@ -82,6 +82,11 @@ class _TaggingSettingsSectionState
   final Map<String, bool> _expandedDiffItems = <String, bool>{};
   final Set<String> _showUnchangedTagItems = <String>{};
   bool _clearingFinished = false;
+  bool _bulkApplying = false;
+  int _bulkAppliedCount = 0;
+  int _bulkTotalCount = 0;
+  Timer? _identifyingPollTimer;
+  bool _silentPollInFlight = false;
 
   MusicBrainzTaggerListener? _mbListener;
   StreamSubscription<MusicBrainzTaggerEvent>? _mbListenerSub;
@@ -123,6 +128,7 @@ class _TaggingSettingsSectionState
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _identifyingPollTimer?.cancel();
     _searchCtrl.dispose();
     _mbPortCtrl.dispose();
     _mbOAuthClientIdCtrl.dispose();
@@ -294,6 +300,7 @@ class _TaggingSettingsSectionState
         _loadingTagger = false;
         _taggerError = null;
       });
+      _syncIdentifyingPoll();
     } on SubsonicException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -306,6 +313,124 @@ class _TaggingSettingsSectionState
         _loadingTagger = false;
         _taggerError = '$e';
       });
+    }
+  }
+
+  void _syncIdentifyingPoll() {
+    final hasIdentifying = _queue.any((q) => q.status == 'identifying');
+    if (hasIdentifying && _identifyingPollTimer == null) {
+      _identifyingPollTimer = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => unawaited(_silentRefreshQueue()),
+      );
+    } else if (!hasIdentifying && _identifyingPollTimer != null) {
+      _identifyingPollTimer?.cancel();
+      _identifyingPollTimer = null;
+    }
+  }
+
+  Future<void> _silentRefreshQueue() async {
+    if (_silentPollInFlight || !mounted) return;
+    final srv = ref.read(activeServerProvider);
+    final client = ref.read(subsonicClientProvider);
+    if (srv == null || !srv.isOnzoku || client == null) {
+      _identifyingPollTimer?.cancel();
+      _identifyingPollTimer = null;
+      return;
+    }
+    _silentPollInFlight = true;
+    try {
+      final results = await Future.wait<Object>([
+        client.getTaggerStatus(),
+        client.getTaggerQueue(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _status = results[0] as TaggerStatus;
+        _queue = results[1] as List<TaggerQueueItem>;
+      });
+      _syncIdentifyingPoll();
+    } catch (_) {
+      // Silent background poll; errors surface on explicit refresh.
+    } finally {
+      _silentPollInFlight = false;
+    }
+  }
+
+  TaggerCandidate? _activeCandidateFor(TaggerQueueItem item) {
+    final selectedId =
+        _selectedCandidates[item.id] ?? item.bestCandidate?.id ?? '';
+    for (final cand in item.candidates) {
+      if (cand.id == selectedId) return cand;
+    }
+    return item.bestCandidate;
+  }
+
+  List<TaggerQueueItem> _strongPendingReviewItems() => _queue
+      .where((q) {
+        if (q.status != 'pending_review') return false;
+        final cand = _activeCandidateFor(q);
+        return cand != null && cand.confidencePercent >= 85;
+      })
+      .toList(growable: false);
+
+  Future<void> _applyAllStrongMatches() async {
+    final client = ref.read(subsonicClientProvider);
+    if (client == null || _bulkApplying) return;
+    final strongItems = _strongPendingReviewItems();
+    if (strongItems.isEmpty) return;
+
+    setState(() {
+      _bulkApplying = true;
+      _bulkAppliedCount = 0;
+      _bulkTotalCount = strongItems.length;
+      _actionError = null;
+    });
+
+    String? firstError;
+    var applied = 0;
+    try {
+      for (final item in strongItems) {
+        if (!mounted) return;
+        final cand = _activeCandidateFor(item);
+        if (cand == null) continue;
+        setState(() => _busyQueueItems.add(item.id));
+        try {
+          await client.applyTagger(queueId: item.id, candidateId: cand.id);
+          applied++;
+          if (mounted) {
+            setState(() => _bulkAppliedCount = applied);
+          }
+        } on SubsonicException catch (e) {
+          firstError ??= e.message;
+        } catch (e) {
+          firstError ??= '$e';
+        } finally {
+          if (mounted) {
+            setState(() => _busyQueueItems.remove(item.id));
+          }
+        }
+      }
+      if (!mounted) return;
+      if (applied > 0) {
+        invalidateTagCaches(ref);
+      }
+      if (firstError != null) {
+        setState(() => _actionError = firstError);
+      } else if (applied > 0) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(context.l10n.setATagAppliedSuccess)),
+        );
+      }
+      await _loadTagger();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _bulkApplying = false;
+          _bulkAppliedCount = 0;
+          _bulkTotalCount = 0;
+        });
+      }
     }
   }
 
@@ -1192,12 +1317,32 @@ class _TaggingSettingsSectionState
                 ),
               ),
               const SizedBox(width: 8),
-              _buildPill(
-                label: _queueStatusLabel(item.status, l10n),
-                color: statusColor,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (item.status == 'identifying') ...[
+                    const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  _buildPill(
+                    label: _queueStatusLabel(item.status, l10n),
+                    color: statusColor,
+                  ),
+                ],
               ),
             ],
           ),
+          if (item.status == 'identifying') ...[
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: const LinearProgressIndicator(minHeight: 2),
+            ),
+          ],
           if (item.error.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
@@ -2284,6 +2429,48 @@ class _TaggingSettingsSectionState
                         ),
                       ),
                       const SizedBox(width: 8),
+                      Builder(
+                        builder: (context) {
+                          final strongCount =
+                              _strongPendingReviewItems().length;
+                          if (strongCount == 0 && !_bulkApplying) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: FilledButton.tonalIcon(
+                              key: const Key(
+                                'tagging-queue-apply-all-strong-button',
+                              ),
+                              onPressed: _bulkApplying || _loadingTagger
+                                  ? null
+                                  : () => unawaited(_applyAllStrongMatches()),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              icon: _bulkApplying
+                                  ? const SizedBox(
+                                      width: 13,
+                                      height: 13,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(LucideIcons.checkCheck, size: 14),
+                              label: Text(
+                                _bulkApplying
+                                    ? 'Applying $_bulkAppliedCount/$_bulkTotalCount…'
+                                    : 'Apply All Strong ($strongCount)',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                       if (_queue.any((q) => _isFinishedStatus(q.status))) ...[
                         Tooltip(
                           message: l10n.setATagClearFinishedTooltip,

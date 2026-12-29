@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -115,8 +116,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     }
 
+    Future<void> refreshAll() => Future.wait([
+      ref.read(homeFeedProvider.notifier).refresh(),
+      ref.read(quickPicksProvider.notifier).refresh(),
+      ref.read(starredProvider.notifier).refresh(),
+    ]);
+
     return RefreshIndicator(
-      onRefresh: () => ref.read(homeFeedProvider.notifier).refresh(),
+      onRefresh: refreshAll,
       child: feedAsync.when(
         loading: () => ListView(
           padding: const EdgeInsets.all(AppTokens.spaceLg),
@@ -133,7 +140,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         error: (err, _) => NetworkErrorView(
           message: err.toString(),
-          onRetry: () => unawaited(ref.read(homeFeedProvider.notifier).refresh()),
+          onRetry: () => unawaited(refreshAll()),
           onBrowseDownloads: () => context.go('/downloads'),
         ),
         data: (feed) {
@@ -171,7 +178,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           final quickPicks = ref.watch(quickPicksProvider).asData?.value ?? const [];
 
           void refreshFeed() {
-            unawaited(ref.read(homeFeedProvider.notifier).refresh());
+            unawaited(refreshAll());
           }
 
           final listView = ListView(
@@ -202,6 +209,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               _HomeMixesSection(
                 feed: feed,
                 quickPicks: quickPicks,
+                onRefresh: refreshFeed,
               ),
               _ListeningStatsEntryCard(
                 onTap: () => context.push('/stats'),
@@ -1489,12 +1497,27 @@ class _QuickPicksSection extends ConsumerWidget {
                 _CollageCover(
                   coverIds: pick.collageCoverIds,
                   size: cardSize,
-                  onStartRadio: () => unawaited(
-                    ref.read(playbackControllerProvider).startRadio(
-                          pick.seedTrack,
-                          fallbackPool: pick.heuristicPool,
-                        ),
-                  ),
+                  onStartRadio: () {
+                    final curated = dedupeMixTracks(
+                      [pick.seedTrack, ...pick.heuristicPool],
+                      limit: 35,
+                    );
+                    if (curated.length > 1) {
+                      unawaited(
+                        ref.read(playbackControllerProvider).playTracks(
+                              curated,
+                              startIndex: 0,
+                            ),
+                      );
+                    } else {
+                      unawaited(
+                        ref.read(playbackControllerProvider).startRadio(
+                              pick.seedTrack,
+                              fallbackPool: pick.heuristicPool,
+                            ),
+                      );
+                    }
+                  },
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -1634,10 +1657,12 @@ class _HomeMixesSection extends ConsumerStatefulWidget {
   const _HomeMixesSection({
     required this.feed,
     required this.quickPicks,
+    this.onRefresh,
   });
 
   final HomeFeedData feed;
   final List<QuickPick> quickPicks;
+  final VoidCallback? onRefresh;
 
   @override
   ConsumerState<_HomeMixesSection> createState() => _HomeMixesSectionState();
@@ -1646,9 +1671,11 @@ class _HomeMixesSection extends ConsumerStatefulWidget {
 class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
   String? _loadingMixId;
 
-  QuickPick? _findPick(String id) {
-    for (final p in widget.quickPicks) {
-      if (p.id == id) return p;
+  QuickPick? _findAnyPick(List<String> ids) {
+    for (final id in ids) {
+      for (final p in widget.quickPicks) {
+        if (p.id == id) return p;
+      }
     }
     return null;
   }
@@ -1669,10 +1696,81 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
     return '';
   }
 
-  Future<List<Track>> _tracksFromAlbums(List<Album> albums, {int maxAlbums = 3}) async {
+  String _pickCover(QuickPick pick) {
+    final seedCover = trackCoverId(pick.seedTrack);
+    if (seedCover.isNotEmpty) return seedCover;
+    if (pick.collageCoverIds.isNotEmpty) return pick.collageCoverIds.first;
+    return _trackCover(pick.heuristicPool);
+  }
+
+  bool _trackMatchesCover(Track t, String coverId) {
+    if (coverId.isEmpty) return false;
+    if (trackCoverId(t) == coverId || t.coverArt == coverId) return true;
+    if (t.albumId.isNotEmpty &&
+        (t.albumId == coverId || 'al-${t.albumId}' == coverId)) {
+      return true;
+    }
+    return false;
+  }
+
+  bool _albumMatchesCover(Album a, String coverId) {
+    if (coverId.isEmpty) return false;
+    return a.coverArt == coverId ||
+        a.id == coverId ||
+        'al-${a.id}' == coverId;
+  }
+
+  /// Ensures a track matching [coverId] sits at index 0 of [tracks] so tapping
+  /// a mix tile always plays the displayed cover's song/album first.
+  List<Track> _pinTrackForCover(List<Track> tracks, String coverId) {
+    if (coverId.isEmpty || tracks.length <= 1) return tracks;
+    final idx = tracks.indexWhere((t) => _trackMatchesCover(t, coverId));
+    if (idx <= 0) return tracks;
+    final out = List<Track>.of(tracks);
+    final pinned = out.removeAt(idx);
+    out.insert(0, pinned);
+    return out;
+  }
+
+  List<Track> _curatedPickTracks(QuickPick pick, {String coverId = ''}) {
+    final raw = [pick.seedTrack, ...pick.heuristicPool];
+    final spread = capAndSpreadMixTracks(
+      raw,
+      maxPerAlbum: 3,
+      maxPerArtist: 4,
+      limit: 35,
+    );
+    final pinned = _pinTrackForCover(
+      spread,
+      coverId.isNotEmpty ? coverId : _pickCover(pick),
+    );
+    return pinned;
+  }
+
+  Future<List<Track>> _tracksFromAlbums(
+    List<Album> albums, {
+    int maxAlbums = 10,
+    int maxPerAlbum = 3,
+    String? pinnedCoverId,
+  }) async {
     final client = ref.read(subsonicClientProvider);
     if (client == null || albums.isEmpty) return const [];
-    final sample = albums.take(maxAlbums).toList();
+    final rng = Random();
+    final candidates = List<Album>.of(albums);
+    Album? pinnedAlbum;
+    if (pinnedCoverId != null && pinnedCoverId.isNotEmpty) {
+      final idx = candidates.indexWhere(
+        (a) => _albumMatchesCover(a, pinnedCoverId),
+      );
+      if (idx >= 0) {
+        pinnedAlbum = candidates.removeAt(idx);
+      }
+    }
+    candidates.shuffle(rng);
+    final sample = <Album>[
+      ?pinnedAlbum,
+      ...candidates.take(pinnedAlbum != null ? maxAlbums - 1 : maxAlbums),
+    ];
     final fetched = await Future.wait<List<Track>>([
       for (final al in sample)
         al.songs.isNotEmpty
@@ -1682,7 +1780,22 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
                   .then((full) => full.songs)
                   .catchError((_) => const <Track>[]),
     ]);
-    return dedupeMixTracks([for (final list in fetched) ...list], limit: 40);
+    final combined = <Track>[];
+    for (final list in fetched) {
+      if (list.isEmpty) continue;
+      final copy = List<Track>.of(list)..shuffle(rng);
+      combined.addAll(copy.take(maxPerAlbum));
+    }
+    final spread = capAndSpreadMixTracks(
+      combined,
+      maxPerAlbum: maxPerAlbum,
+      maxPerArtist: 4,
+      limit: 35,
+      rng: rng,
+    );
+    return pinnedCoverId != null
+        ? _pinTrackForCover(spread, pinnedCoverId)
+        : spread;
   }
 
   Future<void> _playMix(_HomeMixRecipe mix) async {
@@ -1723,35 +1836,53 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
   ) {
     final l10n = context.l10n;
     final feed = widget.feed;
-    final rewindPick = _findPick('rewind');
-    final deepCutsPick = _findPick('deep_cuts');
-    final freshPick = _findPick('fresh');
+    final starredPick = _findAnyPick(const ['qp-starred']);
+    final rewindPick = _findAnyPick(const ['qp-heavy-rotation', 'rewind']);
+    final deepCutsPick = _findAnyPick(const [
+      'qp-forgotten-favorites',
+      'deep_cuts',
+    ]);
+    final freshPick = _findAnyPick(const [
+      'qp-unplayed',
+      'qp-recently-added',
+      'fresh',
+    ]);
 
-    final favCover = _trackCover(starredSongs).isNotEmpty
-        ? _trackCover(starredSongs)
-        : (_albumCover(feed.frequent).isNotEmpty
-              ? _albumCover(feed.frequent)
-              : _trackCover(feed.heroSongs));
+    Track? favFeaturedTrack;
+    for (final t in starredSongs) {
+      if (trackCoverId(t).isNotEmpty) {
+        favFeaturedTrack = t;
+        break;
+      }
+    }
+    favFeaturedTrack ??= starredSongs.isNotEmpty ? starredSongs.first : null;
 
-    final repeatCover =
-        (rewindPick != null && rewindPick.collageCoverIds.isNotEmpty)
-        ? rewindPick.collageCoverIds.first
-        : (_albumCover(feed.frequent).isNotEmpty
-              ? _albumCover(feed.frequent)
-              : _albumCover(feed.recent));
+    final String favCover;
+    if (favFeaturedTrack != null) {
+      favCover = trackCoverId(favFeaturedTrack);
+    } else if (starredPick != null) {
+      favCover = _pickCover(starredPick);
+    } else if (feed.frequent.isNotEmpty) {
+      favCover = _albumCover(feed.frequent);
+    } else {
+      favCover = _trackCover(feed.heroSongs);
+    }
 
-    final forgottenCover =
-        (deepCutsPick != null && deepCutsPick.collageCoverIds.isNotEmpty)
-        ? deepCutsPick.collageCoverIds.first
-        : (_albumCover(feed.random).isNotEmpty
+    final repeatAlbums = feed.frequent.isNotEmpty ? feed.frequent : feed.recent;
+    final repeatCover = rewindPick != null
+        ? _pickCover(rewindPick)
+        : _albumCover(repeatAlbums);
+
+    final forgottenCover = deepCutsPick != null
+        ? _pickCover(deepCutsPick)
+        : (feed.random.isNotEmpty
               ? _albumCover(feed.random)
               : _trackCover(feed.heroSongs));
 
-    final newCover = _albumCover(feed.newest).isNotEmpty
-        ? _albumCover(feed.newest)
-        : ((freshPick != null && freshPick.collageCoverIds.isNotEmpty)
-              ? freshPick.collageCoverIds.first
-              : _albumCover(feed.recent));
+    final newAlbums = feed.newest.isNotEmpty ? feed.newest : feed.recent;
+    final newCover = freshPick != null
+        ? _pickCover(freshPick)
+        : _albumCover(newAlbums);
 
     return [
       _HomeMixRecipe(
@@ -1764,19 +1895,58 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
         icon: LucideIcons.heart,
         tint: AppAccent.pink.color,
         loadTracks: () async {
-          var pool = List<Track>.from(starredSongs);
+          if (starredSongs.isNotEmpty) {
+            final featured = favFeaturedTrack ?? starredSongs.first;
+            final rest = [
+              for (final t in starredSongs)
+                if (t.id != featured.id) t,
+            ]..shuffle(Random());
+            final pool = capAndSpreadMixTracks(
+              [featured, ...rest],
+              maxPerAlbum: 3,
+              maxPerArtist: 4,
+              limit: 35,
+            );
+            return _pinTrackForCover(pool, favCover);
+          }
+          if (starredPick != null) {
+            return _curatedPickTracks(starredPick, coverId: favCover);
+          }
+          if (feed.frequent.isNotEmpty) {
+            final albumTracks = await _tracksFromAlbums(
+              feed.frequent,
+              pinnedCoverId: favCover,
+            );
+            if (!mounted) return const [];
+            if (albumTracks.isNotEmpty) return albumTracks;
+          }
+          if (feed.heroSongs.isNotEmpty) {
+            return _pinTrackForCover(
+              dedupeMixTracks(feed.heroSongs, limit: 35),
+              favCover,
+            );
+          }
           final client = ref.read(subsonicClientProvider);
-          if (pool.isEmpty && client != null) {
-            try {
-              final starred = await client.getStarred2();
-              pool = List<Track>.from(starred.songs);
-            } catch (_) {}
-          }
-          if (pool.isEmpty && client != null) {
-            pool = await client.getRandomSongs(size: 30);
-          }
-          pool.shuffle();
-          return dedupeMixTracks(pool, limit: 35);
+          if (client == null) return const [];
+          try {
+            final starred = await client.getStarred2();
+            if (starred.songs.isNotEmpty) {
+              return capAndSpreadMixTracks(
+                starred.songs,
+                maxPerAlbum: 3,
+                maxPerArtist: 4,
+                limit: 35,
+                rng: Random(),
+              );
+            }
+          } catch (_) {}
+          return capAndSpreadMixTracks(
+            await client.getRandomSongs(size: 35),
+            maxPerAlbum: 3,
+            maxPerArtist: 4,
+            limit: 35,
+            rng: Random(),
+          );
         },
       ),
       _HomeMixRecipe(
@@ -1788,22 +1958,23 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
         tint: c.accent,
         loadTracks: () async {
           if (rewindPick != null) {
-            return dedupeMixTracks(
-              [rewindPick.seedTrack, ...rewindPick.heuristicPool],
-              limit: 35,
-            );
+            return _curatedPickTracks(rewindPick, coverId: repeatCover);
           }
           final albumTracks = await _tracksFromAlbums(
-            feed.frequent.isNotEmpty ? feed.frequent : feed.recent,
+            repeatAlbums,
+            pinnedCoverId: repeatCover,
           );
           if (!mounted) return const [];
-          if (albumTracks.isNotEmpty) {
-            final copy = List<Track>.from(albumTracks)..shuffle();
-            return copy;
-          }
+          if (albumTracks.isNotEmpty) return albumTracks;
           final client = ref.read(subsonicClientProvider);
           if (client == null) return const [];
-          return client.getRandomSongs(size: 30);
+          return capAndSpreadMixTracks(
+            await client.getRandomSongs(size: 35),
+            maxPerAlbum: 3,
+            maxPerArtist: 4,
+            limit: 35,
+            rng: Random(),
+          );
         },
       ),
       _HomeMixRecipe(
@@ -1815,16 +1986,38 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
         tint: AppAccent.purple.color,
         loadTracks: () async {
           if (deepCutsPick != null) {
-            return dedupeMixTracks(
-              [deepCutsPick.seedTrack, ...deepCutsPick.heuristicPool],
-              limit: 35,
+            return _curatedPickTracks(deepCutsPick, coverId: forgottenCover);
+          }
+          if (feed.random.isNotEmpty) {
+            final albumTracks = await _tracksFromAlbums(
+              feed.random,
+              pinnedCoverId: forgottenCover,
+            );
+            if (!mounted) return const [];
+            if (albumTracks.isNotEmpty) {
+              final sorted = List<Track>.of(albumTracks)
+                ..sort((a, b) => a.playCount.compareTo(b.playCount));
+              return _pinTrackForCover(sorted, forgottenCover);
+            }
+          }
+          if (feed.heroSongs.isNotEmpty) {
+            final sorted = List<Track>.of(feed.heroSongs)
+              ..sort((a, b) => a.playCount.compareTo(b.playCount));
+            return _pinTrackForCover(
+              dedupeMixTracks(sorted, limit: 35),
+              forgottenCover,
             );
           }
           final client = ref.read(subsonicClientProvider);
           if (client == null) return const [];
           final pool = await client.getRandomSongs(size: 40);
           pool.sort((a, b) => a.playCount.compareTo(b.playCount));
-          return dedupeMixTracks(pool, limit: 30);
+          return capAndSpreadMixTracks(
+            pool,
+            maxPerAlbum: 3,
+            maxPerArtist: 4,
+            limit: 35,
+          );
         },
       ),
       _HomeMixRecipe(
@@ -1835,22 +2028,28 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
         icon: LucideIcons.disc3,
         tint: AppAccent.blue.color,
         loadTracks: () async {
-          final albumTracks = await _tracksFromAlbums(feed.newest);
+          if (freshPick != null) {
+            return _curatedPickTracks(freshPick, coverId: newCover);
+          }
+          final albumTracks = await _tracksFromAlbums(
+            newAlbums,
+            pinnedCoverId: newCover,
+          );
           if (!mounted) return const [];
           if (albumTracks.isNotEmpty) {
-            final sorted = List<Track>.from(albumTracks)
+            final sorted = List<Track>.of(albumTracks)
               ..sort((a, b) => a.playCount.compareTo(b.playCount));
-            return sorted;
-          }
-          if (freshPick != null) {
-            return dedupeMixTracks(
-              [freshPick.seedTrack, ...freshPick.heuristicPool],
-              limit: 35,
-            );
+            return _pinTrackForCover(sorted, newCover);
           }
           final client = ref.read(subsonicClientProvider);
           if (client == null) return const [];
-          return client.getRandomSongs(size: 30);
+          return capAndSpreadMixTracks(
+            await client.getRandomSongs(size: 35),
+            maxPerAlbum: 3,
+            maxPerArtist: 4,
+            limit: 35,
+            rng: Random(),
+          );
         },
       ),
     ];
@@ -1890,17 +2089,35 @@ class _HomeMixesSectionState extends ConsumerState<_HomeMixesSection> {
             children: [
               SectionHeader(
                 title: context.l10n.brwMixesTitle,
-                trailing: FilledButton.tonalIcon(
-                  onPressed: () => _showQuickMixBuilder(context, ref),
-                  icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
-                  label: Text(context.l10n.brwQuickMix),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.onRefresh != null) ...[
+                      IconButton(
+                        tooltip: context.l10n.commonRefresh,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: widget.onRefresh,
+                        icon: Icon(
+                          LucideIcons.refreshCw,
+                          size: 15,
+                          color: c.dim,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    FilledButton.tonalIcon(
+                      onPressed: () => _showQuickMixBuilder(context, ref),
+                      icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
+                      label: Text(context.l10n.brwQuickMix),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      ),
                     ),
-                    visualDensity: VisualDensity.compact,
-                  ),
+                  ],
                 ),
               ),
               Row(

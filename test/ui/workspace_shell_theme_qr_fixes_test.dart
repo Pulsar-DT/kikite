@@ -428,7 +428,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.textContaining('Onzoku Manager → Tagging'),
+        find.text('Open Tagging'),
         200,
         scrollable: find
             .descendant(
@@ -440,6 +440,7 @@ void main() {
       expect(find.textContaining('Onzoku Manager → Tagging'), findsOneWidget);
 
       await tester.ensureVisible(find.text('Open Tagging'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Open Tagging'));
       await tester.pumpAndSettle();
       expect(find.text('Onzoku:tagging'), findsOneWidget);

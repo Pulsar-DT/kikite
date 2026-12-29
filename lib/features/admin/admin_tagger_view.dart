@@ -32,11 +32,15 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
   TaggerStatus? _status;
   late TaggerConfig _draft;
   late TextEditingController _pathTemplateCtrl;
+  late TextEditingController _singletonTemplateCtrl;
+  late TextEditingController _acoustIDKeyCtrl;
   bool _dirty = false;
   bool _saving = false;
   bool _installingAction = false;
   bool _previewing = false;
   bool _installPollInFlight = false;
+  bool _installLogExpanded = false;
+  bool _obscureAcoustIDKey = true;
   List<String> _previewSamples = const [];
   String? _actionError;
   Timer? _installPollTimer;
@@ -47,6 +51,10 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
     _status = widget.status;
     _draft = _status?.config ?? const TaggerConfig();
     _pathTemplateCtrl = TextEditingController(text: _draft.pathTemplate);
+    _singletonTemplateCtrl = TextEditingController(
+      text: _draft.singletonTemplate,
+    );
+    _acoustIDKeyCtrl = TextEditingController(text: _draft.acoustIDKey);
     _syncInstallPoll();
   }
 
@@ -61,6 +69,12 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
       if (nextCfg.pathTemplate != _draft.pathTemplate) {
         _pathTemplateCtrl.text = nextCfg.pathTemplate;
       }
+      if (nextCfg.singletonTemplate != _draft.singletonTemplate) {
+        _singletonTemplateCtrl.text = nextCfg.singletonTemplate;
+      }
+      if (nextCfg.acoustIDKey != _draft.acoustIDKey) {
+        _acoustIDKeyCtrl.text = nextCfg.acoustIDKey;
+      }
       _draft = nextCfg;
     }
     _syncInstallPoll();
@@ -70,6 +84,8 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
   void dispose() {
     _installPollTimer?.cancel();
     _pathTemplateCtrl.dispose();
+    _singletonTemplateCtrl.dispose();
+    _acoustIDKeyCtrl.dispose();
     super.dispose();
   }
 
@@ -98,6 +114,12 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
           final nextCfg = next.config;
           if (nextCfg.pathTemplate != _draft.pathTemplate) {
             _pathTemplateCtrl.text = nextCfg.pathTemplate;
+          }
+          if (nextCfg.singletonTemplate != _draft.singletonTemplate) {
+            _singletonTemplateCtrl.text = nextCfg.singletonTemplate;
+          }
+          if (nextCfg.acoustIDKey != _draft.acoustIDKey) {
+            _acoustIDKeyCtrl.text = nextCfg.acoustIDKey;
           }
           _draft = nextCfg;
         }
@@ -177,6 +199,8 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
     try {
       final toSave = _draft.copyWith(
         pathTemplate: _pathTemplateCtrl.text.trim(),
+        singletonTemplate: _singletonTemplateCtrl.text.trim(),
+        acoustIDKey: _acoustIDKeyCtrl.text.trim(),
       );
       await widget.client.updateTaggerConfig(toSave);
       _dirty = false;
@@ -316,6 +340,63 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                   ],
                 ],
               ),
+              if (status?.installLog.isNotEmpty == true) ...[
+                const SizedBox(height: AppTokens.spaceMd),
+                InkWell(
+                  key: const Key('admin-tagger-install-log-toggle'),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  onTap: () => setState(
+                    () => _installLogExpanded = !_installLogExpanded,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _installLogExpanded
+                              ? LucideIcons.chevronDown
+                              : LucideIcons.chevronRight,
+                          size: 15,
+                          color: c.dim,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Install Log',
+                          style: TextStyle(
+                            color: c.dim,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_installLogExpanded) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    key: const Key('admin-tagger-install-log-viewer'),
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    padding: const EdgeInsets.all(AppTokens.spaceSm),
+                    decoration: BoxDecoration(
+                      color: c.bg,
+                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                      border: Border.all(color: c.line),
+                    ),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        status!.installLog,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11.5,
+                          height: 1.35,
+                          color: c.dim,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ],
           ),
         ),
@@ -356,6 +437,53 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                 value: _draft.reviewAll,
                 onChanged: (v) => _updateDraft(_draft.copyWith(reviewAll: v)),
               ),
+              if (_draft.enabled && !_draft.reviewAll) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Auto-Apply Confidence Threshold',
+                              style: TextStyle(
+                                color: c.text,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${(_draft.autoApplyThreshold.clamp(0.5, 1.0) * 100).round()}%',
+                            style: TextStyle(
+                              color: c.accent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        key: const Key('admin-tagger-auto-apply-slider'),
+                        value: _draft.autoApplyThreshold.clamp(0.5, 1.0),
+                        min: 0.5,
+                        max: 1.0,
+                        divisions: 50,
+                        label:
+                            '${(_draft.autoApplyThreshold.clamp(0.5, 1.0) * 100).round()}%',
+                        onChanged: (v) => _updateDraft(
+                          _draft.copyWith(
+                            autoApplyThreshold:
+                                double.parse(v.toStringAsFixed(2)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.admOrganizeFiles),
@@ -387,6 +515,31 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                 value: _draft.useAcoustID,
                 onChanged: (v) => _updateDraft(_draft.copyWith(useAcoustID: v)),
               ),
+              if (_draft.useAcoustID) ...[
+                const SizedBox(height: AppTokens.spaceSm),
+                TextField(
+                  key: const Key('admin-tagger-acoustid-key-field'),
+                  controller: _acoustIDKeyCtrl,
+                  obscureText: _obscureAcoustIDKey,
+                  onChanged: (_) => _dirty = true,
+                  decoration: InputDecoration(
+                    labelText: 'AcoustID API Key (optional)',
+                    hintText: 'Leave blank to use default key',
+                    suffixIcon: IconButton(
+                      tooltip: _obscureAcoustIDKey ? 'Show key' : 'Hide key',
+                      onPressed: () => setState(
+                        () => _obscureAcoustIDKey = !_obscureAcoustIDKey,
+                      ),
+                      icon: Icon(
+                        _obscureAcoustIDKey
+                            ? LucideIcons.eye
+                            : LucideIcons.eyeOff,
+                        size: 16,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: AppTokens.spaceSm),
               Row(
                 children: [
@@ -406,6 +559,16 @@ class _AdminTaggerTabState extends State<AdminTaggerTab> {
                     child: Text(_previewing ? '…' : l10n.admPreview),
                   ),
                 ],
+              ),
+              const SizedBox(height: AppTokens.spaceSm),
+              TextField(
+                key: const Key('admin-tagger-singleton-template-field'),
+                controller: _singletonTemplateCtrl,
+                onChanged: (_) => _dirty = true,
+                decoration: const InputDecoration(
+                  labelText: 'Singleton Path Template',
+                  hintText: r'$artist/$title',
+                ),
               ),
               if (presets.isNotEmpty) ...[
                 const SizedBox(height: 8),

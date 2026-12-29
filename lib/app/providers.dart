@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -6018,9 +6019,12 @@ class QuickPicksNotifier extends StaleWhileRevalidateNotifier<List<QuickPick>> {
   ) async {
     final logger = ref.read(appLoggerProvider);
     final musicFolderId = ref.read(selectedMusicFolderIdProvider);
+    final forceRefresh = isForceRefreshing;
     if (srv.isOnzoku && musicFolderId == null) {
       try {
-        final serverPicks = await client.getOnzokuQuickPicks();
+        final serverPicks = await client.getOnzokuQuickPicks(
+          refresh: forceRefresh,
+        );
         if (!ref.mounted) return const [];
         if (serverPicks.isNotEmpty) {
           return serverPicks;
@@ -6059,6 +6063,7 @@ class QuickPicksNotifier extends StaleWhileRevalidateNotifier<List<QuickPick>> {
       day: DateTime.now(),
       serverId: srv.id,
       username: srv.username,
+      seedOverride: forceRefresh ? Random().nextInt(0x7fffffff) : null,
     );
   }
 }

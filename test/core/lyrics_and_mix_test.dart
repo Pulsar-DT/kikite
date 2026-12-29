@@ -451,5 +451,142 @@ void main() {
       await ctrl.dispose();
       await fake.dispose();
     });
+
+    test('dedupeMixTracks strips edition tags, keeps live/remix/acoustic/instrumental, and respects excludeTracks', () {
+      Track song(String id, String title, {String artist = 'Kendrick Lamar'}) =>
+          Track(
+            id: id,
+            title: title,
+            artist: artist,
+            album: 'Album $id',
+            albumId: 'al-$id',
+            coverArt: 'cov-$id',
+            duration: 200,
+          );
+
+      final seed = song('s0', 'HUMBLE.');
+      final candidates = [
+        song('s1', 'HUMBLE. (Single Version)'),
+        song('s2', 'HUMBLE. (Explicit)'),
+        song('s3', 'HUMBLE. - 2020 Remastered'),
+        song('s4', 'HUMBLE. (Live)'),
+        song('s5', 'HUMBLE. (Skrillex Remix)'),
+        song('s6', 'DNA.', artist: 'Kendrick Lamar'),
+        song('s7', 'DNA. (Deluxe Edition)', artist: 'Kendrick Lamar feat. Kid Capri'),
+        song('s8', 'DNA. (Acoustic)'),
+        song('s9', 'DNA. (Instrumental)'),
+        song('s10', 'LOYALTY. (feat. Rihanna)', artist: 'Kendrick Lamar'),
+        song('s11', 'LOYALTY.', artist: 'Kendrick Lamar, Rihanna'),
+      ];
+
+      final result = dedupeMixTracks(
+        candidates,
+        excludeTracks: [seed],
+        limit: 40,
+      );
+      expect(
+        result.map((t) => t.id).toList(),
+        equals(['s4', 's5', 's6', 's8', 's9', 's10']),
+      );
+    });
+
+    test('capAndSpreadMixTracks caps per-album and per-artist and spreads consecutive tracks', () {
+      final tracks = <Track>[
+        for (var i = 0; i < 6; i++)
+          Track(
+            id: 'a-$i',
+            title: 'Song A$i',
+            artist: 'Artist A',
+            album: 'Album A',
+            albumId: 'al-a',
+            coverArt: 'cov-a',
+            duration: 180,
+          ),
+        for (var i = 0; i < 6; i++)
+          Track(
+            id: 'b-$i',
+            title: 'Song B$i',
+            artist: 'Artist B',
+            album: 'Album B',
+            albumId: 'al-b',
+            coverArt: 'cov-b',
+            duration: 180,
+          ),
+        for (var i = 0; i < 6; i++)
+          Track(
+            id: 'c-$i',
+            title: 'Song C$i',
+            artist: 'Artist C',
+            album: 'Album C',
+            albumId: 'al-c',
+            coverArt: 'cov-c',
+            duration: 180,
+          ),
+      ];
+
+      final spread = capAndSpreadMixTracks(
+        tracks,
+        maxPerAlbum: 3,
+        maxPerArtist: 3,
+        limit: 20,
+      );
+      expect(spread.length, 9);
+
+      final albumCounts = <String, int>{};
+      for (final t in spread) {
+        albumCounts[t.albumId] = (albumCounts[t.albumId] ?? 0) + 1;
+      }
+      expect(albumCounts.values.every((c) => c <= 3), isTrue);
+
+      for (var i = 1; i < spread.length; i++) {
+        expect(spread[i].albumId, isNot(equals(spread[i - 1].albumId)));
+        expect(spread[i].artist, isNot(equals(spread[i - 1].artist)));
+      }
+    });
+
+    test('buildQuickPicks derives collageCoverIds strictly from pool and rotates with seedOverride', () {
+      final pool = [
+        for (var i = 1; i <= 16; i++)
+          _t('t$i', artist: 'Artist $i', playCount: 20 - i),
+      ];
+      const unrelatedRecent = [
+        Album(
+          id: 'unmatched-al-1',
+          name: 'Unmatched Album',
+          artist: 'Ghost',
+          coverArt: 'cov-unmatched-999',
+        ),
+      ];
+
+      final picksA = buildQuickPicks(
+        recent: unrelatedRecent,
+        frequent: const [],
+        newest: const [],
+        poolTracks: pool,
+        day: DateTime(2026, 12, 7),
+        seedOverride: 101,
+      );
+      final picksB = buildQuickPicks(
+        recent: unrelatedRecent,
+        frequent: const [],
+        newest: const [],
+        poolTracks: pool,
+        day: DateTime(2026, 12, 7),
+        seedOverride: 99999,
+      );
+
+      final poolCoverIds = {for (final t in pool) t.coverArt};
+      for (final pick in picksA) {
+        expect(pick.collageCoverIds, isNot(contains('cov-unmatched-999')));
+        for (final cid in pick.collageCoverIds) {
+          expect(poolCoverIds, contains(cid));
+        }
+      }
+
+      // Rotating seedOverride changes seedTrack / pool ordering on at least one pick.
+      final seedsA = picksA.map((p) => p.seedTrack.id).toList();
+      final seedsB = picksB.map((p) => p.seedTrack.id).toList();
+      expect(seedsA, isNot(equals(seedsB)));
+    });
   });
 }

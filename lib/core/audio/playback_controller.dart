@@ -6190,6 +6190,7 @@ class PlaybackController {
       var resolved = dedupeMixTracks(
         similar,
         excludeIds: {seed.id},
+        excludeTracks: [seed],
         limit: 35,
       );
       if (resolved.isEmpty && fallbackPool.isNotEmpty) {
@@ -6280,10 +6281,12 @@ class PlaybackController {
             _queueMutationSeq != mutationSeq) {
           return;
         }
-        final existingIds = {for (final i in _state.queue.items) i.track.id};
+        final existingTracks = [for (final i in _state.queue.items) i.track];
+        final existingIds = {for (final t in existingTracks) t.id};
         final filtered = dedupeMixTracks(
           cands,
           excludeIds: existingIds,
+          excludeTracks: existingTracks,
           limit: 15,
         );
         if (filtered.isNotEmpty) {

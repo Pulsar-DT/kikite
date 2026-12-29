@@ -67,6 +67,30 @@ class _ConfigurableSwrNotifier
       remoteFetcher(srv, client);
 }
 
+class _ForceTrackingSwrNotifier
+    extends StaleWhileRevalidateNotifier<List<String>> {
+  _ForceTrackingSwrNotifier(this.onFetch);
+
+  final Future<List<String>> Function(bool isForce) onFetch;
+
+  @override
+  String get cacheKey => 'forceTrackingTest';
+
+  @override
+  List<String> get emptyValue => const [];
+
+  @override
+  List<String> decodePayload(Object? decoded) =>
+      decoded is List ? decoded.map((e) => e.toString()).toList() : const [];
+
+  @override
+  Object? encodePayload(List<String> value) => value;
+
+  @override
+  Future<List<String>> fetchRemote(ServerConfig srv, SubsonicClient client) =>
+      onFetch(isForceRefreshing);
+}
+
 void main() {
   const baseServer = ServerConfig(
     id: 'srv-swr-1',
@@ -623,6 +647,50 @@ void main() {
         expect(container.read(provider).asData?.value, [
           'fresh-after-reachable',
         ]);
+      },
+    );
+
+    test(
+      'isForceRefreshing is true only during explicit refresh() and resets afterwards',
+      () async {
+        final observedForceFlags = <bool>[];
+        final provider =
+            AsyncNotifierProvider<_ForceTrackingSwrNotifier, List<String>>(
+              () => _ForceTrackingSwrNotifier((isForce) async {
+                observedForceFlags.add(isForce);
+                return ['call-${observedForceFlags.length}-force-$isForce'];
+              }),
+            );
+
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            activeServerProvider.overrideWithValue(baseServer),
+            subsonicClientProvider.overrideWithValue(makeClient()),
+            isDeviceOfflineProvider.overrideWithValue(false),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final sub = container.listen(provider, (_, _) {});
+        addTearDown(sub.close);
+
+        // Initial build -> not force refreshing.
+        expect(await container.read(provider.future), ['call-1-force-false']);
+
+        // Background revalidate -> not force refreshing.
+        await container.read(provider.notifier).revalidate();
+        expect(container.read(provider).asData?.value, ['call-2-force-false']);
+
+        // Explicit refresh -> force refreshing is true.
+        await container.read(provider.notifier).refresh();
+        expect(container.read(provider).asData?.value, ['call-3-force-true']);
+
+        // Subsequent revalidate -> back to false.
+        await container.read(provider.notifier).revalidate();
+        expect(container.read(provider).asData?.value, ['call-4-force-false']);
+
+        expect(observedForceFlags, equals([false, false, true, false]));
       },
     );
   });
